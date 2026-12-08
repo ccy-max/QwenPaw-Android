@@ -19,6 +19,8 @@ import androidx.recyclerview.widget.*;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.FileProvider;
+import androidx.core.view.GravityCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
@@ -26,29 +28,46 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.*;
 import java.io.*;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity implements ChatController.Listener {
-    public static final int INK=Ui.INK,MUTED=Ui.MUTED,ACCENT=Ui.GREEN,BG=Ui.BG;
+    public static final int INK=Ui.INK,MUTED=Ui.MUTED,ACCENT=Ui.ACCENT,BG=Ui.BG;
     Ui design;
     private static final int PICK=10,SAVE=11;
     private ChatController c;
     private AppUpdater updater;
     private LinearLayout root,approvalBox,attachmentBox;
     private RecyclerView list;
+    /** Mirrors the floating button's visibility so scroll callbacks only pay for real changes. */
+    private boolean followShown;
     private MessageAdapter adapter;
     private TextView status,title,accountLine;
     private LinearLayout titleBox;
+    /** Direction of the next screen change: +1 forward (home→chat), -1 back, 0 none. Consumed by setRoot. */
+    private int nextTransition;
     /** Account the sign-in form edits; empty adds a new one. connectFrom detects a sign-in completed while the form is shown. */
     private String loginTarget="";
     private int connectFrom;
     private View empty;
     private EditText input;
-    private Button send,follow,modelButton,loopButton,levelButton,agentButton,usageButton;
+    private Button send,follow;
+    private MaterialButton modelButton,loopButton,levelButton;
+    private ImageView usageBadge;
     private Runnable panelRefresh;
     private BottomSheetDialog activePanel;
+    /** Tool-produced images, keyed by preview URL, so scrolling never re-downloads them. */
+    private final Map<String,Bitmap> imageCache=new java.util.LinkedHashMap<>(16,0.75f,true){
+        @Override protected boolean removeEldestEntry(Map.Entry<String,Bitmap> eldest){
+            if(size()>24){Bitmap old=eldest.getValue();if(old!=null&&!old.isRecycled())old.recycle();return true;}
+            return false;
+        }
+    };
+    private android.widget.PopupWindow activePopup;
     private long panelScope;
     private String screen="",approvalSignature="",attachmentSignature="";
+    private DrawerLayout drawer;
+    private LinearLayout drawerPanel;
     private boolean syncing=false;
     private String downloadUrl="",downloadName="";
     private long pickerScope=-1,downloadScope=-1;
@@ -57,10 +76,21 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private boolean tailScrollQueued;
     private boolean userScrolling;
     private final Map<String,Long> lastNavigation=new HashMap<>();
-    private boolean historyLoading;
-    private long historyScope;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Parcelable listState;
+    private ListView homeList;
+    private HomeAdapter homeAdapter;
+    private EditText homeSearch;
+    private View homeEmpty;
+    private MaterialButton homeWorkspacePill,homeAllPill,homeArchivedPill;
+    private LinearLayout statusBanner;
+    private TextView statusText,statusRetry;
+    private ImageView statusIcon;
+    private String homeSignature="";
+    private boolean homeSearchVisible=false;
+    private boolean homeError=false;
+    private String homeMessage="";
+    private final MessageActions.Registry messageActions=new MessageActions.Registry();
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);design=new Ui(this);updater=new AppUpdater(this);
         PawApplication app=(PawApplication)getApplication();
@@ -68,8 +98,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         try {
             c=app.ensureChat();
             if(state!=null){downloadUrl=state.getString("downloadUrl","");downloadName=state.getString("downloadName","");pickerScope=state.getLong("pickerScope",-1);downloadScope=state.getLong("downloadScope",-1);listState=state.getParcelable("listState");loginTarget=state.getString("loginTarget","");}
-            boolean form=state!=null && "login".equals(state.getString("screen"));
-            if(c.loggedIn && !form)showChat();else showLogin(form?loginTarget:c.accountId);
+            String savedScreen=state==null?"":state.getString("screen","");
+            boolean form="login".equals(savedScreen);
+            if(c.loggedIn && !form){if("chat".equals(savedScreen))showChat();else showHome();}else showLogin(form?loginTarget:c.accountId);
             if(c.loggedIn && c.agents.length()==0)c.start();
         }catch(RuntimeException e){app.markCrash();openRecovery();}
     }
@@ -77,7 +108,27 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     @Override protected void onStart(){super.onStart();if(c!=null&&!isFinishing())c.attach(this);ui.postDelayed(()->{if(!isFinishing()&&!isDestroyed())updater.check(false);},1500);}
     @Override protected void onResume(){super.onResume();lastNavigation.clear();if(updater!=null&&!isFinishing())updater.resume();}
     @Override protected void onStop(){if(c!=null){c.saveDraft();c.detach(this);}super.onStop();}
-    @Override protected void onDestroy(){if(updater!=null)updater.close();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);super.onDestroy();}
+    @Override protected void onDestroy(){if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
+    @Override public void onBackPressed(){
+        if(drawer!=null&&drawerPanel!=null&&drawer.isDrawerOpen(drawerPanel)){closeDrawer();return;}
+        if(activePopup!=null&&activePopup.isShowing()){activePopup.dismiss();return;}
+        if(activePanel!=null&&activePanel.isShowing()){activePanel.dismiss();return;}
+        if("login".equals(screen)){
+            if(c.loggedIn){c.cancelLogin();showHome();}
+            else super.onBackPressed();
+            return;
+        }
+        // Leaving a running turn is allowed without a dialog: the server keeps executing,
+        // and reopening the chat reattaches to the live stream.
+        if("chat".equals(screen)){nextTransition=-1;showHome();return;}
+        if("home".equals(screen)){moveTaskToBack(true);return;}
+        super.onBackPressed();
+    }
+    /** Destructive or stream-interrupting actions are confirmed before they run. */
+    private void confirm(String title,String message,String positive,Runnable action){
+        new MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message)
+            .setNegativeButton("取消",null).setPositiveButton(positive,(d,w)->action.run()).show();
+    }
     @Override public void onSaveInstanceState(Bundle state){
         state.putString("downloadUrl",downloadUrl);state.putString("downloadName",downloadName);state.putLong("pickerScope",pickerScope);state.putLong("downloadScope",downloadScope);state.putString("screen",screen);state.putString("loginTarget",loginTarget);
         if(list!=null)state.putParcelable("listState",list.getLayoutManager().onSaveInstanceState());super.onSaveInstanceState(state);
@@ -88,15 +139,60 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     public GradientDrawable round(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     public TextView text(String value,int size,int color){return design.text(value,size,color);}
     public Button button(String label,View.OnClickListener action){return design.button(label,null,false,action);}
-    private EditText field(String hint,String value){EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setHint(hint);e.setText(value);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setSingleLine(true);e.setPadding(dp(16),dp(14),dp(16),dp(14));e.setBackground(design.shape(Color.WHITE,14,Ui.LINE));e.setMinHeight(dp(52));return e;}
-    private void label(LinearLayout parent,String label){TextView t=text(label,12,MUTED);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(2),dp(12),0,dp(8));parent.addView(t,p);}
+    /** Shared field factory: the survey card needs a text box styled like the composer. */
+    public EditText field(String hint,String value){EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setHint(hint);e.setText(value);e.setTextSize(14);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setSingleLine(true);e.setPadding(dp(16),dp(14),dp(16),dp(14));e.setBackground(design.shape(Color.WHITE,14,Ui.LINE));e.setMinHeight(dp(52));return e;}
+    private void label(LinearLayout parent,String label){TextView t=text(label,11,MUTED);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(2),dp(10),0,dp(6));parent.addView(t,p);}
     private void setRoot(LinearLayout content){
-        root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));setContentView(root);
+        root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
+        drawer=new DrawerLayout(this);drawer.setScrimColor(0x66000000);
+        drawer.addView(root,new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerPanel=sidePanel();
+        DrawerLayout.LayoutParams panelParams=new DrawerLayout.LayoutParams(dp(304),ViewGroup.LayoutParams.MATCH_PARENT);panelParams.gravity=GravityCompat.START;
+        drawer.addView(drawerPanel,panelParams);
+        drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+        setContentView(drawer);
+        // Screens swap in place inside one Activity, so without this the change looks like a hard cut.
+        if(nextTransition!=0){
+            int offset=nextTransition*dp(26);nextTransition=0;
+            drawer.setAlpha(0f);drawer.setTranslationX(offset);
+            drawer.animate().alpha(1f).translationX(0f).setDuration(190)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+        }
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int left=insets.getSystemWindowInsetLeft(),right=insets.getSystemWindowInsetRight();
             v.setPadding(dp(16)+left,insets.getSystemWindowInsetTop(),dp(16)+right,dp(8)+insets.getSystemWindowInsetBottom());return insets;
         });root.requestApplyInsets();
+        drawerPanel.setOnApplyWindowInsetsListener((v,insets)->{
+            v.setPadding(dp(16),dp(16)+insets.getSystemWindowInsetTop(),dp(16),dp(16));return insets;
+        });drawerPanel.requestApplyInsets();
     }
+    private LinearLayout sidePanel(){
+        LinearLayout panel=column();panel.setBackgroundColor(Color.WHITE);
+        LinearLayout brand=row();brand.setPadding(0,dp(4),0,dp(14));brand.addView(design.icon("paw",ACCENT,28));TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);panel.addView(brand);
+        String accountLabel=c.accountLabel();
+        TextView account=design.heading(accountLabel.isBlank()?"未登录":accountLabel,14);account.setMaxLines(1);account.setEllipsize(TextUtils.TruncateAt.END);panel.addView(account);
+        if(accountLabel.isBlank()){design.gap(panel,4);TextView host=text(Accounts.host(c.base),11,MUTED);host.setMaxLines(1);host.setEllipsize(TextUtils.TruncateAt.END);panel.addView(host);}
+        design.gap(panel,16);
+        MaterialButton create=design.button("新建对话","plus",true,v->{closeDrawer();confirmNewChat();});panel.addView(create,new LinearLayout.LayoutParams(-1,dp(50)));design.gap(panel,14);
+        panel.addView(sideItem("对话","chat",true,()->showHome()));
+        panel.addView(sideItem("智能体","folder",false,this::agents));
+        panel.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
+        panel.addView(sideItem("工具","settings",false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
+        panel.addView(sideItem("插件管理","plug",false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));
+        panel.addView(sideItem("设置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
+        panel.addView(sideItem("账户","server",false,this::accounts));
+        View spacer=new View(this);panel.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
+        TextView version=text("QwenPaw Android · v"+updater.version(),11,MUTED);version.setPadding(dp(8),dp(8),0,dp(4));panel.addView(version);
+        return panel;
+    }
+    private View sideItem(String label,String icon,boolean active,Runnable action){
+        LinearLayout item=row();item.setPadding(dp(10),0,dp(10),0);item.setBackground(design.ripple(active?Ui.TINT:Color.TRANSPARENT,14));item.setMinimumHeight(dp(48));
+        item.addView(design.icon(icon,active?ACCENT:MUTED,19));TextView text=design.heading(label,14);text.setTextColor(active?ACCENT:INK);text.setPadding(dp(12),0,0,0);item.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+
+        item.setOnClickListener(v->{closeDrawer();action.run();});item.setContentDescription(label);return item;
+    }
+    private void openDrawer(){if(drawer!=null)drawer.openDrawer(drawerPanel);}
+    private void closeDrawer(){if(drawer!=null&&drawerPanel!=null)drawer.closeDrawer(drawerPanel);}
     private Spinner spinner(String[] values,int selected){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values){
         @Override public View getView(int position,View convert,ViewGroup parent){TextView t=design.heading(getItem(position),14);t.setPadding(dp(10),0,0,0);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
     };a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setSelection(selected);return s;}
@@ -106,9 +202,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         JSONObject account=Accounts.find(c.accounts,target);if(account==null)target="";
         if(c.signingIn && !target.equals(loginTarget))c.cancelLogin();
         screen="login";loginTarget=target;connectFrom=c.signIns;accountLine=null;titleBox=null;if(!c.signingIn)c.loginStatus="";
-        LinearLayout outer=column();setRoot(outer);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-1));LinearLayout form=column();form.setPadding(dp(8),dp(28),dp(8),dp(24));scroll.addView(form);
-        LinearLayout brand=row();ImageView logo=design.icon("paw",ACCENT,32);brand.addView(logo);TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);form.addView(brand);design.gap(form,24);
-        form.addView(design.heading("连接你的智能体",30));design.gap(form,12);TextView subtitle=text(account!=null?"账户 · "+Accounts.label(account):c.accounts.length()>0?"添加新账户，已保存的账户不受影响。":"想法、问题和灵感，都从这里开始。",14,MUTED);subtitle.setLineSpacing(dp(4),1);form.addView(subtitle);design.gap(form,12);
+        LinearLayout outer=column();setRoot(outer);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-1));LinearLayout form=column();form.setPadding(dp(8),dp(16),dp(8),dp(20));scroll.addView(form);
+        if(c.loggedIn){LinearLayout nav=row();nav.addView(design.circleButton("返回会话列表","back",false,v->{c.cancelLogin();showHome();}));form.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));design.gap(form,8);}
+        LinearLayout brand=row();ImageView logo=design.icon("paw",ACCENT,32);brand.addView(logo);TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);form.addView(brand);design.gap(form,18);
+        form.addView(design.heading("连接你的智能体",27));design.gap(form,10);TextView subtitle=text(account!=null?"账户 · "+Accounts.label(account):c.accounts.length()>0?"添加新账户，已保存的账户不受影响。":"想法、问题和灵感，都从这里开始。",13,MUTED);subtitle.setLineSpacing(dp(3),1);form.addView(subtitle);design.gap(form,10);
         String server=account!=null?Json.str(account,"base"):c.accounts.length()==0?c.base:BuildConfig.DEFAULT_SERVER;
         okhttp3.HttpUrl current=null;try{current=okhttp3.HttpUrl.get(server);}catch(Exception ignored){}
         label(form,"服务器地址");LinearLayout address=row();address.setBackground(design.shape(Color.WHITE,14,Ui.LINE));
@@ -118,50 +215,104 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         label(form,"账号");EditText user=field("用户名",account==null || account.optBoolean("anonymous")?"":Json.str(account,"username"));form.addView(user);
         label(form,"密码");LinearLayout passwordRow=row();passwordRow.setBackground(design.shape(Color.WHITE,14,Ui.LINE));EditText password=field("密码","");password.setBackgroundColor(Color.TRANSPARENT);password.setInputType(129);password.setTransformationMethod(PasswordTransformationMethod.getInstance());passwordRow.addView(password,new LinearLayout.LayoutParams(0,dp(54),1));
         MaterialButton reveal=design.iconButton("显示密码","eye",v->{boolean hidden=password.getTransformationMethod()!=null;password.setTransformationMethod(hidden?null:PasswordTransformationMethod.getInstance());password.setSelection(password.length());v.setContentDescription(hidden?"隐藏密码":"显示密码");});passwordRow.addView(reveal);form.addView(passwordRow);
-        com.google.android.material.checkbox.MaterialCheckBox remember=new com.google.android.material.checkbox.MaterialCheckBox(this);remember.setText("记住密码，登录过期后自动重新登录");remember.setTextSize(13);remember.setTextColor(INK);remember.setMinHeight(dp(48));remember.setChecked(account!=null && account.optBoolean("remember"));form.addView(remember);
+        com.google.android.material.checkbox.MaterialCheckBox remember=new com.google.android.material.checkbox.MaterialCheckBox(this);remember.setText("记住密码，登录过期后自动重新登录");remember.setTextSize(12);remember.setTextColor(INK);remember.setMinHeight(dp(48));remember.setChecked(account!=null && account.optBoolean("remember"));form.addView(remember);
         label(form,"账户名称（可选）");EditText name=field("例如：公司、家里、测试环境",account==null?"":Json.str(account,"name"));form.addView(name);
         LinearLayout advanced=column();advanced.setVisibility(View.GONE);MaterialButton advancedToggle=design.button("高级连接选项","settings",false,v->{advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});design.tone(advancedToggle,Color.TRANSPARENT,MUTED);LinearLayout.LayoutParams toggleParams=new LinearLayout.LayoutParams(-2,dp(48));toggleParams.topMargin=dp(8);form.addView(advancedToggle,toggleParams);form.addView(advanced);
         label(advanced,"端口");EditText port=field("端口（留空使用默认值）",current==null || current.port()==80 || current.port()==443?"":String.valueOf(current.port()));port.setInputType(2);advanced.addView(port);
         label(advanced,"服务器路径");EditText prefix=field("路径前缀（可选，不包含 /api）",current==null?"":current.encodedPath().replaceAll("/+$",""));advanced.addView(prefix);
+        host.setOnFocusChangeListener((v,hasFocus)->{if(!hasFocus)splitAddress(protocol,host,port,prefix);});
         label(advanced,"访问令牌");EditText token=field("访问令牌（可选，令牌认证服务器使用）","");token.setInputType(129);token.setTransformationMethod(PasswordTransformationMethod.getInstance());advanced.addView(token);design.gap(advanced,8);
-        status=text(loginStatus(),12,MUTED);status.setPadding(dp(2),dp(4),0,dp(12));form.addView(status);
+        status=text(loginStatus(),11,c.statusError?0xffb8323b:MUTED);status.setPadding(dp(2),dp(4),0,dp(12));form.addView(status);
         Button connect=design.button("连接服务器","right",true,v->{
             if(c.signingIn)return;
-            try{String baseAddress=ServerAddress.create(protocol.getSelectedItem().toString(),host.getText().toString(),port.getText().toString(),prefix.getText().toString());
+            try{String raw=host.getText().toString().trim();
+                String baseAddress=looksLikeFullAddress(raw)?ServerAddress.parse(raw,protocol.getSelectedItem().toString())
+                    :ServerAddress.create(protocol.getSelectedItem().toString(),raw,port.getText().toString(),prefix.getText().toString());
                 c.login(loginTarget,name.getText().toString(),baseAddress,user.getText().toString().trim(),password.getText().toString(),token.getText().toString().trim(),remember.isChecked());password.setText("");token.setText("");
             }catch(Exception e){notice(e.getMessage());}
-        });connect.setTextSize(15);form.addView(connect,new LinearLayout.LayoutParams(-1,dp(60)));design.gap(form,16);
-        TextView privacy=text("默认不保存密码 · 登录令牌加密存储在本机",11,MUTED);privacy.setGravity(Gravity.CENTER);form.addView(privacy);
-        TextView protocolNote=text("建议使用 HTTPS 保护连接",11,MUTED);protocolNote.setGravity(Gravity.CENTER);design.gap(form,6);form.addView(protocolNote);
+        });connect.setTextSize(14);form.addView(connect,new LinearLayout.LayoutParams(-1,dp(60)));design.gap(form,16);
+        TextView privacy=text("默认不保存密码 · 登录令牌加密存储在本机",10,MUTED);privacy.setGravity(Gravity.CENTER);form.addView(privacy);
+        TextView protocolNote=text("建议使用 HTTPS 保护连接",10,MUTED);protocolNote.setGravity(Gravity.CENTER);design.gap(form,6);form.addView(protocolNote);
         if(c.accounts.length()>0)form.addView(button("切换或添加账户（"+c.accounts.length()+"）",v->accounts()));
         form.addView(button("检查更新 · "+updater.version(),v->updater.check(true)));
-        if(c.loggedIn)form.addView(button("返回聊天",v->{c.cancelLogin();showChat();}));
+        if(c.loggedIn)form.addView(button("返回会话列表",v->{c.cancelLogin();showHome();}));
     }
+    /** True for something that should bypass the separate scheme/port/path fields. */
+    private boolean looksLikeFullAddress(String raw){
+        if(raw.contains("://"))return true;
+        if(raw.startsWith("[")&&raw.contains("]"))return true;
+        int first=raw.indexOf(':'),last=raw.lastIndexOf(':');
+        return first>0 && first==last && raw.substring(first+1).chars().allMatch(Character::isDigit);
+    }
+    /** Splits a pasted http://host:port/prefix into the visible fields. */
+    private void splitAddress(Spinner protocol,EditText host,EditText port,EditText prefix){
+        String raw=host.getText().toString().trim();
+        if(!looksLikeFullAddress(raw))return;
+        try{
+            String base=ServerAddress.parse(raw,protocol.getSelectedItem().toString());
+            okhttp3.HttpUrl url=okhttp3.HttpUrl.get(base);
+            protocol.setSelection("http".equals(url.scheme())?1:0);
+            host.setText(url.host());
+            port.setText(url.port()==80 || url.port()==443?"":String.valueOf(url.port()));
+            prefix.setText(url.encodedPath().replaceAll("/+$",""));
+            notice("已识别为 "+base);
+        }catch(IllegalArgumentException e){notice(e.getMessage());}
+    }
+    MessageActions.Registry messageActions(){return messageActions;}
     private void showChat(){
-        screen="chat";approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
-        LinearLayout top=row();top.addView(design.iconButton("更多选项","more",v->more()));
-        titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(8),0,dp(8),0);titleBox.setBackground(design.ripple(BG,12));titleBox.setOnClickListener(v->accounts());
-        title=design.heading("QwenPaw",17);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleBox.addView(title);
-        accountLine=text("",11,MUTED);accountLine.setMaxLines(1);accountLine.setEllipsize(TextUtils.TruncateAt.END);accountLine.setPadding(0,dp(3),0,0);titleBox.addView(accountLine);top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(48),1));
-        MaterialButton newChat=design.iconButton("新建对话","new",v->{if(allowNavigation("new-chat"))c.newChat();});newChat.setTooltipText("新建对话");top.addView(newChat);top.addView(design.iconButton("历史对话","clock",v->history()));page.addView(top,new LinearLayout.LayoutParams(-1,dp(56)));
-        LinearLayout selectors=row();agentButton=design.chip("工作区","folder",v->agents());modelButton=design.chip("模型","chevron",v->models());modelButton.setContentDescription("模型设置");
-        selectors.addView(agentButton,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams modelParams=new LinearLayout.LayoutParams(0,dp(48),2);modelParams.leftMargin=dp(8);selectors.addView(modelButton,modelParams);page.addView(selectors);
-        status=text("已连接",11,MUTED);status.setMaxLines(2);status.setPadding(dp(4),dp(4),dp(4),dp(4));page.addView(status);
+        screen="chat";homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
+        LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
+        top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
+        titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->{if(c.chat==null)showHome();else chatActions(c.chat);});
+        title=design.heading("QwenPaw",20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleBox.addView(title);
+        titleBox.setContentDescription("对话标题，点击打开对话操作");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
+        top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()));
+        LinearLayout.LayoutParams moreGap=new LinearLayout.LayoutParams(dp(52),dp(52));moreGap.leftMargin=dp(6);
+        top.addView(design.circleButton("对话操作","menu",false,v->{if(c.chat==null)showHome();else chatActions(c.chat);}),moreGap);
+        page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
+        accountLine=null;
+        if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+        addStatusBanner(page);
         FrameLayout center=new FrameLayout(this);page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
-        list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(12),0,dp(12));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // After every layout the geometry may have changed (content grew, item collapsed), so the
+        // button state is recomputed rather than only when a scroll event happens to fire. When we
+        // are still following, the scroll runs first and recomputes from the new position; checking
+        // before it would flash the button for a frame on every incoming delta.
+        list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter=new MessageAdapter(this,c);list.setAdapter(adapter);center.addView(list,new FrameLayout.LayoutParams(-1,-1));
         empty=welcome();center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
-        follow=design.button("回到最新","down",true,v->{userScrolling=false;list.stopScroll();c.autoFollow=true;c.expanded.clear();adapter.update(c.transcript.rows());followChanged();scrollBottom();});
-        FrameLayout.LayoutParams bottom=new FrameLayout.LayoutParams(-2,dp(48),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);bottom.bottomMargin=dp(8);center.addView(follow,bottom);
+        // Scrolling to the newest message must not touch the process disclosures: clearing expanded
+        // collapsed every step the user had opened, which read as the button "closing things".
+        follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
+        design.tone((MaterialButton)follow,Color.WHITE,MUTED);
+        ((MaterialButton)follow).setStrokeWidth(dp(1));((MaterialButton)follow).setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));follow.setElevation(dp(3));
+        // Floating over the transcript, centered just above the composer like the reference app.
+        FrameLayout.LayoutParams followParams=new FrameLayout.LayoutParams(dp(44),dp(44));
+        followParams.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;followParams.bottomMargin=dp(14);
+        center.addView(follow,followParams);
+        // Soft fade behind the floating button so the transcript never shows through around it.
+        View followFade=new View(this);
+        final android.graphics.drawable.GradientDrawable fade=new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+            new int[]{Ui.BG,0x00ffffff|(Ui.BG&0x00FFFFFF)});
+        followFade.setBackground(fade);
+        FrameLayout.LayoutParams fadeParams=new FrameLayout.LayoutParams(-1,dp(60));
+        fadeParams.gravity=Gravity.BOTTOM;
+        center.addView(followFade,fadeParams);
+        follow.bringToFront();
         list.addOnScrollListener(new RecyclerView.OnScrollListener(){
             @Override public void onScrollStateChanged(RecyclerView v,int state){
-                if(state==RecyclerView.SCROLL_STATE_DRAGGING){userScrolling=true;c.pauseFollow();followChanged();}
-                else if(state==RecyclerView.SCROLL_STATE_IDLE && userScrolling){userScrolling=false;resumeFollowAtBottom();}
+                if(state==RecyclerView.SCROLL_STATE_DRAGGING){userScrolling=true;followChanged();}
+                else if(state==RecyclerView.SCROLL_STATE_IDLE&&userScrolling){userScrolling=false;followChanged();}
             }
             @Override public void onScrolled(RecyclerView v,int dx,int dy){
-                if(userScrolling && dy>0)resumeFollowAtBottom();
-                else if(userScrolling && dy<0 && c.autoFollow && v.canScrollVertically(1))c.pauseFollow();
-                // DRAGGING starts before the first pixels move away from the bottom.
+                // One rule for both directions, checked against real geometry: moving away from the
+                // bottom stops auto-scroll, arriving at the bottom re-arms it. The old version keyed
+                // off "did the user drag" and a follow flag, so a stale flag kept the button on
+                // screen even when nothing was below the fold.
+                boolean below=v.canScrollVertically(1);
+                if(below&&dy<0&&c.autoFollow)c.pauseFollow();
+                else if(!below&&!c.autoFollow){c.autoFollow=true;adapter.followProcessDetails(v);}
                 followChanged();
             }
         });
@@ -169,57 +320,268 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         approvalScroll.setOnHierarchyChangeListener(null);
         attachmentBox=column();page.addView(attachmentBox);
         LinearLayout composer=column();composer.setPadding(dp(8),dp(4),dp(8),dp(6));composer.setBackground(design.shape(Color.WHITE,26,Ui.LINE));
-        input=field("发送消息…",c.draft);input.setSingleLine(false);input.setMinLines(1);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setBackgroundColor(Color.TRANSPARENT);input.setTextSize(15);input.setPadding(dp(12),dp(12),dp(12),dp(8));composer.addView(input);
+        input=field("发送消息…",c.draft);input.setSingleLine(false);input.setMinLines(1);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setBackgroundColor(Color.TRANSPARENT);input.setTextSize(14);input.setPadding(dp(12),dp(10),dp(12),dp(6));composer.addView(input);
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int n,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!syncing){c.draft=s.toString();updateSend();}}public void afterTextChanged(Editable e){}});
-        LinearLayout modes=row();loopButton=design.chip("Loop","loop",v->loopModes());design.tone((MaterialButton)loopButton,Color.TRANSPARENT,MUTED);modes.addView(loopButton,new LinearLayout.LayoutParams(-2,dp(48)));levelButton=design.chip("自动模式","shield",v->approvalModes());design.tone((MaterialButton)levelButton,Color.TRANSPARENT,MUTED);modes.addView(levelButton,new LinearLayout.LayoutParams(-2,dp(48)));modes.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));usageButton=design.chip("用量",null,v->contextUsage());usageButton.setContentDescription("上下文用量");modes.addView(usageButton,new LinearLayout.LayoutParams(-2,dp(48)));page.addView(modes);
+        LinearLayout modes=row();
+        HorizontalScrollView modeScroll=new HorizontalScrollView(this);modeScroll.setHorizontalScrollBarEnabled(false);modeScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout modeRow=row();modeScroll.addView(modeRow);
+        // All four mode controls share one visual language: soft pill, 11sp, 34dp tall.
+        loopButton=design.modeChip("Loop","loop",v->loopModes());modeRow.addView(loopButton,new LinearLayout.LayoutParams(-2,dp(34)));design.gapRow(modeRow,6);
+        modelButton=design.modeChip(currentModelLabel(),"chevron",v->thinking());modelButton.setContentDescription("思考强度与模型");modeRow.addView(modelButton,new LinearLayout.LayoutParams(-2,dp(34)));design.gapRow(modeRow,6);
+        levelButton=design.modeChip("自动","shield",v->approvalModes());modeRow.addView(levelButton,new LinearLayout.LayoutParams(-2,dp(34)));
+        modes.addView(modeScroll,new LinearLayout.LayoutParams(0,dp(48),1));
+        usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));
+        LinearLayout badgeTap=row();badgeTap.setPadding(dp(6),0,dp(2),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(30),dp(30)));
+        badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));page.addView(modes);
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
-        MaterialButton navigation=design.button("导航","menu",false,v->questionNavigation());navigation.setContentDescription("对话导航");navigation.setSingleLine(true);design.tone(navigation,Color.TRANSPARENT,MUTED);tools.addView(navigation,new LinearLayout.LayoutParams(-2,dp(48)));tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        // No "导航" entry here: the composer stays to + / 命令 / send.
+        tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         send=design.iconButton("发送","arrow",v->{if(c.running)c.stop();else c.send();});design.tone((MaterialButton)send,ACCENT,Color.WHITE);tools.addView(send);composer.addView(tools);page.addView(composer);changed();
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
+    private void showHome(){
+        screen="home";homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";list=null;adapter=null;empty=null;
+        ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
+        LinearLayout page=column();setRoot(page);
+        if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+        LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
+        top.addView(design.circleButton("打开侧边栏","menu",false,v->openDrawer()));
+        titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(14),0,dp(10),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->accounts());
+        LinearLayout titleRow=row();title=design.heading(homeTitle(),20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleRow.addView(title,new LinearLayout.LayoutParams(-2,-2));
+        ImageView chevron=design.icon("chevron",INK,17);LinearLayout.LayoutParams chevronParams=new LinearLayout.LayoutParams(dp(17),dp(17));chevronParams.leftMargin=dp(6);titleRow.addView(chevron,chevronParams);titleBox.addView(titleRow);
+        accountLine=text("QwenPaw · 会话",11,MUTED);accountLine.setPadding(0,dp(3),0,0);titleBox.addView(accountLine);titleBox.setContentDescription(homeTitle()+"，切换账户");
+        top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(56),1));
+        top.addView(design.circleButton("搜索对话","search",false,v->toggleHomeSearch()));
+        LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(48),dp(48));plusParams.leftMargin=dp(8);
+        top.addView(design.circleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
+        HorizontalScrollView pills=new HorizontalScrollView(this);pills.setHorizontalScrollBarEnabled(false);pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout selectors=row();pills.addView(selectors);
+        homeWorkspacePill=design.pill("智能体 · "+agentName(),"folder",false,v->agents());selectors.addView(homeWorkspacePill);
+        homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));LinearLayout.LayoutParams allParams=new LinearLayout.LayoutParams(-2,dp(48));allParams.leftMargin=dp(8);selectors.addView(homeAllPill,allParams);
+        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(48));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
+        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(50));pillsParams.topMargin=dp(2);page.addView(pills,pillsParams);
+        addStatusBanner(page);
+        homeSearch=field("搜索对话","");homeSearch.setVisibility(View.GONE);homeSearch.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int f){}
+            public void afterTextChanged(Editable e){}
+            public void onTextChanged(CharSequence s,int a,int b,int n){homeSignature="";renderHomeRows();}
+        });LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(52));searchParams.topMargin=dp(4);page.addView(homeSearch,searchParams);
+        FrameLayout center=new FrameLayout(this);page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
+        homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));
+        homeAdapter=new HomeAdapter();homeList.setAdapter(homeAdapter);center.addView(homeList,new FrameLayout.LayoutParams(-1,-1));
+        homeEmpty=homeEmptyView();center.addView(homeEmpty,new FrameLayout.LayoutParams(-1,-1));
+        homeList.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)openChat(row.chat);}});
+        homeList.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)chatActions(row.chat);}return true;});
+        updateHomeHeader();updateStatus();renderHomeRows();
+        loadHomeChats();
+        c.refreshChatGroups();
+    }
+    private View homeEmptyView(){
+        LinearLayout box=column();box.setGravity(Gravity.CENTER);box.setPadding(dp(16),dp(16),dp(16),dp(16));
+        TextView headline=design.heading("还没有对话",20);headline.setGravity(Gravity.CENTER);box.addView(headline);design.gap(box,10);
+        TextView intro=text("新建一个对话，把想法变成下一步。",12,MUTED);intro.setGravity(Gravity.CENTER);box.addView(intro);design.gap(box,18);
+        MaterialButton create=design.button("新建对话","plus",true,v->confirmNewChat());box.addView(create,new LinearLayout.LayoutParams(dp(180),dp(52)));
+        return box;
+    }
+    private String homeTitle(){
+        JSONObject account=Accounts.find(c.accounts,c.accountId);
+        String name=account==null?"":Json.str(account,"name");
+        if(!name.isBlank())return name;
+        if(!c.username.isEmpty())return c.username;
+        String host=Accounts.host(c.base);
+        return host.isEmpty()?"QwenPaw":host;
+    }
+    private void updateHomeHeader(){
+        if(title==null||!"home".equals(screen))return;
+        title.setText(homeTitle());accountLine.setText("QwenPaw · 会话");titleBox.setContentDescription(homeTitle()+"，切换账户");
+        if(homeWorkspacePill!=null)homeWorkspacePill.setText("智能体 · "+agentName());
+        stylePill(homeAllPill,!c.archived);stylePill(homeArchivedPill,c.archived);
+    }
+    private void stylePill(MaterialButton button,boolean selected){
+        if(button==null)return;
+        if(selected){design.tone(button,Ui.TINT,ACCENT);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
+        else{design.tone(button,Color.WHITE,INK);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
+    }
+    private void setHomeArchived(boolean archived){
+        if(c.archived==archived){updateHomeHeader();return;}
+        c.archived=archived;updateHomeHeader();homeSignature="";
+        loadHomeChats();
+    }
+    private void toggleHomeSearch(){
+        if(homeSearch==null)return;
+        homeSearchVisible=!homeSearchVisible;homeSearch.setVisibility(homeSearchVisible?View.VISIBLE:View.GONE);
+        if(homeSearchVisible){homeSearch.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(homeSearch,0);}
+        else{homeSearch.setText("");homeSignature="";renderHomeRows();}
+    }
+    private void openChat(JSONObject chat){
+        if(chat==null)return;
+        // No blocking dialog while a turn runs; the controller keeps the running stream alive.
+        nextTransition=1;c.open(chat);showChat();
+    }
+    private void confirmNewChat(){
+        nextTransition=1;c.newChat();showChat();
+    }
+    private void addStatusBanner(LinearLayout parent){
+        statusBanner=row();statusBanner.setPadding(dp(10),dp(8),dp(10),dp(8));statusBanner.setBackground(design.shape(Ui.SOFT,12,0));statusBanner.setVisibility(View.GONE);
+        statusIcon=design.icon("clock",MUTED,16);statusBanner.addView(statusIcon);
+        statusText=text("",11,MUTED);statusText.setMaxLines(3);LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(0,-2,1);textParams.leftMargin=dp(8);statusBanner.addView(statusText,textParams);
+        statusRetry=text("重试",11,0xffb8323b);statusRetry.setPadding(dp(10),dp(6),dp(2),dp(6));statusRetry.setClickable(true);statusRetry.setOnClickListener(v->retryConnection());statusBanner.addView(statusRetry);
+        parent.addView(statusBanner,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void loadHomeChats(){
+        c.refreshChats(
+            ()->{if("home".equals(screen)){homeError=false;homeMessage="";renderHomeRows();updateStatus();}},
+            ()->{if("home".equals(screen)){homeError=true;homeMessage=c.status;updateStatus();}});
+    }
+    private void updateStatus(){
+        if(statusBanner==null)return;
+        boolean error;String value;boolean visible;
+        if("home".equals(screen)){
+            error=homeError;
+            value=homeError?homeMessage:(c.chatsLoading&&(homeAdapter==null||homeAdapter.getCount()==0)?"正在加载对话…":"");
+            visible=homeError||(!value.isEmpty()&&c.chatsLoading);
+        }else{
+            value=c.status+(c.uploads>0?" · 正在上传 "+c.uploads+" 个文件":"");
+            error=c.statusError;
+            boolean important=value.startsWith("正在加载")||value.startsWith("正在读取")||value.startsWith("正在停止")
+                ||value.startsWith("连接中断")||value.startsWith("网络中断")||value.startsWith("登录已过期")||c.uploads>0;
+            visible=error||important;
+        }
+        statusText.setText(value);statusText.setTextColor(error?0xffb8323b:MUTED);
+        statusIcon.setImageDrawable(new Ui.Glyph(error?"warning":"clock",error?0xffb8323b:MUTED));
+        statusBanner.setBackground(design.shape(error?0xffffecec:Ui.SOFT,12,0));
+        statusRetry.setVisibility(error?View.VISIBLE:View.GONE);
+        statusBanner.setVisibility(visible?View.VISIBLE:View.GONE);
+    }
+    private void retryConnection(){
+        if("home".equals(screen)){
+            homeError=false;homeMessage="";updateStatus();loadHomeChats();c.refreshChatGroups();return;
+        }
+        c.statusError=false;c.status="正在重新连接…";c.emit();
+        if(c.chat!=null&&c.loggedIn){c.refreshChats(false);c.reconnect();}
+        else{c.refreshCatalog();c.refreshChats(false);c.refreshChatGroups();}
+        updateStatus();
+    }
+    private void renderHomeRows(){
+        if(homeList==null||homeAdapter==null||!"home".equals(screen))return;
+        String query=homeSearch==null?"":homeSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+        List<ChatHistory.HomeRow> rows=ChatHistory.homeRows(c.chats,c.chatGroups,System.currentTimeMillis());
+        List<ChatHistory.HomeRow> filtered=new ArrayList<>();
+        if(query.isEmpty())filtered.addAll(rows);
+        else for(ChatHistory.HomeRow row:rows)if(!row.isHeader()&&!row.isHint()&&Json.str(row.chat,"name").toLowerCase(Locale.ROOT).contains(query))filtered.add(row);
+        StringBuilder signature=new StringBuilder(query).append('|').append(c.archived).append('|').append(c.chatGroups.toString()).append('|').append(c.chatsLoading).append('|').append(c.chat==null?"":Json.str(c.chat,"id")).append('|');
+        for(ChatHistory.HomeRow row:rows)signature.append(row.isHeader()?row.header:row.isHint()?"hint:"+row.hint:Json.str(row.chat,"id")+"#"+Json.str(row.chat,"name")+"#"+Json.str(row.chat,"status")+"#"+Json.str(row.chat,"updated_at")+"#"+row.chat.optBoolean("pinned")).append(';');
+        String next=signature.toString();if(next.equals(homeSignature))return;homeSignature=next;
+        homeAdapter.submit(filtered);
+        boolean showEmpty=filtered.isEmpty()&&query.isEmpty()&&!c.chatsLoading;
+        homeEmpty.setVisibility(showEmpty?View.VISIBLE:View.GONE);
+        homeList.setVisibility(showEmpty?View.GONE:View.VISIBLE);
+    }
+    private final class HomeAdapter extends BaseAdapter {
+        private List<ChatHistory.HomeRow> rows=new ArrayList<>();
+        List<ChatHistory.HomeRow> rows(){return rows;}
+        void submit(List<ChatHistory.HomeRow> next){rows=next;notifyDataSetChanged();}
+        @Override public int getCount(){return rows.size();}
+        @Override public Object getItem(int position){return rows.get(position);}
+        @Override public long getItemId(int position){return position;}
+        @Override public int getViewTypeCount(){return 3;}
+        @Override public int getItemViewType(int position){ChatHistory.HomeRow row=rows.get(position);return row.isHeader()?0:row.isHint()?2:1;}
+        @Override public boolean isEnabled(int position){ChatHistory.HomeRow row=rows.get(position);return !row.isHeader()&&!row.isHint();}
+        @Override public View getView(int position,View convert,ViewGroup parent){
+            ChatHistory.HomeRow entry=rows.get(position);
+            if(entry.isHeader()){
+                LinearLayout header=row();header.setPadding(dp(4),dp(14),dp(4),dp(4));
+                header.addView(design.icon(entry.icon==null?"chat":entry.icon,MUTED,16));
+                TextView label=text(entry.header,11,MUTED);label.setPadding(dp(8),0,0,0);header.addView(label);
+                header.setContentDescription("分组："+entry.header);return header;
+            }
+            if(entry.isHint()){TextView empty=text(entry.hint,11,MUTED);empty.setPadding(dp(30),dp(2),dp(4),dp(10));return empty;}
+            JSONObject chat=entry.chat;boolean running=Json.str(chat,"status").equals("running");
+            boolean current=c.chat!=null&&Json.str(c.chat,"id").equals(Json.str(chat,"id"));
+            LinearLayout item=row();item.setPadding(dp(4),dp(10),dp(4),dp(10));item.setBackground(design.ripple(BG,12));
+            LinearLayout words=column();LinearLayout first=row();
+            TextView name=design.heading(Json.str(chat,"name","New Chat"),14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            if(running){View dot=new View(MainActivity.this);dot.setBackground(design.shape(ACCENT,4,0));LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.leftMargin=dp(8);first.addView(dot,dotParams);}
+            words.addView(first);design.gap(words,4);
+            TextView detail=text(ChatHistory.displayTime(chat)+(running?" · 运行中":""),11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
+            item.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+            // The accented row background already marks the current chat; no check mark needed.
+            MaterialButton manage=design.iconButton("管理对话","more",v->chatActions(chat));manage.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));item.addView(manage);
+            item.setOnClickListener(v->openChat(chat));
+            item.setOnLongClickListener(v->{chatActions(chat);return true;});
+            item.setClickable(true);item.setFocusable(true);
+            item.setContentDescription(Json.str(chat,"name","New Chat")+(running?"，运行中":"")+(current?"，当前对话":"")+"，长按管理");
+            return item;
+        }
+    }
     private View welcome(){
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);LinearLayout content=column();content.setGravity(Gravity.CENTER_VERTICAL);content.setPadding(dp(12),dp(24),dp(12),dp(24));scroll.addView(content);
-        ImageView mark=design.icon("paw",ACCENT,52);mark.setPadding(dp(10),dp(10),dp(10),dp(10));mark.setBackground(design.shape(Ui.TINT,18,0));content.addView(mark);design.gap(content,24);
-        TextView headline=design.heading("有什么想聊的？",28);content.addView(headline);design.gap(content,12);TextView intro=text("一起理清思路，把想法变成下一步。",14,MUTED);intro.setLineSpacing(dp(4),1);content.addView(intro);design.gap(content,28);
-        LinearLayout recommendations=row();TextView caption=text("试着问问",12,MUTED);recommendations.addView(caption,new LinearLayout.LayoutParams(0,-2,1));recommendations.addView(design.iconButton("换一组提示词","loop",v->{c.refreshWelcomePrompts();renderPrompts();}));content.addView(recommendations);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);LinearLayout content=column();content.setGravity(Gravity.TOP);content.setPadding(dp(4),dp(22),dp(4),dp(20));scroll.addView(content);
+        TextView headline=design.heading("有什么想聊的？",24);content.addView(headline);design.gap(content,8);TextView intro=text("一起理清思路，把想法变成下一步。",13,MUTED);intro.setLineSpacing(dp(4),1);content.addView(intro);design.gap(content,24);
+        LinearLayout recommendations=row();recommendations.addView(design.icon("spark",MUTED,17));TextView caption=text("试着问问",12,MUTED);LinearLayout.LayoutParams captionParams=new LinearLayout.LayoutParams(0,-2,1);captionParams.leftMargin=dp(8);recommendations.addView(caption,captionParams);recommendations.addView(design.iconButton("换一组提示词","loop",v->{c.refreshWelcomePrompts();renderPrompts();}));content.addView(recommendations);
         promptCards=column();content.addView(promptCards);displayedPrompts=null;renderPrompts();
         final int[] layoutMode={-1};scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{int mode=b-t<dp(240)?2:b-t<dp(390)?1:0;if(layoutMode[0]==mode)return;layoutMode[0]=mode;
-            for(int i:new int[]{3,4,5})content.getChildAt(i).setVisibility(mode==2?View.GONE:View.VISIBLE);
-            content.getChildAt(0).setVisibility(mode==0?View.VISIBLE:View.GONE);content.getChildAt(1).setVisibility(mode==0?View.VISIBLE:View.GONE);
-            content.setPadding(dp(12),dp(mode==0?24:12),dp(12),dp(mode==0?24:12));headline.setTextSize(mode==2?20:mode==1?26:28);
+            content.getChildAt(0).setVisibility(mode==2?View.GONE:View.VISIBLE);content.getChildAt(1).setVisibility(mode==2?View.GONE:View.VISIBLE);
+            content.setPadding(dp(4),dp(mode==0?28:16),dp(4),dp(mode==0?24:16));headline.setTextSize(mode==2?18:mode==1?22:24);
         });return scroll;
     }
     private void renderPrompts(){
         if(promptCards==null||displayedPrompts==c.welcomePrompts)return;displayedPrompts=c.welcomePrompts;promptCards.removeAllViews();
-        for(WelcomePrompts.Prompt prompt:displayedPrompts){
-            LinearLayout card=column();card.setPadding(dp(16),dp(14),dp(16),dp(14));card.setBackground(design.ripple(Color.WHITE,16));card.addView(design.heading(prompt.title(),14));design.gap(card,6);
-            TextView summary=text(prompt.text(),12,MUTED);summary.setMaxLines(3);summary.setEllipsize(TextUtils.TruncateAt.END);summary.setLineSpacing(dp(3),1);card.addView(summary);
-            card.setContentDescription("推荐提问："+prompt.title());card.setOnClickListener(v->{c.usePrompt(prompt);input.requestFocus();});card.setFocusable(true);promptCards.addView(card,new LinearLayout.LayoutParams(-1,-2));design.gap(promptCards,10);
+        for(int i=0;i<displayedPrompts.size();i++){
+            WelcomePrompts.Prompt prompt=displayedPrompts.get(i);
+            LinearLayout item=row();item.setPadding(dp(2),dp(11),dp(8),dp(11));item.setBackground(design.ripple(BG,12));
+            LinearLayout words=column();words.addView(design.heading(prompt.title(),14));design.gap(words,4);
+            TextView summary=text(prompt.text(),12,MUTED);summary.setMaxLines(2);summary.setEllipsize(TextUtils.TruncateAt.END);summary.setLineSpacing(dp(3),1);words.addView(summary);
+            item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));
+            item.setContentDescription("推荐提问："+prompt.title()+"，点击填入输入框");item.setOnClickListener(v->{c.usePrompt(prompt);input.requestFocus();notice("已填入输入框");});item.setFocusable(true);
+            promptCards.addView(item,new LinearLayout.LayoutParams(-1,-2));
+            if(i<displayedPrompts.size()-1){View line=new View(this);line.setBackgroundColor(Ui.LINE);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,dp(1));lineParams.leftMargin=dp(2);lineParams.rightMargin=dp(2);promptCards.addView(line,lineParams);}
         }
     }
     @Override public void changed(){
         if(activePanel!=null&&panelScope!=c.scope()){activePanel.dismiss();}else if(panelRefresh!=null)panelRefresh.run();
         if(screen.equals("login")){
-            if(c.loggedIn && c.signIns!=connectFrom){showChat();return;}
-            if(status!=null)status.setText(loginStatus());return;
+            if(c.loggedIn && c.signIns!=connectFrom){showHome();return;}
+            if(status!=null){status.setText(loginStatus());status.setTextColor(c.statusError?0xffb8323b:MUTED);}return;
         }
         if(!c.loggedIn){showLogin(c.accountId);return;}
+        if(screen.equals("home")){updateHomeHeader();updateStatus();renderHomeRows();return;}
         if(!screen.equals("chat"))return;
-        title.setText(c.chat==null?"QwenPaw":Json.str(c.chat,"name","新对话"));String account=c.accountLabel();accountLine.setText(account);accountLine.setVisibility(account.isEmpty()?View.GONE:View.VISIBLE);titleBox.setContentDescription(title.getText()+(account.isEmpty()?"":"，"+account)+"，切换账户");status.setText(c.status+(c.uploads>0?" · 正在上传 "+c.uploads+" 个文件":""));status.setVisibility(c.status.equals("已连接") && c.uploads==0?View.GONE:View.VISIBLE);
-        agentButton.setText(agentName());modelButton.setText(currentModelLabel());
-        loopButton.setText("Loop · "+loopName(c.selectedLoop));levelButton.setText(levelName(c.approvalLevel));design.tone((MaterialButton)levelButton,levelBackground(c.approvalLevel),levelInk(c.approvalLevel));((MaterialButton)levelButton).setIcon(new Ui.Glyph(levelGlyph(c.approvalLevel),levelInk(c.approvalLevel)));updateUsage();updateSend();
+        title.setText(c.chat==null?"QwenPaw":Json.str(c.chat,"name","新对话"));titleBox.setContentDescription(title.getText()+"，点击打开对话操作");
+        updateStatus();modelButton.setText(currentModelLabel());
+        boolean modelLocked=c.running||c.busy||c.thinkingLoading;modelButton.setEnabled(!modelLocked);
+        // The chip icon mirrors the active Loop mode, matching what the Loop panel shows.
+        loopButton.setText(loopShortName(c.selectedLoop));loopButton.setContentDescription("Loop · "+loopName(c.selectedLoop));
+        loopButton.setIcon(new Ui.Glyph(loopGlyph(c.selectedLoop),INK));
+        int levelTint=levelAccent(c.approvalLevel);
+        levelButton.setText(levelShort(c.approvalLevel));levelButton.setContentDescription("审批模式 · "+levelName(c.approvalLevel));
+        design.tone((MaterialButton)levelButton,Ui.SOFT,INK);((MaterialButton)levelButton).setIcon(new Ui.Glyph(levelGlyph(c.approvalLevel),levelTint));
+        updateUsage();updateSend();
         if(!input.getText().toString().equals(c.draft)){syncing=true;input.setText(c.draft);input.setSelection(input.length());syncing=false;}
         List<Transcript.Row> rows=c.transcript.rows();adapter.update(rows);empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
         renderPrompts();renderAttachments();renderApprovals();followChanged();if(c.autoFollow)scrollBottom();
     }
     private void updateSend(){if(send==null)return;send.setContentDescription(c.stopping()?"正在停止":c.running?"停止":"发送");((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Color.WHITE));send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));}
-    private void resumeFollowAtBottom(){
-        if(list==null||c.autoFollow||list.canScrollVertically(1))return;
-        c.autoFollow=true;c.expanded.clear();adapter.update(c.transcript.rows());followChanged();scrollBottom();
+    /** Retries a failed user message; the bubble flips back to "发送中" immediately. */
+    public void retrySend(Transcript.Row row){
+        if(row==null||row.messageId.isEmpty())return;
+        if(c.running||c.busy){notice("请等待当前任务结束");return;}
+        c.retry(row.messageId);
     }
+    /**
+     * The floating "jump to latest" button appears only while something is actually below the fold.
+     *
+     * <p>Deriving it from the follow flag alone was the bug behind a button that never went away:
+     * the flag could disagree with the scroll position, and nothing ever recomputed the view. The
+     * scroll position is now the sole authority, so the button hides the moment the list reaches
+     * the bottom, however it got there.
+     */
     public void followChanged(){
-        if(follow!=null)follow.setVisibility(c.autoFollow||list==null?View.GONE:View.VISIBLE);
-        if(c.autoFollow&&adapter!=null&&list!=null)adapter.followProcessDetails(list);
+        if(follow==null||list==null)return;
+        boolean show=list.canScrollVertically(1)&&!c.autoFollow;
+        // onScrolled fires for every pixel; rewriting visibility each time forced a full relayout of
+        // the list container, and that pause was visible while the floating button appeared.
+        if(followShown!=show){followShown=show;follow.setVisibility(show?View.VISIBLE:View.GONE);}
+        if(c.autoFollow&&adapter!=null)adapter.followProcessDetails(list);
     }
     private void scrollBottom(){
         if(!c.autoFollow||list==null||tailScrollQueued)return;
@@ -228,32 +590,253 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(list.isComputingLayout()||list.hasPendingAdapterUpdates()){scrollBottom();return;}
             LinearLayoutManager layout=(LinearLayoutManager)list.getLayoutManager();int last=adapter.getItemCount()-1;
             View tail=layout.findViewByPosition(last);
-            if(tail==null){layout.scrollToPositionWithOffset(last,list.getHeight()-list.getPaddingTop()-list.getPaddingBottom()-1);return;}
+            if(tail==null){layout.scrollToPositionWithOffset(last,list.getHeight()-list.getPaddingTop()-list.getPaddingBottom()-1);followChanged();return;}
             int delta=layout.getDecoratedBottom(tail)-(list.getHeight()-list.getPaddingBottom());
             if(delta>0)list.scrollBy(0,delta);
+            // Recompute from the position we just reached, not from the one before the scroll.
+            followChanged();
         });
     }
     @Override public void notice(String message){if(message!=null)Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     private String agentName(){for(int i=0;i<c.agents.length();i++){JSONObject a=c.agents.optJSONObject(i);if(a!=null&&Json.str(a,"id").equals(c.agent))return Json.str(a,"name",c.agent);}return c.agent;}
-    private String currentModelLabel(){String id=Json.str(c.thinking,"model");if(id.isEmpty())return "选择模型";
+    private String currentModelLabel(){String id=Json.str(c.thinking,"model");if(id.isEmpty())return c.thinkingLoading?"加载中…":c.chat==null?"未选择":"跟随工作区";
         for(int i=0;i<c.providers.length();i++){JSONObject p=c.providers.optJSONObject(i);if(p==null||!Json.str(p,"id").equals(Json.str(c.thinking,"provider_id")))continue;for(String key:List.of("models","extra_models")){JSONArray models=Json.array(p.opt(key));for(int j=0;j<models.length();j++){JSONObject m=models.optJSONObject(j);if(m!=null&&Json.str(m,"id").equals(id))return Json.str(m,"name",id);}}}return Json.str(c.thinking,"model_name",id);}
-    private String loopName(JSONObject mode){String id=Json.str(mode,"id","default");String name=Json.str(mode,"name",id);if(Json.str(mode,"source","builtin").equals("builtin"))return switch(id){case "default"->"默认";case "goal"->"目标";case "mission"->"任务";default->name;};JSONObject labels=mode.optJSONObject("name_i18n");return labels==null?name:Json.str(labels,"zh-CN",Json.str(labels,"zh",name));}
-    private String levelName(String level){return switch(level){case "STRICT"->"严格模式";case "SMART"->"智能模式";case "OFF"->"关闭模式";default->"自动模式";};}
+    private String loopName(JSONObject mode){String id=Json.str(mode,"id","default");String name=Json.str(mode,"name",id);if(Json.str(mode,"source","builtin").equals("builtin"))return switch(id){case "default"->"默认";case "goal"->"目标";case "mission","task"->"任务";case "advisor"->"顾问";default->name;};JSONObject labels=mode.optJSONObject("name_i18n");return labels==null?name:Json.str(labels,"zh-CN",Json.str(labels,"zh",name));}
+    private String levelName(String level){return switch(level){case "STRICT"->"全部审批";case "SMART"->"智能审批";case "OFF"->"免审批";default->"自动审批";};}
+    private String levelShort(String level){return switch(level){case "STRICT"->"全审";case "SMART"->"智能";case "OFF"->"免审";default->"自动";};}
     private void agents(){
         ArrayList<JSONObject> data=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();for(int i=0;i<c.agents.length();i++){JSONObject a=c.agents.optJSONObject(i);if(a.optBoolean("enabled",true)&&a.optBoolean("available_in_chat",true)){data.add(a);labels.add(a.optString("name")+"\n"+a.optString("workspace_dir"));}}
-        showChoices("智能体工作区","选择与你一起工作的智能体",labels,index->c.selectAgent(data.get(index).optString("id"),false));
+        showChoices("智能体","选择与你一起工作的智能体",labels,index->c.selectAgent(data.get(index).optString("id"),false));
     }
+    /** Rows of the model picker: a provider heading, a selectable model, or a "show more" control. */
+    private static final class ModelRow{
+        static final int HEADER=0,MODEL=1,MORE=2;
+        final int kind;final String provider,providerName;final JSONObject model;final int remaining;
+        private ModelRow(int kind,String provider,String providerName,JSONObject model,int remaining){
+            this.kind=kind;this.provider=provider;this.providerName=providerName;this.model=model;this.remaining=remaining;}
+        static ModelRow header(String provider,String name){return new ModelRow(HEADER,provider,name,null,0);}
+        static ModelRow model(String provider,String name,JSONObject model){return new ModelRow(MODEL,provider,name,model,0);}
+        static ModelRow more(String provider,String name,int remaining){return new ModelRow(MORE,provider,name,null,remaining);}
+    }
+    /** Visible-model limit per provider, matching the web console (5 initially, +20 per "show more"). */
+    private static final int MODEL_PAGE=5,MODEL_PAGE_STEP=20;
+
+    /** Providers that can actually serve a request right now, mirroring the web console's eligibility rule. */
+    private boolean providerEligible(JSONObject p){
+        return p.optString("id").equals("hub-managed") || p.optBoolean("is_free_tier") || p.optBoolean("oauth_connected")
+            || !p.optString("api_key").isEmpty()
+            || (p.optBoolean("is_custom") || !p.optBoolean("require_api_key",true)) && !p.optString("base_url").isEmpty();
+    }
+    /**
+     * Model picker modelled on the web console: one collapsible section per provider. On open every
+     * provider is collapsed except the one holding the current model, and the list scrolls so that
+     * model is visible.
+     */
     private void models(){
         if(c.thinkingLoading||c.busy||c.running){notice("请等待当前任务或模型加载结束");return;}
-        ArrayList<JSONObject> models=new ArrayList<>();ArrayList<String> names=new ArrayList<>();Set<String> seen=new HashSet<>();
-        for(int i=0;i<c.providers.length();i++){JSONObject p=c.providers.optJSONObject(i);if(!p.optBoolean("enabled",true))continue;
-            boolean eligible=p.optString("id").equals("hub-managed") || p.optBoolean("is_free_tier") || p.optBoolean("oauth_connected") || !p.optString("api_key").isEmpty() || (p.optBoolean("is_custom") || !p.optBoolean("require_api_key",true)) && !p.optString("base_url").isEmpty();
-            if(!eligible)continue;JSONArray hidden=Json.array(p.opt("hidden_model_ids"));
-            for(String key:List.of("models","extra_models")){JSONArray items=Json.array(p.opt(key));for(int j=0;j<items.length();j++){JSONObject m=items.optJSONObject(j);String id=m.optString("id");boolean invisible=false;for(int n=0;n<hidden.length();n++)if(id.equals(hidden.optString(n)))invisible=true;if(invisible || !seen.add(p.optString("id")+":"+id))continue;
-                models.add(Json.obj("provider_id",p.optString("id"),"model",id));names.add(m.optString("name",id)+"\n"+p.optString("name"));}}
+        ArrayList<ModelRow> all=new ArrayList<>();Set<String> seen=new HashSet<>();
+        String currentProvider=Json.str(c.thinking,"provider_id"),currentModel=Json.str(c.thinking,"model");
+        // Provider order: the one in use first, then the rest in server order.
+        ArrayList<String> order=new ArrayList<>();HashMap<String,String> names=new HashMap<>();HashMap<String,ArrayList<JSONObject>> groups=new HashMap<>();
+        for(int i=0;i<c.providers.length();i++){JSONObject p=c.providers.optJSONObject(i);
+            if(p==null||!p.optBoolean("enabled",true)||!providerEligible(p))continue;
+            String provider=p.optString("id"),providerName=p.optString("name",provider);
+            JSONArray hidden=Json.array(p.opt("hidden_model_ids"));
+            ArrayList<JSONObject> group=new ArrayList<>();
+            for(String key:List.of("models","extra_models")){JSONArray items=Json.array(p.opt(key));for(int j=0;j<items.length();j++){JSONObject m=items.optJSONObject(j);
+                if(m==null)continue;String id=m.optString("id");if(id.isEmpty())continue;
+                boolean invisible=false;for(int n=0;n<hidden.length();n++)if(id.equals(hidden.optString(n)))invisible=true;
+                if(invisible||!seen.add(provider+":"+id))continue;
+                group.add(m);}}
+            if(group.isEmpty())continue;
+            groups.put(provider,group);names.put(provider,providerName);order.add(provider);
         }
-        if(names.isEmpty()){notice("尚未加载到可选模型，请刷新或先在服务端配置");c.refreshCatalog();return;}
-        showModelList(names,index->c.chooseModel(models.get(index)));
+        if(order.isEmpty()){notice("尚未加载到可选模型，请刷新或先在服务端配置");c.refreshCatalog();return;}
+        if(order.contains(currentProvider)){order.remove(currentProvider);order.add(0,currentProvider);}
+        for(String provider:order)for(JSONObject m:groups.get(provider))all.add(ModelRow.model(provider,names.get(provider),m));
+
+        LinearLayout box=column();
+        Button thinkingButton=design.button("思考强度","spark",false,v->{});
+        box.addView(thinkingButton,new LinearLayout.LayoutParams(-1,dp(46)));design.gap(box,8);
+        EditText search=field("搜索模型","");box.addView(search);design.gap(box,10);
+        ListView list=panelList();box.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+
+        HashMap<String,Integer> limit=new HashMap<>();
+        ArrayList<ModelRow> shown=new ArrayList<>();
+        // Collapsed providers, mirroring the console: everything starts collapsed except the active one.
+        Set<String> collapsed=new HashSet<>();
+        for(String provider:order)if(!provider.equals(currentProvider))collapsed.add(provider);
+        boolean[] filtering={false};
+
+        BaseAdapter adapter=new BaseAdapter(){
+            public int getCount(){return shown.size();}
+            public Object getItem(int p){return shown.get(p);}
+            public long getItemId(int p){return p;}
+            public boolean areAllItemsEnabled(){return false;}
+            public boolean isEnabled(int p){return shown.get(p).kind!=ModelRow.MORE||true;}
+            public View getView(int p,View convert,ViewGroup parent){
+                ModelRow row=shown.get(p);
+                if(row.kind==ModelRow.HEADER){
+                    boolean closed=collapsed.contains(row.provider);
+                    LinearLayout head=row();head.setPadding(dp(6),dp(8),dp(6),dp(8));
+                    head.setBackground(design.ripple(BG,10));
+                    head.addView(design.icon("server",MUTED,16),new LinearLayout.LayoutParams(dp(16),dp(16)));
+                    TextView label=design.heading(row.providerName,12);label.setMaxLines(1);label.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams labelParams=new LinearLayout.LayoutParams(0,-2,1);labelParams.leftMargin=dp(8);head.addView(label,labelParams);
+                    head.addView(design.icon(closed?"chevron":"chevronUp",MUTED,15),new LinearLayout.LayoutParams(dp(15),dp(15)));
+                    head.setContentDescription(row.providerName+(closed?"，已收起":"，已展开"));
+                    return head;
+                }
+                if(row.kind==ModelRow.MORE){
+                    TextView more=text("显示更多 ("+row.remaining+")",12,ACCENT);more.setGravity(Gravity.CENTER);
+                    more.setPadding(0,dp(12),0,dp(12));return more;
+                }
+                JSONObject m=row.model;String id=Json.str(m,"id");
+                boolean active=row.provider.equals(currentProvider)&&id.equals(currentModel);
+                LinearLayout item=row();item.setPadding(dp(12),dp(11),dp(12),dp(11));
+                item.setBackground(design.shape(active?Ui.TINT:Color.WHITE,14,0));
+                TextView name=design.heading(Json.str(m,"name",id),13);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);
+                if(active)name.setTextColor(ACCENT);
+                item.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+                // Capability and billing chips on the right, matching the web console's icon-only tags.
+                addCapabilityIcons(item,m);
+                item.setContentDescription(Json.str(m,"name",id)+(active?"，当前使用":"")+capabilitySummary(m));
+                return item;
+            }
+        };
+        list.setAdapter(adapter);
+
+        ArrayList<ModelRow> visible=new ArrayList<>();
+        Runnable rebuild=()->{
+            shown.clear();
+            HashMap<String,Integer> used=new HashMap<>();
+            ArrayList<ModelRow> out=new ArrayList<>();
+            int i=0;
+            while(i<all.size()){
+                String provider=all.get(i).provider;
+                String providerName=all.get(i).providerName;
+                int start=i;while(i<all.size()&&all.get(i).provider.equals(provider))i++;
+                List<ModelRow> group=all.subList(start,i);
+                out.add(ModelRow.header(provider,providerName));
+                if(collapsed.contains(provider))continue;
+                int cap=limit.getOrDefault(provider,MODEL_PAGE);
+                int count=0;
+                for(ModelRow row:group){if(count<cap)out.add(row);count++;}
+                if(count>cap&&!filtering[0])out.add(ModelRow.more(provider,providerName,count-cap));
+            }
+            shown.addAll(out);
+            visible.clear();visible.addAll(out);
+            adapter.notifyDataSetChanged();
+        };
+        rebuild.run();
+
+        BottomSheetDialog dialog=sheet("模型设置","当前模型："+currentModelLabel(),box);
+        Runnable refresh=()->{boolean supported=!c.thinkingLoading&&!ThinkingOptions.levels(c.sessionModels,c.thinking).isEmpty();
+            thinkingButton.setVisibility(supported?View.VISIBLE:View.GONE);thinkingButton.setEnabled(!c.busy&&!c.running);
+            thinkingButton.setText("思考强度 · "+effortLabel(ThinkingOptions.effectiveLevel(c.thinking)));
+            thinkingButton.setContentDescription("当前模型思考强度");};
+        thinkingButton.setOnClickListener(v->{dialog.dismiss();thinking();});trackPanel(dialog,refresh);refresh.run();
+
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int f){}public void afterTextChanged(Editable e){}
+            public void onTextChanged(CharSequence s,int a,int b,int n){
+                String q=s.toString().trim().toLowerCase(Locale.ROOT);
+                filtering[0]=!q.isEmpty();
+                if(!filtering[0]){rebuild.run();return;}
+                // Searching ignores the accordion so matches anywhere stay reachable.
+                shown.clear();
+                for(ModelRow row:all){
+                    String name=Json.str(row.model,"name",Json.str(row.model,"id"));
+                    if(name.toLowerCase(Locale.ROOT).contains(q)||row.providerName.toLowerCase(Locale.ROOT).contains(q))shown.add(row);
+                }
+                adapter.notifyDataSetChanged();
+            }});
+
+        list.setOnItemClickListener((p,v,pos,id)->{
+            ModelRow row=shown.get(pos);
+            if(row.kind==ModelRow.HEADER){
+                if(!collapsed.remove(row.provider))collapsed.add(row.provider);
+                rebuild.run();list.setSelection(pos);return;
+            }
+            if(row.kind==ModelRow.MORE){limit.merge(row.provider,MODEL_PAGE_STEP,Integer::sum);rebuild.run();return;}
+            dialog.dismiss();c.chooseModel(Json.obj("provider_id",row.provider,"model",Json.str(row.model,"id")));
+        });
+
+        // Scroll the current model into view once the list has been laid out.
+        list.post(()->{
+            int target=-1;
+            for(int i=0;i<shown.size();i++){ModelRow row=shown.get(i);
+                if(row.kind==ModelRow.MODEL&&row.provider.equals(currentProvider)&&Json.str(row.model,"id").equals(currentModel)){target=i;break;}}
+            if(target<0)return;
+            // Keep one row of context above the highlighted model rather than pinning it to the edge.
+            list.setSelection(Math.max(0,target-2));
+        });
+    }
+
+    /** Right-aligned capability icons: what the model accepts, plus its billing state. */
+    private void addCapabilityIcons(LinearLayout parent,JSONObject m){
+        boolean image=m.optBoolean("supports_image");
+        boolean video=m.optBoolean("supports_video");
+        boolean audio=m.optBoolean("supports_audio");
+        int modalities=(image?1:0)+(video?1:0)+(audio?1:0);
+        String caps;
+        if(modalities>1)caps="multimodal";
+        else if(image)caps="vision";
+        else if(video)caps="video";
+        else if(audio)caps="audio";
+        else if(m.opt("supports_multimodal")==Boolean.FALSE)caps="text";
+        else caps="unknown";
+        if(m.optBoolean("supports_audio"))parent.addView(capabilityChip("audio"));
+        if(m.optBoolean("supports_video"))parent.addView(capabilityChip("video"));
+        if(m.optBoolean("supports_image"))parent.addView(capabilityChip("vision"));
+        if(!caps.equals("vision")&&!caps.equals("video")&&!caps.equals("audio")&&!caps.equals("multimodal"))parent.addView(capabilityChip(caps));
+        String billing=m.has("billing")?Json.str(m,"billing"):(m.optBoolean("is_free")?"free":"unknown");
+        parent.addView(billingChip(billing));
+    }
+    /** Square icon chip; the capability glyph sits in a soft tinted square. */
+    private FrameLayout capabilityChip(String kind){
+        FrameLayout chip=new FrameLayout(this);
+        chip.setBackground(design.shape(kind.equals("unknown")||kind.equals("text")?0xfff3f4f6:Ui.TINT,8,0));
+        String glyph=switch(kind){case "vision"->"eye";case "video"->"video";case "audio"->"audio";case "text"->"text";case "multimodal"->"image";default->"unknown";};
+        int tone=kind.equals("unknown")||kind.equals("text")?MUTED:ACCENT;
+        ImageView icon=new ImageView(this);icon.setImageDrawable(new Ui.Glyph(glyph,tone));
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(dp(16),dp(16));params.gravity=Gravity.CENTER;
+        chip.addView(icon,params);
+        LinearLayout.LayoutParams outer=new LinearLayout.LayoutParams(dp(28),dp(28));outer.leftMargin=dp(6);
+        chip.setLayoutParams(outer);
+        chip.setContentDescription(switch(kind){case "vision"->"支持图片";case "video"->"支持视频";case "audio"->"支持音频";case "text"->"仅文本";default->"能力未检测";});
+        return chip;
+    }
+    /** Billing chip: gift for free, card for paid, question mark when the price is unknown. */
+    private FrameLayout billingChip(String billing){
+        FrameLayout chip=new FrameLayout(this);
+        boolean free=billing.equals("free"),paid=billing.equals("paid");
+        chip.setBackground(design.shape(free?0xffe6f2ec:0xfff3f4f6,8,0));
+        String glyph=free?"gift":paid?"card":"unknown";
+        ImageView icon=new ImageView(this);icon.setImageDrawable(new Ui.Glyph(glyph,free?0xff1f7a52:MUTED));
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(dp(16),dp(16));params.gravity=Gravity.CENTER;
+        chip.addView(icon,params);
+        LinearLayout.LayoutParams outer=new LinearLayout.LayoutParams(dp(28),dp(28));outer.leftMargin=dp(6);
+        chip.setLayoutParams(outer);
+        chip.setContentDescription(free?"免费":paid?"付费":"价格未知");
+        return chip;
+    }
+    /** Spoken form of the model's capabilities, so the icons are not the only signal. */
+    private String capabilitySummary(JSONObject m){
+        StringBuilder text=new StringBuilder();
+        if(m.optBoolean("supports_image"))text.append("，支持图片");
+        if(m.optBoolean("supports_video"))text.append("，支持视频");
+        if(m.optBoolean("supports_audio"))text.append("，支持音频");
+        if(text.length()==0)text.append("，仅文本");
+        return text.toString();
+    }
+
+    /** Small rounded tag used inside the model picker. */
+    private TextView modelTag(String label,int ink,int fill){
+        TextView tag=text(label,10,ink);tag.setBackground(design.shape(fill,9,0));
+        tag.setPadding(dp(7),dp(2),dp(7),dp(3));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);params.rightMargin=dp(5);tag.setLayoutParams(params);
+        return tag;
     }
     private void loopModes(){
         if(c.loopActive){notice("当前 Loop 正在运行，可在对话中继续或使用命令按钮控制");return;}
@@ -265,8 +848,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         choices.setAdapter(new BaseAdapter(){public int getCount(){return values.size();}public Object getItem(int p){return values.get(p);}public long getItemId(int p){return p;}public View getView(int p,View convert,ViewGroup parent){
             JSONObject mode=values.get(p);boolean builtin=mode.optString("source","builtin").equals("builtin"),selected=mode.optString("id").equals(c.selectedLoop.optString("id","default"));
             LinearLayout item=(LinearLayout)base.getView(p,convert,parent);item.setBackground(design.shape(selected?Ui.TINT:Color.WHITE,16,0));item.setSelected(selected);
-            ImageView icon=design.icon(builtin?"loop":"command",selected?ACCENT:MUTED,22);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(22),dp(22));ip.rightMargin=dp(12);item.addView(icon,0,ip);
-            if(selected){item.removeViewAt(item.getChildCount()-1);item.addView(design.icon("check",ACCENT,18));}
+            ImageView icon=design.icon(builtin?loopGlyph(mode):"command",selected?ACCENT:MUTED,22);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(22),dp(22));ip.rightMargin=dp(12);item.addView(icon,0,ip);
+
             LinearLayout wrapper=column();boolean start=p==0||builtin!=values.get(p-1).optString("source","builtin").equals("builtin");if(start){TextView group=text(builtin?"内置模式":"扩展模式",11,MUTED);group.setPadding(dp(8),dp(8),0,dp(8));wrapper.addView(group);}wrapper.addView(item);return wrapper;
         }});
         BottomSheetDialog dialog=sheet("Loop 模式","为这次对话选择工作方式",choices);choices.setOnItemClickListener((p,v,i,id)->{dialog.dismiss();c.selectedLoop=values.get(i);c.emit();});
@@ -275,32 +858,161 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         String[] levels={"STRICT","SMART","AUTO","OFF"};String[] descriptions={"每次工具调用和外部文件访问前均需审批","低风险工具调用和外部文件访问操作自动执行，中高风险需审批","仅命中工具和文件审批规则的操作需审批（默认）","关闭工具和文件审批"};
         String[] labels=new String[4];for(int i=0;i<4;i++)labels[i]=levelName(levels[i])+"\n"+descriptions[i];
         hideKeyboard();ListView choices=panelList();BaseAdapter base=choiceAdapter(Arrays.asList(labels));
-        choices.setAdapter(new BaseAdapter(){public int getCount(){return 4;}public Object getItem(int p){return levels[p];}public long getItemId(int p){return p;}public View getView(int p,View convert,ViewGroup parent){LinearLayout item=(LinearLayout)base.getView(p,convert,parent);item.setBackground(design.shape(levelBackground(levels[p]),16,0));ImageView icon=design.icon(levelGlyph(levels[p]),levelAccent(levels[p]),22);LinearLayout.LayoutParams iconParams=new LinearLayout.LayoutParams(dp(22),dp(22));iconParams.rightMargin=dp(12);item.addView(icon,0,iconParams);LinearLayout words=(LinearLayout)item.getChildAt(1);((TextView)words.getChildAt(0)).setTextColor(levelInk(levels[p]));if(c.approvalLevel.equals(levels[p])){item.removeViewAt(item.getChildCount()-1);item.addView(design.icon("check",levelInk(levels[p]),18));}return item;}});
+        choices.setAdapter(new BaseAdapter(){public int getCount(){return 4;}public Object getItem(int p){return levels[p];}public long getItemId(int p){return p;}public View getView(int p,View convert,ViewGroup parent){LinearLayout item=(LinearLayout)base.getView(p,convert,parent);item.setBackground(design.shape(levelBackground(levels[p]),16,0));ImageView icon=design.icon(levelGlyph(levels[p]),levelAccent(levels[p]),22);LinearLayout.LayoutParams iconParams=new LinearLayout.LayoutParams(dp(22),dp(22));iconParams.rightMargin=dp(12);item.addView(icon,0,iconParams);LinearLayout words=(LinearLayout)item.getChildAt(1);((TextView)words.getChildAt(0)).setTextColor(levelInk(levels[p]));return item;}});
         BottomSheetDialog dialog=sheet("工具审批模式","决定智能体何时需要你的确认",choices);choices.setOnItemClickListener((p,v,index,id)->{dialog.dismiss();c.setApprovalLevel(levels[index]);});
     }
-    private int levelAccent(String level){return switch(level){case "STRICT"->0xffff4d4f;case "SMART"->0xfffaad14;case "OFF"->0xff52c41a;default->0xff1890ff;};}
-    private int levelInk(String level){return switch(level){case "STRICT"->0xffb8323b;case "SMART"->0xff946200;case "OFF"->0xff2e7d17;default->0xff0969bb;};}
-    private int levelBackground(String level){return switch(level){case "STRICT"->0xffffecec;case "SMART"->0xfffff5dc;case "OFF"->0xffedf8e7;default->0xffe9f3ff;};}
-    private String levelGlyph(String level){return switch(level){case "STRICT"->"ban";case "SMART"->"warning";case "OFF"->"check";default->"shield";};}
-
-    private void thinking(){
-        List<String> levels=ThinkingOptions.levels(c.sessionModels,c.thinking);if(c.thinkingLoading||c.busy||c.running||levels.isEmpty())return;
-        long scope=c.scope();String modelKey=c.thinking.optString("model_key");JSONObject control=Json.copy(Json.object(c.thinking.opt("control")));
-        JSONObject selected=Json.object(c.thinking.opt("value"));ArrayList<String> names=new ArrayList<>();
-        for(String level:levels)names.add((level.equals(selected.optString("level","inherit"))?"✓ ":"")+ThinkingOptions.label(level));
-        showChoices("思考强度",currentModelLabel()+" · 仅作用于当前对话和模型",names,i->{
-            if(scope!=c.scope()||!modelKey.equals(c.thinking.optString("model_key")))return;
-            if(levels.get(i).equals("budget")){
-                int min=control.optInt("budget_min"),max=control.optInt("budget_max");
-                EditText tokens=field("Token 数量",String.valueOf(selected.optInt("budget_tokens",control.optInt("budget_default",min))));tokens.setInputType(2);
-                AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("思考预算").setMessage("范围："+min+"–"+max+" Token").setView(tokens).setPositiveButton("保存",null).setNegativeButton("取消",null).create();
-                dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                    if(scope!=c.scope()||!modelKey.equals(c.thinking.optString("model_key"))){dialog.dismiss();return;}
-                    try{int value=Integer.parseInt(tokens.getText().toString());if(value<min||value>max)throw new IllegalArgumentException();c.chooseThinking(Json.obj("level","budget","budget_tokens",value));dialog.dismiss();}catch(IllegalArgumentException e){tokens.setError("请输入 "+min+"–"+max+" 之间的整数");}
-                }));dialog.show();
-            }else c.chooseThinking(Json.obj("level",levels.get(i)));
-        });
+    private int levelAccent(String level){return switch(level){case "STRICT"->0xffff4d4f;case "SMART"->0xfffaad14;case "OFF"->MUTED;default->0xff1890ff;};}
+    private int levelInk(String level){return INK;}
+    private int levelBackground(String level){return Color.WHITE;}
+    /** Chip label: "Loop" for the default mode, otherwise the mode's own name. */
+    private String loopShortName(JSONObject mode){
+        String id=Json.str(mode,"id","default");
+        return "default".equals(id)?"Loop":loopName(mode);
     }
+    /** Built-in Loop modes each get a distinct glyph; extension modes keep the generic command icon. */
+    private String loopGlyph(JSONObject mode){
+        return switch(Json.str(mode,"id","default")){
+            case "default"->"loopDefault";case "mission","task"->"loopMission";case "goal"->"loopGoal";case "advisor"->"loopAdvisor";
+            default->"loop";
+        };
+    }
+    private String levelGlyph(String level){return switch(level){case "STRICT"->"ban";case "SMART"->"warning";case "OFF"->"ban";default->"shield";};}
+
+    /** Chinese labels for the server's effort levels, matching the web console's wording. */
+    private static String effortLabel(String level){return switch(level){
+        case "inherit"->"默认";case "off"->"关闭思考";case "minimal"->"极低";case "low"->"低";
+        case "medium"->"中";case "high"->"高";case "xhigh"->"极高";case "max"->"最高";
+        default->ThinkingOptions.label(level);};}
+    /** Text shown for a budget rail position, mirroring the console's four descriptive bands. */
+    private static String budgetBand(double fraction){return fraction<0.25?"轻量思考":fraction<0.6?"均衡思考":fraction<0.85?"深入思考":"充分思考";}
+
+    /**
+     * Thinking strength sheet, following the web console: the level is the headline of a compact
+     * floating card, a rail drags across the model's declared stops, and the model name below opens
+     * the model picker as a second layer.
+     */
+    private void thinking(){
+        List<String> levels=ThinkingOptions.levels(c.sessionModels,c.thinking);
+        if(c.thinkingLoading||c.busy||c.running||levels.isEmpty())return;
+        long scope=c.scope();String modelKey=c.thinking.optString("model_key");
+        JSONObject control=Json.copy(Json.object(c.thinking.opt("control")));
+        JSONObject value=Json.object(c.thinking.opt("value"));
+        boolean budget="budget".equals(control.optString("kind"));
+        int min=control.optInt("budget_min"),max=control.optInt("budget_max");
+        final int steps=budget?5:levels.size();
+        // "inherit" resolves to the model's own default, so the card opens on what actually runs.
+        final int[] index={ThinkingOptions.indexOf(levels,c.thinking)};
+
+        LinearLayout box=column();box.setPadding(dp(16),dp(16),dp(16),dp(18));
+
+        LinearLayout titleRow=row();
+        TextView levelText=design.heading(effortLabel(ThinkingOptions.effectiveLevel(c.thinking)),19);
+        levelText.setTextColor(ACCENT);
+        titleRow.addView(levelText,new LinearLayout.LayoutParams(0,-2,1));
+        MaterialButton reset=design.iconButton("恢复默认","rotate",v->{});
+        titleRow.addView(reset,new LinearLayout.LayoutParams(dp(30),dp(30)));
+        box.addView(titleRow);
+
+        // The model line doubles as the entry point to the model list, so it carries a trailing chevron.
+        LinearLayout modelRow=row();
+        TextView modelLine=text(currentModelLabel(),12,MUTED);
+        modelLine.setMaxLines(1);modelLine.setEllipsize(TextUtils.TruncateAt.END);
+        modelRow.addView(modelLine,new LinearLayout.LayoutParams(-2,-2));
+        modelRow.addView(design.icon("chevron",MUTED,14));
+        box.addView(modelRow);
+        design.gap(box,16);
+
+        Ui.StepRail rail=new Ui.StepRail(this);
+        rail.setSteps(steps,index[0]);
+        box.addView(rail,new LinearLayout.LayoutParams(-1,-2));
+        design.gap(box,4);
+
+        LinearLayout scaleRow=row();
+        TextView leftHint=text(budget?"轻量":"跟随默认",10,MUTED);
+        scaleRow.addView(leftHint,new LinearLayout.LayoutParams(0,-2,1));
+        TextView rightHint=text(budget?"充分":"最高",10,MUTED);
+        rightHint.setGravity(Gravity.END);scaleRow.addView(rightHint);
+        box.addView(scaleRow);
+
+        android.widget.PopupWindow dialog=anchoredPanel(box,modelButton);
+        Runnable refresh=()->{
+            int step=rail.stepIndex();
+            String shown=budget?budgetBand(steps<=1?0:step/(double)(steps-1)):effortLabel(levels.get(step));
+            levelText.setText(shown);
+            // Reset only has meaning while an explicit override is stored; "inherit" already shows
+            // the model default, which may well be a specific level such as 高.
+            boolean inheriting=ThinkingOptions.inherits(c.thinking);
+            reset.setEnabled(!inheriting);reset.setAlpha(inheriting?0.3f:1f);
+            modelLine.setText(currentModelLabel()+(inheriting?" · 模型默认":""));
+        };
+        trackPanel(dialog,refresh);refresh.run();
+        reset.setOnClickListener(v->{
+            if(scope!=c.scope()||!modelKey.equals(c.thinking.optString("model_key"))){dialog.dismiss();return;}
+            index[0]=Math.max(0,levels.indexOf("inherit"));rail.setSteps(steps,index[0]);refresh.run();
+            c.chooseThinking(Json.obj("level","inherit"));
+        });
+        rail.setOnTouchListener((v,event)->{
+            int action=event.getAction();
+            if(action!=MotionEvent.ACTION_DOWN&&action!=MotionEvent.ACTION_MOVE)return false;
+            float pad=dp(8)+dp(11),usable=Math.max(1,v.getWidth()-pad*2);
+            float fraction=Math.max(0,Math.min(1,(event.getX()-pad)/usable));
+            int step=Math.round(fraction*(steps-1));
+            if(step==index[0])return true;
+            index[0]=step;rail.setSteps(steps,step);refresh.run();
+            if(scope!=c.scope()||!modelKey.equals(c.thinking.optString("model_key")))return true;
+            if(budget){
+                int tokens=min+(int)Math.round((max-min)*(step/(double)Math.max(1,steps-1)));
+                c.chooseThinking(Json.obj("level","budget","budget_tokens",tokens));
+            }else c.chooseThinking(Json.obj("level",levels.get(step)));
+            return true;
+        });
+        modelRow.setContentDescription("更换模型");
+        modelRow.setOnClickListener(v->{dialog.dismiss();models();});
+    }
+
+    /**
+     * A card anchored above the composer's model row. A PopupWindow is used rather than a bottom
+     * sheet because the sheet theme paints its own container background below the card.
+     */
+    private android.widget.PopupWindow anchoredPanel(View body,View anchor){
+        if(activePopup!=null)activePopup.dismiss();
+        if(activePanel!=null)activePanel.dismiss();
+        // Hand-drawn card: Material surfaces get a tonal tint on this theme, which made the panel
+        // lavender, and a raw elevation shadow blurred into smudges at the corners.
+        float shadow=dp(10);
+        FrameLayout card=new FrameLayout(this);
+        card.setBackground(new Ui.CardBackground(dp(20),shadow,shadow));
+        card.setLayerType(View.LAYER_TYPE_SOFTWARE,null);
+        body.setBackgroundColor(Color.TRANSPARENT);
+        FrameLayout.LayoutParams bodyParams=new FrameLayout.LayoutParams(-1,-2);
+        int pad=Math.round(shadow);
+        bodyParams.setMargins(pad,pad,pad,pad);
+        card.addView(body,bodyParams);
+
+        FrameLayout outer=new FrameLayout(this);
+        int margin=dp(8);outer.setPadding(margin,margin,margin,margin);
+        outer.addView(card,new FrameLayout.LayoutParams(-1,-2));
+
+        android.widget.PopupWindow popup=new android.widget.PopupWindow(outer,
+            ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,true);
+        popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setFocusable(true);
+        popup.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        popup.setClippingEnabled(false);
+        int width=getResources().getDisplayMetrics().widthPixels-dp(20);
+        outer.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        int height=outer.getMeasuredHeight();
+        int[] location=new int[2];anchor.getLocationOnScreen(location);
+        int x=Math.max(dp(10),(getResources().getDisplayMetrics().widthPixels-width)/2);
+        // Sit just above the model row; fall back below it if there is no room above.
+        int y=location[1]-height+dp(6);
+        if(y<statusBarHeightPx()+dp(8))y=location[1]+anchor.getHeight()-dp(6);
+        popup.setWidth(width);popup.setHeight(height);
+        popup.showAtLocation(anchor,Gravity.NO_GRAVITY,x,y);
+        return popup;
+    }
+
     private void hideKeyboard(){
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
         input.clearFocus();root.setFocusableInTouchMode(true);root.requestFocus();
@@ -308,6 +1020,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void trackPanel(BottomSheetDialog dialog,Runnable refresh){
         activePanel=dialog;panelScope=c.scope();panelRefresh=refresh;
         dialog.setOnDismissListener(d->{if(activePanel==dialog){activePanel=null;panelRefresh=null;}});
+    }
+    private void trackPanel(android.widget.PopupWindow popup,Runnable refresh){
+        activePopup=popup;panelScope=c.scope();panelRefresh=refresh;
+        popup.setOnDismissListener(()->{if(activePopup==popup){activePopup=null;panelRefresh=null;}});
     }
     private void commands(){
         hideKeyboard();LinearLayout box=column();box.setFocusableInTouchMode(true);
@@ -318,7 +1034,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ListView view=panelList();view.setVerticalScrollBarEnabled(true);view.setContentDescription("命令列表");box.addView(view,new LinearLayout.LayoutParams(-1,0,1));
         ArrayList<CommandCatalog.Entry> shown=new ArrayList<>();
         BaseAdapter ad=new BaseAdapter(){public int getCount(){return shown.size();}public Object getItem(int p){return shown.get(p);}public long getItemId(int p){return p;}
-            public View getView(int p,View reuse,ViewGroup parent){CommandCatalog.Entry entry=shown.get(p);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(14),dp(14));item.setBackground(design.ripple(Color.WHITE,16));item.addView(design.icon(entry.category().equals("技能")?"spark":entry.category().equals("常用")?"command":"loop",ACCENT,22));LinearLayout words=column();words.setPadding(dp(12),0,dp(6),0);TextView heading=design.heading(entry.title(),14);words.addView(heading);design.gap(words,5);TextView code=text(entry.command()+" · "+entry.category(),11,ACCENT);words.addView(code);if(!entry.description().isEmpty()){design.gap(words,5);TextView description=text(entry.description(),12,MUTED);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);words.addView(description);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}};
+            public View getView(int p,View reuse,ViewGroup parent){CommandCatalog.Entry entry=shown.get(p);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(14),dp(14));item.setBackground(design.ripple(Color.WHITE,16));item.addView(design.icon(entry.category().equals("技能")?"spark":entry.category().equals("常用")?"command":"loop",ACCENT,22));LinearLayout words=column();words.setPadding(dp(12),0,dp(6),0);TextView heading=design.heading(entry.title(),13);words.addView(heading);design.gap(words,5);TextView code=text(entry.command()+" · "+entry.category(),11,ACCENT);words.addView(code);if(!entry.description().isEmpty()){design.gap(words,5);TextView description=text(entry.description(),11,MUTED);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);words.addView(description);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}};
         view.setAdapter(ad);
         Runnable populate=()->{shown.clear();List<CommandCatalog.Entry> all=CommandCatalog.build(c.loops,c.skills);for(CommandCatalog.Entry entry:all)if(entry.matches(search.getText().toString(),filter[0]))shown.add(entry);ad.notifyDataSetChanged();summary.setText(c.commandsLoading>0?"正在同步工作区命令…":!c.commandsError.isEmpty()?c.commandsError+"加载失败 · 点击此处重试":shown.isEmpty()?"没有匹配项 · 仅显示已启用且允许控制台使用的技能":"共 "+shown.size()+" 项 · 选择技能或模式后可补充任务内容");for(MaterialButton tab:tabButtons)design.tone(tab,tab.getText().toString().equals(filter[0])?Ui.TINT:Color.TRANSPARENT,tab.getText().toString().equals(filter[0])?ACCENT:MUTED);};
         for(String name:new String[]{"全部","常用","Loop / 插件","技能"}){MaterialButton tab=design.chip(name,null,v->{filter[0]=name;populate.run();view.setSelection(0);});tabButtons.add(tab);categories.addView(tab);}
@@ -341,8 +1057,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void updateUsage(){
         UsageSnapshot snapshot=c.transcript.metrics;boolean known=snapshot!=null&&snapshot.hasContext()&&snapshot.limit(c.activeContextLimit)>0;double value=known?snapshot.percent(c.activeContextLimit):0;
-        usageButton.setText(known?UsageSnapshot.ratio(value):"用量");int color=value>=90?0xffb8323b:value>=75?0xff946200:MUTED;
-        design.tone((MaterialButton)usageButton,Color.TRANSPARENT,color);((MaterialButton)usageButton).setIcon(new Ui.UsageRing(known?value:-1,color));usageButton.setContentDescription("上下文用量");
+        // Ring = context usage, number inside = cache hit rate, so the percentage text is redundant.
+        // The cache rate is a separate server fact: gating it on "context known" hid it whenever the
+        // context estimate was absent, so the same session showed a ring on PC and a dash on mobile.
+        double cache=snapshot!=null&&snapshot.hasCache()?snapshot.cachePercent():Double.NaN;
+        boolean cacheKnown=Double.isFinite(cache);
+        usageBadge.setImageDrawable(new Ui.UsageBadge(known?value:0,cacheKnown?(int)Math.round(cache):0,cacheKnown));
+        usageBadge.setContentDescription((known?"上下文用量 "+UsageSnapshot.ratio(value):"上下文用量未知")+(cacheKnown?"，缓存命中率 "+UsageSnapshot.ratio(cache):"，缓存命中率未知"));
     }
     private void contextUsage(){
         hideKeyboard();LinearLayout content=column();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(content);
@@ -358,15 +1079,32 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void renderAttachments(){
         String signature=c.attachments.toString();if(signature.equals(attachmentSignature))return;attachmentSignature=signature;attachmentBox.removeAllViews();
-        for(JSONObject item:c.attachments){MaterialButton b=design.button(item.optString("file_name"),"close",false,v->{c.attachments.remove(item);c.emit();});b.setSingleLine(true);b.setEllipsize(TextUtils.TruncateAt.END);b.setContentDescription("移除附件："+item.optString("file_name"));attachmentBox.addView(b,new LinearLayout.LayoutParams(-1,dp(48)));}
+        for(JSONObject item:c.attachments){
+            boolean photo="image".equals(item.optString("type"))&&!item.optString("image_url").isEmpty();
+            LinearLayout chip=row();chip.setPadding(dp(6),dp(4),dp(6),dp(4));chip.setBackground(design.shape(Ui.SOFT,14,Ui.LINE));
+            if(photo){
+                // Show what is about to be sent: a name-only chip gave no way to check the picture.
+                ImageView thumb=new ImageView(this);
+                thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumb.setBackground(design.shape(Color.WHITE,10,Ui.LINE));
+                chip.addView(thumb,new LinearLayout.LayoutParams(dp(44),dp(44)));
+                loadToolImage(c.api(),item.optString("image_url"),thumb);
+            }else chip.addView(design.icon("file",Ui.ACCENT,20));
+            TextView name=text(item.optString("file_name"),12,INK);
+            name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            name.setPadding(dp(10),0,dp(6),0);
+            chip.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            chip.addView(design.iconButton("移除附件："+item.optString("file_name"),"close",v->{c.attachments.remove(item);c.emit();}),new LinearLayout.LayoutParams(dp(32),dp(32)));
+            attachmentBox.addView(chip,new LinearLayout.LayoutParams(-1,dp(56)));
+        }
     }
     private void renderApprovals(){
         String signature=c.approvals.toString();if(signature.equals(approvalSignature))return;approvalSignature=signature;approvalBox.removeAllViews();
         ViewGroup.LayoutParams layout=approvalBox.getParent() instanceof View?((View)approvalBox.getParent()).getLayoutParams():null;
         if(layout!=null){layout.height=c.approvals.length()>0?dp(160):0;((View)approvalBox.getParent()).setLayoutParams(layout);}
         for(int i=0;i<c.approvals.length();i++){JSONObject a=c.approvals.optJSONObject(i);LinearLayout box=column();box.setBackground(design.shape(0xfffbf6eb,20,0xffebe1c9));box.setPadding(dp(16),dp(14),dp(16),dp(8));
-            LinearLayout heading=row();heading.addView(design.icon("shield",0xff94672b,20));TextView title=design.heading("需要你的确认",14);title.setPadding(dp(8),0,0,0);heading.addView(title);box.addView(heading);design.gap(box,8);
-            String summary=Json.text(a.opt("reasoning"));if(summary.isEmpty())summary=Json.text(a.opt("tool_params"));TextView brief=text(a.optString("tool_name")+" · "+summary,12,MUTED);brief.setMaxLines(2);brief.setEllipsize(TextUtils.TruncateAt.END);brief.setLineSpacing(dp(3),1);box.addView(brief);design.gap(box,6);
+            LinearLayout heading=row();heading.addView(design.icon("shield",0xff94672b,20));TextView title=design.heading("需要你的确认",13);title.setPadding(dp(8),0,0,0);heading.addView(title);box.addView(heading);design.gap(box,8);
+            String summary=Json.text(a.opt("reasoning"));if(summary.isEmpty())summary=Json.text(a.opt("tool_params"));TextView brief=text(a.optString("tool_name")+" · "+summary,11,MUTED);brief.setMaxLines(2);brief.setEllipsize(TextUtils.TruncateAt.END);brief.setLineSpacing(dp(3),1);box.addView(brief);design.gap(box,6);
             LinearLayout actions=row();MaterialButton details=design.button("查看详情",null,false,v->approvalDetails(a));design.tone(details,Color.TRANSPARENT,MUTED);actions.addView(details);actions.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));actions.addView(button("拒绝",v->{EditText reason=field("拒绝原因（可选）","");new MaterialAlertDialogBuilder(this).setTitle("拒绝工具调用").setView(reason).setPositiveButton("拒绝",(d,n)->c.decide(a,false,reason.getText().toString(),"exact")).setNegativeButton("取消",null).show();}));MaterialButton allow=design.button("批准","check",true,v->c.decide(a,true,"","exact"));LinearLayout.LayoutParams allowParams=new LinearLayout.LayoutParams(-2,dp(48));allowParams.leftMargin=dp(8);actions.addView(allow,allowParams);box.addView(actions);approvalBox.addView(box);}
     }
     private void approvalDetails(JSONObject a){
@@ -378,19 +1116,52 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(now-previous<2500)return false;
         lastNavigation.put(key,now);return true;
     }
-    private void openPage(String key,Intent intent){if(allowNavigation(key))startActivity(intent);}
+    private void openPage(String key,Intent intent){if(allowNavigation(key)){startActivity(intent);overridePendingTransition(android.R.anim.fade_in,android.R.anim.fade_out);}}
+    private static final class MoreItem {
+        final String header,title,icon;final boolean chevron,danger;final Runnable action;
+        MoreItem(String header){this.header=header;this.title=null;this.icon=null;this.chevron=false;this.danger=false;this.action=null;}
+        MoreItem(String title,String icon,boolean chevron,boolean danger,Runnable action){this.header=null;this.title=title;this.icon=icon;this.chevron=chevron;this.danger=danger;this.action=action;}
+        boolean isHeader(){return header!=null;}
+    }
     private void more(){
-        String[] actions={"个人中心","运行配置","环境变量管理","Token 消耗分析","智能体管理 · 技能","智能体管理 · 工具","全局设置 · 技能池管理","刷新 / 重连","搜索当前对话","导出当前对话","切换账户","连接设置","退出登录","检查更新 · "+updater.version()};
-        showChoices("对话选项","账号与设置 · 当前对话操作",Arrays.asList(actions),i->{switch(i){
-            case 0->openPage("account",new Intent(this,AccountActivity.class));
-            case 1,2,3->openPage("settings-"+i,new Intent(this,SettingsActivity.class).putExtra("page",i-1));
-            case 4->openPage("skills",new Intent(this,SkillsActivity.class));
-            case 5->openPage("tools",new Intent(this,ToolsActivity.class));
-            case 6->openPage("skill-pool",new Intent(this,SkillsActivity.class).putExtra("pool",true));
-            case 7->{if(allowNavigation("reconnect")){c.refreshCatalog();c.refreshChats(false);if(c.chat!=null)c.reconnect();}}
-            case 8->searchMessages();case 9->exportChat();case 10->accounts();case 11->showLogin(c.accountId);case 12->c.logout();
-            case 13->updater.check(true);
-        }});
+        List<MoreItem> items=new ArrayList<>();
+        items.add(new MoreItem("对话"));
+        items.add(new MoreItem("搜索当前对话","search",true,false,this::searchMessages));
+        items.add(new MoreItem("导出当前对话","download",false,false,this::exportChat));
+        items.add(new MoreItem("刷新 / 重连","loop",false,false,()->{
+            if(allowNavigation("reconnect")){notice("正在刷新…");if("home".equals(screen)){loadHomeChats();c.refreshChatGroups();}else{c.statusError=false;c.status="正在重新连接…";c.emit();c.refreshCatalog();c.refreshChats(false);c.refreshChatGroups();if(c.chat!=null)c.reconnect();}}
+        }));
+        items.add(new MoreItem("智能体"));
+        items.add(new MoreItem("技能","spark",true,false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
+        items.add(new MoreItem("工具","settings",true,false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
+        items.add(new MoreItem("技能池管理","folder",true,false,()->openPage("skill-pool",new Intent(this,SkillsActivity.class).putExtra("pool",true))));
+        items.add(new MoreItem("插件管理","plug",true,false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));
+        items.add(new MoreItem("账号与连接"));
+        items.add(new MoreItem("个人中心","paw",true,false,()->openPage("account",new Intent(this,AccountActivity.class))));
+        items.add(new MoreItem("切换账户","server",true,false,this::accounts));
+        items.add(new MoreItem("连接设置","settings",true,false,()->showLogin(c.accountId)));
+        items.add(new MoreItem("退出登录","ban",false,true,()->confirm("退出登录？","将清除本机登录令牌，需要重新输入密码才能登录。","退出登录",()->c.logout())));
+        items.add(new MoreItem("应用"));
+        items.add(new MoreItem("运行配置","settings",true,false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
+        items.add(new MoreItem("环境变量管理","settings",true,false,()->openPage("settings-2",new Intent(this,SettingsActivity.class).putExtra("page",1))));
+        items.add(new MoreItem("Token 消耗分析","clock",true,false,()->openPage("settings-3",new Intent(this,SettingsActivity.class).putExtra("page",2))));
+        items.add(new MoreItem("检查更新 · "+updater.version(),"download",false,false,()->updater.check(true)));
+        BottomSheetDialog[] dialogRef={null};
+        ListView view=panelList();view.setDividerHeight(0);view.setAdapter(new BaseAdapter(){
+            public int getCount(){return items.size();}public Object getItem(int p){return items.get(p);}public long getItemId(int p){return p;}
+            public int getViewTypeCount(){return 2;}public int getItemViewType(int p){return items.get(p).isHeader()?0:1;}public boolean isEnabled(int p){return !items.get(p).isHeader();}
+            public View getView(int p,View reuse,ViewGroup parent){
+                MoreItem item=items.get(p);
+                if(item.isHeader()){TextView header=text(item.header,11,MUTED);header.setPadding(dp(4),dp(12),dp(4),dp(4));return header;}
+                LinearLayout itemRow=row();itemRow.setPadding(dp(8),dp(12),dp(8),dp(12));itemRow.setBackground(design.ripple(BG,12));
+                itemRow.addView(design.icon(item.icon,item.danger?0xffb8323b:MUTED,20));LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(0,-2,1);textParams.leftMargin=dp(12);
+                TextView label=design.heading(item.title,14);if(item.danger)label.setTextColor(0xffb8323b);itemRow.addView(label,textParams);
+                if(item.chevron)itemRow.addView(design.icon("right",MUTED,16));
+                itemRow.setContentDescription(item.title);return itemRow;
+            }});
+        LinearLayout box=column();box.addView(view,new LinearLayout.LayoutParams(-1,0,1));
+        dialogRef[0]=sheet("更多","账号、智能体与应用设置",box);
+        view.setOnItemClickListener((p,v,i,id)->{MoreItem item=items.get(i);if(item.isHeader()||item.action==null)return;dialogRef[0].dismiss();item.action.run();});
     }
     private void accounts(){
         if(screen.equals("chat"))hideKeyboard();
@@ -400,12 +1171,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         view.setAdapter(new BaseAdapter(){public int getCount(){return items.size();}public Object getItem(int p){return items.get(p);}public long getItemId(int p){return p;}
             public View getView(int p,View convert,ViewGroup parent){
                 JSONObject a=items.get(p);boolean current=Json.str(a,"id").equals(c.accountId);
-                LinearLayout item=row();item.setPadding(dp(16),dp(14),dp(12),dp(14));item.setBackground(design.shape(current?Ui.TINT:Color.WHITE,16,0));
+                LinearLayout item=row();item.setPadding(dp(14),dp(12),dp(10),dp(12));item.setBackground(design.shape(current?Ui.TINT:Color.WHITE,16,0));
                 ImageView icon=design.icon("server",current?ACCENT:MUTED,22);LinearLayout.LayoutParams iconParams=new LinearLayout.LayoutParams(dp(22),dp(22));iconParams.rightMargin=dp(12);item.addView(icon,iconParams);
-                LinearLayout words=column();TextView name=design.heading(Accounts.label(a),14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);words.addView(name);design.gap(words,5);
+                LinearLayout words=column();TextView name=design.heading(Accounts.label(a),13);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);words.addView(name);design.gap(words,4);
                 String user=Json.str(a,"username"),host=Accounts.host(Json.str(a,"base")),state=a.optBoolean("anonymous")?"免登录":c.signedIn(a)?"已登录":"未登录";
                 String where=Json.str(a,"name").isBlank()?"":(user.isEmpty() || a.optBoolean("anonymous")?host:user+" @ "+host)+" · ";
-                TextView detail=text(where+(current?"当前 · ":"")+state,12,MUTED);detail.setMaxLines(2);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
+                TextView detail=text(where+(current?"当前 · ":"")+state,11,MUTED);detail.setMaxLines(2);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
                 item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon(current?"check":"right",current?ACCENT:MUTED,current?18:16));return item;
             }});
         BottomSheetDialog dialog=sheet("账户","点击切换，长按管理。每个账户的服务器、登录状态和对话互不影响",box);
@@ -414,8 +1185,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         view.setOnItemLongClickListener((p,v,i,id)->{dialog.dismiss();accountActions(items.get(i));return true;});
     }
     private void switchTo(String id){
+        doSwitchTo(id);
+    }
+    private void doSwitchTo(String id){
         c.cancelLogin();c.switchAccount(id);
-        if(c.loggedIn){if(!screen.equals("chat"))showChat();}
+        if(c.loggedIn){if(!screen.equals("home"))showHome();}
         else if(!screen.equals("login") || !loginTarget.equals(c.accountId))showLogin(c.accountId);
     }
     private void accountActions(JSONObject account){
@@ -427,24 +1201,39 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             default->new MaterialAlertDialogBuilder(this).setTitle("删除此账户？").setMessage("将从本机删除该账户的服务器地址、登录令牌、记住的密码和本地草稿。服务器上的对话不受影响。").setNegativeButton("取消",null).setPositiveButton("删除",(x,n)->{c.removeAccount(id);if(screen.equals("login") && loginTarget.equals(id))showLogin(c.accountId);}).show();
         }}).show();
     }
-    private BottomSheetDialog sheet(String title,String subtitle,View body){
+    private int statusBarHeightPx(){int id=getResources().getIdentifier("status_bar_height","dimen","android");return id>0?getResources().getDimensionPixelSize(id):0;}
+    private BottomSheetDialog compactSheet(String title,String subtitle,View body){return sheet(title,subtitle,body,true);}
+    private BottomSheetDialog sheet(String title,String subtitle,View body){return sheet(title,subtitle,body,false);}
+    private BottomSheetDialog sheet(String title,String subtitle,View body,boolean compact){
         if(activePanel!=null)activePanel.dismiss();
-        BottomSheetDialog dialog=new BottomSheetDialog(this);LinearLayout box=column();box.setPadding(dp(24),dp(12),dp(24),dp(20));box.setBackground(design.shape(BG,28,0));
-        View handle=new View(this);handle.setBackground(design.shape(0xffd7ded7,3,0));LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;box.addView(handle,handleParams);design.gap(box,20);
-        LinearLayout heading=row();TextView name=design.heading(title,22);heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));heading.addView(design.iconButton("关闭面板","close",v->dialog.dismiss()));box.addView(heading);if(!subtitle.isEmpty()){TextView sub=text(subtitle,12,MUTED);sub.setLineSpacing(dp(3),1);box.addView(sub);design.gap(box,16);}
-        if(body instanceof LinearLayout content){for(int i=0;i<content.getChildCount();i++){View child=content.getChildAt(i);if(child instanceof ListView||child instanceof ScrollView)child.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));}}
-        box.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        BottomSheetDialog dialog=new BottomSheetDialog(this);LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),dp(16));box.setBackground(design.shape(BG,28,0));
+        View handle=new View(this);handle.setBackground(design.shape(0xffd7ded7,3,0));LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;box.addView(handle,handleParams);design.gap(box,16);
+        LinearLayout heading=row();TextView name=design.heading(title,20);heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));heading.addView(design.iconButton("关闭面板","close",v->dialog.dismiss()));box.addView(heading);if(!subtitle.isEmpty()){TextView sub=text(subtitle,11,MUTED);sub.setLineSpacing(dp(3),1);box.addView(sub);design.gap(box,12);}
+        if(!compact && body instanceof LinearLayout content){for(int i=0;i<content.getChildCount();i++){View child=content.getChildAt(i);if(child instanceof ListView||child instanceof ScrollView)child.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));}}
+        box.addView(body,compact?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(-1,0,1));
         dialog.setContentView(box,new ViewGroup.LayoutParams(-1,-1));
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        // A full-screen panel sits flush with the bottom edge, so only its top corners stay rounded;
+        // rounding the bottom would let the dimmed backdrop show through as a grey band.
+        box.setBackground(compact?design.shape(BG,28,0):design.shapeTop(BG,28));
         View frame=dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-        if(frame!=null){frame.getLayoutParams().height=ViewGroup.LayoutParams.MATCH_PARENT;frame.requestLayout();}
-        BottomSheetBehavior<?> behavior=dialog.getBehavior();behavior.setFitToContents(true);behavior.setSkipCollapsed(true);behavior.setDraggable(false);behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-        dialog.show();trackPanel(dialog,null);return dialog;
+        if(frame!=null){frame.setBackground(compact?design.shape(BG,28,0):design.shapeTop(BG,28));
+            // BottomSheetBehavior positions the sheet at expandedOffset from the top, so a MATCH_PARENT sheet
+            // overflows the bottom by exactly that offset. Size it to container height minus the offset.
+            frame.getLayoutParams().height=compact?ViewGroup.LayoutParams.WRAP_CONTENT:ViewGroup.LayoutParams.MATCH_PARENT;frame.requestLayout();}
+        BottomSheetBehavior<?> behavior=dialog.getBehavior();behavior.setFitToContents(compact);behavior.setSkipCollapsed(true);behavior.setDraggable(false);if(!compact)behavior.setExpandedOffset(dp(44));behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        dialog.getWindow().setDimAmount(0.4f);
+        dialog.show();
+        if(!compact && frame!=null){frame.post(()->{View container=dialog.findViewById(com.google.android.material.R.id.container);
+            if(container==null||container.getHeight()==0)return;
+            int usable=container.getHeight()-dp(44);
+            if(usable>0 && frame.getLayoutParams().height!=usable){frame.getLayoutParams().height=usable;frame.requestLayout();}});}
+        trackPanel(dialog,null);return dialog;
     }
-    private ListView panelList(){ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(6));list.setSelector(design.ripple(Ui.SOFT,16));list.setVerticalScrollBarEnabled(false);return list;}
+    private ListView panelList(){ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(4));list.setSelector(design.ripple(Ui.SOFT,16));list.setVerticalScrollBarEnabled(false);return list;}
     private BaseAdapter choiceAdapter(List<String> labels){return new BaseAdapter(){
         public int getCount(){return labels.size();}public Object getItem(int p){return labels.get(p);}public long getItemId(int p){return p;}
-        public View getView(int position,View convert,ViewGroup parent){String[] parts=labels.get(position).split("\n",2);LinearLayout item=row();item.setPadding(dp(16),dp(16),dp(12),dp(16));item.setBackground(design.shape(Color.WHITE,16,0));LinearLayout words=column();TextView label=design.heading(parts[0],14);label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);words.addView(label);if(parts.length>1){design.gap(words,6);TextView sub=text(parts[1],12,MUTED);sub.setLineSpacing(dp(3),1);words.addView(sub);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}
+        public View getView(int position,View convert,ViewGroup parent){String[] parts=labels.get(position).split("\n",2);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(10),dp(14));item.setBackground(design.shape(Color.WHITE,16,0));LinearLayout words=column();TextView label=design.heading(parts[0],13);label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);words.addView(label);if(parts.length>1){design.gap(words,5);TextView sub=text(parts[1],11,MUTED);sub.setLineSpacing(dp(3),1);words.addView(sub);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}
     };}
     private void showChoices(String title,String subtitle,List<String> labels,java.util.function.IntConsumer selected){
         ListView choices=panelList();choices.setAdapter(choiceAdapter(labels));BottomSheetDialog dialog=sheet(title,subtitle,choices);choices.setOnItemClickListener((p,v,index,id)->{dialog.dismiss();selected.accept(index);});
@@ -461,40 +1250,23 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ArrayList<String> labels=new ArrayList<>(names);ArrayList<Integer> indices=new ArrayList<>();for(int i=0;i<names.size();i++)indices.add(i);
         BaseAdapter listAdapter=choiceAdapter(labels);view.setAdapter(listAdapter);
         BottomSheetDialog dialog=sheet(title,modelSelection?("当前模型："+currentModelLabel()+"\n"+(c.sessionModels?"模型与思考选项作用于当前对话":"此服务器的模型选择作用于当前工作区")):"搜索并定位当前对话中的消息",box);
-        Runnable refresh=()->{boolean supported=modelSelection&&!c.thinkingLoading&&!ThinkingOptions.levels(c.sessionModels,c.thinking).isEmpty();thinkingButton.setVisibility(supported?View.VISIBLE:View.GONE);thinkingButton.setEnabled(!c.busy&&!c.running);JSONObject value=Json.object(c.thinking.opt("value"));thinkingButton.setText("思考强度 · "+ThinkingOptions.label(value.optString("level","inherit")));thinkingButton.setContentDescription("当前模型思考强度");};
+        Runnable refresh=()->{boolean supported=modelSelection&&!c.thinkingLoading&&!ThinkingOptions.levels(c.sessionModels,c.thinking).isEmpty();thinkingButton.setVisibility(supported?View.VISIBLE:View.GONE);thinkingButton.setEnabled(!c.busy&&!c.running);thinkingButton.setText("思考强度 · "+ThinkingOptions.label(ThinkingOptions.effectiveLevel(c.thinking)));thinkingButton.setContentDescription("当前模型思考强度");};
         thinkingButton.setOnClickListener(v->{dialog.dismiss();thinking();});trackPanel(dialog,refresh);refresh.run();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int f){}public void afterTextChanged(Editable e){}public void onTextChanged(CharSequence s,int a,int b,int n){labels.clear();indices.clear();String q=s.toString().toLowerCase(Locale.ROOT);for(int i=0;i<names.size();i++)if(names.get(i).toLowerCase(Locale.ROOT).contains(q)){labels.add(names.get(i));indices.add(i);}listAdapter.notifyDataSetChanged();}});
         view.setOnItemClickListener((p,v,pos,id)->{dialog.dismiss();selected.accept(indices.get(pos));});
     }
-    private void history(){loadHistory(true);}
-    private void loadHistory(boolean throttle){
-        if(historyLoading && historyScope==c.scope())return;
-        if(throttle && !allowNavigation("history"))return;
-        historyLoading=true;historyScope=c.scope();
-        c.refreshChats(()->{if(historyScope!=c.scope())return;historyLoading=false;if(screen.equals("chat")&&!isFinishing()&&getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))showHistory();},
-            ()->{if(historyScope==c.scope())historyLoading=false;});
-    }
-    private void showHistory(){
-        LinearLayout box=column();EditText search=field("搜索历史对话","");box.addView(search);LinearLayout controls=row();Button archive=button(c.archived?"查看未归档":"查看已归档",v->{});controls.addView(archive);controls.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));MaterialButton create=design.button("新建对话","plus",true,v->{});controls.addView(create);box.addView(controls);design.gap(box,8);
-        List<JSONObject> snapshot=ChatHistory.sorted(c.chats);
-        ListView view=panelList();box.addView(view,new LinearLayout.LayoutParams(-1,0,1));ArrayList<JSONObject> shown=new ArrayList<>(snapshot);ArrayList<String> labels=new ArrayList<>();
-        Runnable populate=()->{labels.clear();for(JSONObject s:shown)labels.add((s.optBoolean("pinned")?"★ ":"")+Json.str(s,"name","New Chat")+"\n"+Json.str(s,"updated_at")+(Json.str(s,"status").equals("running")?" · 运行中":""));};populate.run();
-        BaseAdapter ad=choiceAdapter(labels);view.setAdapter(ad);
-        BottomSheetDialog dialog=sheet("你的对话","继续上次的想法 · 长按对话可管理",box);create.setOnClickListener(v->{dialog.dismiss();c.newChat();});
-        archive.setOnClickListener(v->{dialog.dismiss();c.archived=!c.archived;loadHistory(false);});
-        JSONArray[] displayed={c.chats};
-        trackPanel(dialog,()->{if(displayed[0]==c.chats)return;displayed[0]=c.chats;snapshot.clear();snapshot.addAll(ChatHistory.sorted(c.chats));shown.clear();String query=search.getText().toString().toLowerCase(Locale.ROOT);for(JSONObject item:snapshot)if(item.optString("name").toLowerCase(Locale.ROOT).contains(query))shown.add(item);populate.run();ad.notifyDataSetChanged();});
-        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int f){}public void afterTextChanged(Editable e){}public void onTextChanged(CharSequence s,int a,int b,int n){shown.clear();for(JSONObject item:snapshot)if(item.optString("name").toLowerCase(Locale.ROOT).contains(s.toString().toLowerCase(Locale.ROOT)))shown.add(item);populate.run();ad.notifyDataSetChanged();}});
-        view.setOnItemClickListener((p,v,i,id)->{dialog.dismiss();c.open(shown.get(i));});view.setOnItemLongClickListener((p,v,i,id)->{dialog.dismiss();chatActions(shown.get(i));return true;});
-    }
     private void chatActions(JSONObject chat){
-        String path="/chats/"+ApiClient.enc(chat.optString("id"));String[] items={"重命名",chat.optBoolean("pinned")?"取消置顶":"置顶",chat.optBoolean("archived")?"取消归档":"归档","删除"};
-        new MaterialAlertDialogBuilder(this).setTitle(chat.optString("name")).setItems(items,(d,i)->{
+        String path="/chats/"+ApiClient.enc(chat.optString("id"));
+        String[] items={"重命名",chat.optBoolean("pinned")?"取消置顶":"置顶",chat.optBoolean("archived")?"取消归档":"归档","删除"};
+        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(4*64)));
+        BottomSheetDialog dialog=compactSheet(chat.optString("name"),"对话操作",actions);
+        actions.setOnItemClickListener((p,v,i,id)->{
+            dialog.dismiss();
             if(i==0){EditText name=field("对话名称",chat.optString("name"));new MaterialAlertDialogBuilder(this).setTitle("重命名").setView(name).setPositiveButton("保存",(x,n)->{String value=name.getText().toString().trim();if(!value.isEmpty())updateChat("PUT",path,Json.obj("name",value),chat);}).setNegativeButton("取消",null).show();}
             else if(i==1)updateChat("PUT",path,Json.obj("pinned",!chat.optBoolean("pinned")),chat);
             else if(i==2)updateChat("POST",path+(chat.optBoolean("archived")?"/unarchive":"/archive"),null,chat);
             else new MaterialAlertDialogBuilder(this).setTitle("删除此对话？").setMessage("服务端对话记录将被删除，无法在 App 中撤销。").setNegativeButton("取消",null).setPositiveButton("删除",(x,n)->updateChat("DELETE",path,null,chat)).show();
-        }).show();
+        });
     }
     private void updateChat(String method,String path,Object body,JSONObject spec){c.task(a->a.call(method,path,body),r->{if(c.chat!=null && c.chat.optString("id").equals(spec.optString("id"))){if(method.equals("DELETE"))c.newChat();else if(r instanceof JSONObject o)c.chat=o;}c.refreshChats(false);c.emit();});}
     private void questionNavigation(){
@@ -526,7 +1298,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(position<0){notice("这次提问已不在当前对话中");return;}
         ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(position,0);followChanged();
     }
-    private void searchMessages(){List<Transcript.Row> rows=adapter.rows();ArrayList<String> texts=new ArrayList<>();ArrayList<Integer> positions=new ArrayList<>();for(int i=0;i<rows.size();i++){Transcript.Row r=rows.get(i);if(r.kind.equals("text")){texts.add((r.role.equals("user")?"你：":"QwenPaw：")+r.text);positions.add(i);}}showSearchList("搜索当前对话",texts,index->{c.autoFollow=false;list.scrollToPosition(positions.get(index));followChanged();});}
+    private void searchMessages(){if(adapter==null){notice("先打开一个对话再搜索");return;}List<Transcript.Row> rows=adapter.rows();ArrayList<String> texts=new ArrayList<>();ArrayList<Integer> positions=new ArrayList<>();for(int i=0;i<rows.size();i++){Transcript.Row r=rows.get(i);if(r.kind.equals("text")){texts.add((r.role.equals("user")?"你：":"QwenPaw：")+r.text);positions.add(i);}}showSearchList("搜索当前对话",texts,index->{c.autoFollow=false;list.scrollToPosition(positions.get(index));followChanged();});}
     public void copy(String text){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("QwenPaw",text));notice("已复制");}
     public void diagram(String source){
         LinearLayout box=column();DiagramView diagram=new DiagramView(this,source);box.addView(diagram,new LinearLayout.LayoutParams(-1,dp(380)));TextView code=text(source,13,MUTED);code.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(code);box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(120)));
@@ -543,7 +1315,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     public void previewFile(String url,String name){
         AttachmentPreview.Kind kind=AttachmentPreview.kind(name);if(kind==AttachmentPreview.Kind.UNSUPPORTED)return;
         long scope=c.scope();ApiClient api=c.api();String filename=safeName(name);
-        notice("正在准备预览："+filename);
+        // No "正在准备预览…" toast: the preview appears on its own, and a bottom-of-screen notice
+        // read like a debug line. Long downloads already surface progress in the status banner.
         new Thread(()->{
             File file=null;
             try{
@@ -569,6 +1342,87 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             }catch(Exception e){if(file!=null)file.delete();c.main.post(()->{if(scope==c.scope())c.failure(e);});}
         },"attachment-preview").start();
     }
+    /**
+     * Loads an image a tool produced. The console resolves such paths through the server's preview
+     * endpoint, so the app does the same instead of dumping JSON into the transcript.
+     */
+    public void loadToolImage(ApiClient api,String path,ImageView target){
+        long scope=c.scope();
+        // Inline data URIs are already the picture; fileUrl() would ship them to the preview
+        // endpoint as a path and the request died with "Connection reset".
+        String url=path!=null&&path.startsWith("data:")?path:api.fileUrl(path);
+        cacheImage(scope,url,bitmap->{
+            if(scope!=c.scope()||isFinishing()||isDestroyed()){return;}
+            target.setImageBitmap(bitmap);
+        });
+    }
+    /** Full-screen preview of a tool-produced image, downloaded through the same endpoint. */
+    public void previewToolImage(ApiClient api,String path){
+        if(path.startsWith("data:")){openInlineImage(path);return;}
+        String name=path.substring(path.lastIndexOf('/')+1);
+        previewFile(api.fileUrl(path),name.isEmpty()?"image.png":name);
+    }
+    /** Full-screen view of an image already in memory (inline data URI), no network round trip. */
+    private void openInlineImage(String dataUri){
+        new Thread(()->{
+            try{
+                int comma=dataUri.indexOf(',');
+                if(comma<0)throw new IOException("图片数据格式无法识别");
+                byte[] bytes=android.util.Base64.decode(dataUri.substring(comma+1),android.util.Base64.DEFAULT);
+                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=1;
+                while(bounds.outWidth/options.inSampleSize>2048||bounds.outHeight/options.inSampleSize>2048)options.inSampleSize*=2;
+                Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+                if(bitmap==null)throw new IOException("无法打开图片");
+                c.main.post(()->{if(isFinishing()||isDestroyed()){bitmap.recycle();return;}showBitmap(bitmap,"图片");});
+            }catch(Exception e){c.main.post(()->notice("图片打开失败："+e.getMessage()));}
+        },"inline-image").start();
+    }
+    /** Shared full-screen viewer: the picture, tappable to dismiss. */
+    private void showBitmap(Bitmap bitmap,String name){
+        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setAdjustViewBounds(true);image.setMaxHeight(dp(480));
+        new MaterialAlertDialogBuilder(this).setTitle(name).setView(image).setNegativeButton("关闭",null)
+            .setOnDismissListener(d->bitmap.recycle()).show();
+    }
+    /** Decodes an image off the main thread, caching by URL so rebinding never refetches. */
+    private void cacheImage(long scope,String url,Consumer<Bitmap> ready){
+        Bitmap cached=imageCache.get(url);
+        if(cached!=null&&!cached.isRecycled()){ready.accept(cached);return;}
+        new Thread(()->{
+            if(scope!=c.scope())return;
+            File file=null;
+            try{
+                File dir=new File(getCacheDir(),"tools");if(!dir.exists()&&!dir.mkdirs())throw new IOException("无法创建图片缓存");
+                file=File.createTempFile("tool-",".png",dir);
+                // History embeds pictures inline as a data URI; only real paths go through the server.
+                if(url.startsWith("data:")){
+                    int comma=url.indexOf(',');
+                    if(comma<0)throw new IOException("图片数据格式无法识别");
+                    try(OutputStream out=new FileOutputStream(file)){out.write(android.util.Base64.decode(url.substring(comma+1),android.util.Base64.DEFAULT));}
+                }else{
+                    try(OutputStream out=new FileOutputStream(file)){c.api().downloadBounded(url,out,AttachmentPreview.EXTERNAL_LIMIT);}
+                }
+                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
+                if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("无法识别图片");
+                BitmapFactory.Options options=new BitmapFactory.Options();
+                // inSampleSize defaults to 0, not 1: dividing by it throws ArithmeticException.
+                options.inSampleSize=1;
+                while(bounds.outWidth/options.inSampleSize>1600||bounds.outHeight/options.inSampleSize>1600)options.inSampleSize*=2;
+                Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);
+                if(bitmap==null)throw new IOException("无法打开图片");
+                imageCache.put(url,bitmap);
+                c.main.post(()->ready.accept(bitmap));
+            }catch(Exception e){
+                // Keep the URL out of the log only when it is an inline data URI (it is megabytes of base64).
+                String logged=url.startsWith("data:")?"<inline image>":url;
+                android.util.Log.w("qwenpaw-image","load failed for "+logged,e);
+                c.main.post(()->{if(scope==c.scope())notice("图片加载失败："+e.getMessage());});
+            }finally{if(file!=null)file.delete();}
+        },"tool-image").start();
+    }
     private void openLargeText(String url,String name,long scope,ApiClient api){
         notice("正在下载："+name);
         new Thread(()->{File file=null;try{
@@ -592,7 +1446,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             LinearLayout box=column();box.setPadding(dp(16),0,dp(16),0);
             TextView filename=text(name,13,MUTED);box.addView(filename);
             TextView count=text("",12,MUTED);box.addView(count);
-            ScrollView scroll=new ScrollView(this);TextView content=text("",isMarkdown?15:13,INK);if(!isMarkdown)content.setTypeface(Typeface.MONOSPACE);content.setTextIsSelectable(true);content.setLinkTextColor(Ui.GREEN);content.setLineSpacing(dp(4),1);scroll.addView(content);
+            ScrollView scroll=new ScrollView(this);TextView content=text("",isMarkdown?15:13,INK);if(!isMarkdown)content.setTypeface(Typeface.MONOSPACE);content.setTextIsSelectable(true);content.setLinkTextColor(Ui.ACCENT);content.setLineSpacing(dp(4),1);scroll.addView(content);
             box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(400)));
             LinearLayout controls=row();MaterialButton previous=design.button("上一页",null,false,v->{}),next=design.button("下一页",null,false,v->{});controls.addView(previous);controls.addView(next);box.addView(controls);
             controls.setVisibility(pages>1?View.VISIBLE:View.GONE);count.setVisibility(pages>1?View.VISIBLE:View.GONE);
@@ -626,7 +1480,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         catch(Exception e){file.delete();c.failure(e);}
     }
     private String safeName(String name){if(name==null || name.isBlank())return "qwenpaw-file";return name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_");}
-    private void exportChat(){StringBuilder out=new StringBuilder("# "+(c.chat==null?"QwenPaw":c.chat.optString("name"))+"\n\n");for(Transcript.Row r:c.transcript.rows()){out.append("## ").append(r.kind.equals("file")?"附件":r.kind.equals("tool")?r.title:r.role.equals("user")?"你":"QwenPaw").append("\n\n").append(r.params).append(r.text).append(r.url.isEmpty()?"":"\n"+r.url).append("\n\n");}exportText=out.toString();saveFile("export:markdown","QwenPaw-对话.md");}
+    private void exportChat(){if(c.chat==null){notice("先打开一个对话再导出");return;}StringBuilder out=new StringBuilder("# "+(c.chat==null?"QwenPaw":c.chat.optString("name"))+"\n\n");for(Transcript.Row r:c.transcript.rows()){out.append("## ").append(r.kind.equals("file")?"附件":r.kind.equals("tool")?r.title:r.role.equals("user")?"你":"QwenPaw").append("\n\n").append(r.params).append(r.text).append(r.url.isEmpty()?"":"\n"+r.url).append("\n\n");}exportText=out.toString();saveFile("export:markdown","QwenPaw-对话.md");}
     private String exportText="";
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK || data==null)return;
         if(request==PICK){if(pickerScope!=c.scope()){notice("会话已切换，请重新选择文件");return;}ArrayList<Uri> uris=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<Math.min(8,data.getClipData().getItemCount());i++)uris.add(data.getClipData().getItemAt(i).getUri());}else if(data.getData()!=null)uris.add(data.getData());for(Uri uri:uris)prepareUpload(uri,pickerScope);}
@@ -635,7 +1489,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void prepareUpload(Uri uri,long scope){
         String name="attachment";try(Cursor cur=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cur!=null && cur.moveToFirst())name=cur.getString(0);}catch(Exception ignored){}
-        String filename=safeName(name),mime=getContentResolver().getType(uri);notice("正在准备 "+filename);
+        String filename=safeName(name),mime=getContentResolver().getType(uri);
+        // Upload progress lives in the status banner at the top; a toast here duplicated it.
         // Count the local copy stage too, so Send cannot race ahead of selected attachments.
         c.uploads++;c.emit();new Thread(()->{File tmp=null;try{tmp=File.createTempFile("upload-",".bin",getCacheDir());long count=0;try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){if(in==null)throw new IOException("无法读取文件");byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1){count+=n;if(count>100L*1024*1024)throw new IOException("单个附件不能超过 100 MiB");out.write(b,0,n);}}
             File ready=tmp;c.main.post(()->{if(scope!=c.scope()){ready.delete();return;}c.uploads=Math.max(0,c.uploads-1);c.upload(ready,filename,mime);});

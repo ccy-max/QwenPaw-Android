@@ -11,25 +11,28 @@ import com.google.android.material.button.MaterialButton;
 
 /** Shared visual tokens and small native components. All dimensions below are dp. */
 final class Ui {
-    static final int INK=0xff202a26, MUTED=0xff727c76, GREEN=0xff216653, BG=0xfffafbf8,
-        LINE=0xffe3e8e1, SOFT=0xfff0f3ee, TINT=0xffe6f0ea, WHITE=Color.WHITE, DANGER=0xffb14940;
+    // Cool neutral surfaces with a single blue brand accent (buttons, icons, links).
+    static final int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfffafbfc,
+        LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940;
     final Context context;
     Ui(Context context){this.context=context;}
     int dp(float value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
     LinearLayout column(){LinearLayout v=new LinearLayout(context);v.setOrientation(LinearLayout.VERTICAL);return v;}
     LinearLayout row(){LinearLayout v=new LinearLayout(context);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
-    TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
+    TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(size*0.9f);t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
     TextView heading(String s,int size){TextView t=text(s,size,INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
     GradientDrawable shape(int color,int radius,int border){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(border!=0)d.setStroke(dp(1),border);return d;}
+    /** Rounded on top only: for panels that sit flush against the bottom edge of the screen. */
+    GradientDrawable shapeTop(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);float r=dp(radius);d.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});return d;}
     void gap(LinearLayout parent,int height){parent.addView(new View(context),new LinearLayout.LayoutParams(1,dp(height)));}
     void padding(View v,int h,int vertical){v.setPadding(dp(h),dp(vertical),dp(h),dp(vertical));}
     ImageView icon(String name,int color,int size){ImageView v=new ImageView(context);v.setImageDrawable(new Glyph(name,color));v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);v.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size)));return v;}
     MaterialButton button(String label,String icon,boolean filled,View.OnClickListener click){
         MaterialButton b=new MaterialButton(context,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setLetterSpacing(0);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        b.setText(label);b.setAllCaps(false);b.setTextSize(12);b.setLetterSpacing(0);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
         b.setInsetTop(dp(4));b.setInsetBottom(dp(4));b.setCornerRadius(dp(20));b.setStrokeWidth(0);b.setElevation(0);b.setStateListAnimator(null);
-        b.setPadding(dp(14),0,dp(14),0);tone(b,filled?GREEN:SOFT,filled?WHITE:INK);
+        b.setPadding(dp(12),0,dp(12),0);tone(b,filled?ACCENT:SOFT,filled?WHITE:INK);
         if(icon!=null){b.setIcon(new Glyph(icon,filled?WHITE:INK));b.setIconSize(dp(18));b.setIconPadding(dp(6));b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);}
         b.setOnClickListener(click);return b;
     }
@@ -42,7 +45,30 @@ final class Ui {
         MaterialButton b=button("",icon,false,click);tone(b,Color.TRANSPARENT,INK);b.setContentDescription(label);
         b.setIconSize(dp(22));b.setIconPadding(0);b.setPadding(dp(12),0,dp(12),0);b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));return b;
     }
-    MaterialButton chip(String label,String icon,View.OnClickListener click){MaterialButton b=button(label,icon,false,click);b.setTextSize(12);b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setPadding(dp(12),0,dp(12),0);return b;}
+    MaterialButton chip(String label,String icon,View.OnClickListener click){MaterialButton b=button(label,icon,false,click);b.setTextSize(11);b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setPadding(dp(10),0,dp(10),0);return b;}
+    /** Mid-tone pill used by the mode row, so Loop / model / approval all look the same. */
+    MaterialButton modeChip(String label,String icon,View.OnClickListener click){
+        MaterialButton b=chip(label,icon,click);b.setCornerRadius(dp(17));b.setPadding(dp(12),0,dp(12),0);
+        b.setIconSize(dp(15));b.setIconPadding(dp(5));tone(b,SOFT,INK);return b;
+    }
+    void gapRow(LinearLayout parent,int width){parent.addView(new View(context),new LinearLayout.LayoutParams(dp(width),1));}
+    /** White circular action button with a hairline border, as used in the top bar. */
+    MaterialButton circleButton(String label,String icon,boolean accent,View.OnClickListener click){
+        MaterialButton b=button("",icon,accent,click);
+        b.setPadding(0,0,0,0);b.setIconSize(dp(20));b.setIconPadding(0);b.setCornerRadius(dp(24));
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+        if(accent)tone(b,ACCENT,WHITE);else{tone(b,WHITE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
+        b.setContentDescription(label);return b;
+    }
+    /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
+    MaterialButton pill(String label,String icon,boolean selected,View.OnClickListener click){
+        MaterialButton b=button(label,icon,selected,click);b.setTextSize(12);b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(23));b.setPadding(dp(14),0,dp(14),0);
+        b.setIconSize(dp(16));b.setIconPadding(dp(6));
+        if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
+        else{tone(b,WHITE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(46)));return b;
+    }
     Drawable ripple(int color,int radius){return new RippleDrawable(ColorStateList.valueOf(0x15216653),shape(color,radius,0),shape(WHITE,radius,0));}
 
     static final class UsageRing extends Drawable {
@@ -54,6 +80,98 @@ final class Ui {
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
         @Override public int getIntrinsicWidth(){return 24;}
         @Override public int getIntrinsicHeight(){return 24;}
+    }
+
+    /** Ring shows context usage; the number inside shows the cache hit rate. */
+    static final class UsageBadge extends Drawable {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final double usage;private final int cache;private final boolean known;
+        UsageBadge(double usage,int cache,boolean known){this.usage=usage;this.cache=cache;this.known=known;}
+        @Override public void draw(Canvas canvas){
+            Rect b=getBounds();float side=Math.min(b.width(),b.height());float stroke=side/9f;
+            RectF arc=new RectF(b.left+stroke/2,b.top+stroke/2,b.left+side-stroke/2,b.top+side-stroke/2);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(stroke);paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(LINE);canvas.drawArc(arc,0,360,false,paint);
+            int tone=usage>=90?0xffb14940:usage>=75?0xff946200:0xff1f7a52;
+            paint.setColor(tone);canvas.drawArc(arc,-90,(float)(Math.max(0,Math.min(100,usage))*3.6),false,paint);
+            // Filled disc behind the number keeps it legible over the ring stroke.
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffe6f2ec);
+            canvas.drawCircle(b.left+side/2,b.top+side/2,side*0.30f,paint);
+            paint.setColor(tone);paint.setTextAlign(Paint.Align.CENTER);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+            paint.setTextSize(side*0.42f);
+            String label=known&&cache>=0?String.valueOf(cache):"—";
+            Paint.FontMetrics fm=paint.getFontMetrics();
+            canvas.drawText(label,b.left+side/2,b.top+side/2-(fm.ascent+fm.descent)/2,paint);
+        }
+        @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
+        @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        @Override public int getIntrinsicWidth(){return 24;}@Override public int getIntrinsicHeight(){return 24;}
+    }
+
+    /** Step rail: grey track across the full width, accent fill up to the handle, one dot per stop. */
+    static final class StepRail extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int count=2,index=0;
+        StepRail(Context context){super(context);}
+        void setSteps(int count,int index){this.count=Math.max(2,count);this.index=Math.max(0,Math.min(this.count-1,index));invalidate();}
+        int stepIndex(){return index;}
+        private int d(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
+        /** x of the stop at position i, in view coordinates. */
+        float stopX(int i){float pad=d(8)+d(11);return pad+(getWidth()-pad*2)*(count<=1?0f:i/(float)(count-1));}
+        @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),d(40));}
+        @Override protected void onDraw(Canvas canvas){
+            float midY=getHeight()/2f,track=d(12),radius=track/2f;
+            float left=d(8)+d(11),right=getWidth()-d(8)-d(11);
+            float fraction=count<=1?0f:index/(float)(count-1);
+            float handleX=left+(right-left)*fraction;
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffe8eaed);
+            canvas.drawRoundRect(left-d(4),midY-radius,right+d(4),midY+radius,radius,radius,paint);
+            paint.setColor(ACCENT);
+            if(handleX>left)canvas.drawRoundRect(left-d(4),midY-radius,handleX,midY+radius,radius,radius,paint);
+            // Every stop stays visible; only its tint flips across the handle so the scale reads at a glance.
+            for(int i=0;i<count;i++){
+                float x=stopX(i);
+                if(x>handleX-d(2)&&x<handleX+d(2))continue;
+                paint.setColor(x<handleX?0x8cffffff:0xffb7bec7);
+                canvas.drawCircle(x,midY,d(2f),paint);
+            }
+            // Handle: white disc with a hairline ring so it reads against both the filled and empty track.
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffffffff);
+            canvas.drawCircle(handleX,midY,d(11),paint);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(d(1.5f));paint.setColor(0xffe3e6ea);
+            canvas.drawCircle(handleX,midY,d(11),paint);
+        }
+    }
+
+    /**
+     * White rounded card with a soft shadow and hairline stroke, drawn by hand so Material 3's
+     * surface tonal tint (which turned the floating model panel lavender) never applies.
+     */
+    static final class CardBackground extends Drawable {
+        private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float radius,elevation,inset;
+        CardBackground(float radius,float elevation,float inset){
+            this.radius=radius;this.elevation=elevation;this.inset=inset;
+            fill.setStyle(Paint.Style.FILL);fill.setColor(0xffffffff);
+            stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeWidth(Math.max(1f,inset*0.07f));stroke.setColor(0xffd9dee6);
+        }
+        @Override public void draw(Canvas canvas){
+            Rect b=getBounds();
+            RectF rect=new RectF(b.left+inset,b.top+inset,b.right-inset,b.bottom-inset);
+            // Two passes: a tight dark edge for definition, then a wide soft halo for lift.
+            fill.setShadowLayer(elevation*0.55f,0,elevation*0.18f,0x33101828);
+            canvas.drawRoundRect(rect,radius,radius,fill);
+            fill.setShadowLayer(elevation*1.7f,0,elevation*0.6f,0x1f101828);
+            canvas.drawRoundRect(rect,radius,radius,fill);
+            fill.clearShadowLayer();
+            canvas.drawRoundRect(rect,radius,radius,stroke);
+        }
+        int contentInset(){return Math.round(inset);}
+        @Override public void setAlpha(int alpha){fill.setAlpha(alpha);}
+        @Override public void setColorFilter(ColorFilter filter){fill.setColorFilter(filter);}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
 
     /** Consistent 24-unit outline icons, independent of system fonts or emoji glyphs. */
@@ -69,7 +187,18 @@ final class Ui {
             case "more"->"M5,12h0.1 M12,12h0.1 M19,12h0.1";
             case "arrow"->"M12,19V5 M6,11L12,5L18,11";
             case "down"->"M12,5V19 M6,13L12,19L18,13";
+            // Tool group glyphs, mirroring the console's per-tool icon table.
+            case "tool"->"M14,4L18,8L9,17L5,19L6,15Z M13,5L17,9";
+            case "filePlus"->"M13,3H5V21H19V9Z M13,3V9H19 M9,15H15 M12,12V18";
+            case "desktop"->"M3,5H21V16H3Z M9,20H15 M12,16V20";
+            case "link"->"M10,14a4,4 0,0 0,6,0l2.5-2.5a4,4 0,0 0-6-6L11,7 M14,10a4,4 0,0 0-6,0L5.5,12.5a4,4 0,0 0,6,6L13,17";
+            case "agent"->"M12,4a3,3 0,1 0,0.01,0 M6,21V15Q6,11 12,11Q18,11 18,15V21 M9,15H9.1 M15,15H15.1";
+            case "move"->"M5,12H19 M12,5V19 M9,8L12,5L15,8 M9,16L12,19L15,16";
+            case "question"->"M12,3a9,9 0,1 0,0.01,0 M9.5,9.5Q9.5,7 12,7Q14.5,7 14.5,9Q14.5,10.5 13,11.5Q12,12.2 12,13.5 M12,16.5H12.1";
             case "chevron"->"M8,10L12,14L16,10";
+            case "chevronUp"->"M8,14L12,10L16,14";
+            case "back"->"M15,5L8,12L15,19";
+            case "plug"->"M9,3v6M15,3v6M7,9h10v2a5,5 0 0 1-10 0zM12,16v5";
             case "right"->"M9,5L16,12L9,19";
             case "plus"->"M12,5V19 M5,12H19";
             case "close"->"M6,6L18,18 M18,6L6,18";
@@ -82,6 +211,21 @@ final class Ui {
             case "shield"->"M12,3L20,6V12Q20,18 12,22Q4,18 4,12V6Z M8,12L11,15L16,9";
             case "check"->"M5,12L10,17L20,6";
             case "loop"->"M4,10Q5,4 12,4Q17,4 20,8 M20,3V8H15 M20,14Q19,20 12,20Q7,20 4,16 M4,21V16H9";
+            // Loop modes each get their own glyph so the list reads as four distinct choices.
+            case "loopDefault"->"M12,6a6,6 0,1 0,0.01,0 M12,9.5a2.5,2.5 0,1 0,0.01,0";
+            case "loopMission"->"M13,3Q19,5 21,11L13,19L9,15Z M13,3L9,15 M5,19L9,15 M5,19Q4,21 6,21";
+            case "loopGoal"->"M12,4a8,8 0,1 0,0.01,0 M12,8a4,4 0,1 0,0.01,0 M12,11a1,1 0,1 0,0.01,0";
+            case "loopAdvisor"->"M4,9H20V19Q20,21 18,21H6Q4,21 4,19Z M9,9V6Q9,3 12,3Q15,3 15,6V9 M4,14H20 M10,14V16H14V14";
+            // Capability glyphs mirroring the web console's tag icons.
+            case "gift"->"M4,11H20V21H4Z M2,7H22V11H2Z M12,7V21 M12,7Q8,7 8,4.5Q8,2.5 10,2.5Q12,2.5 12,7 M12,7Q16,7 16,4.5Q16,2.5 14,2.5Q12,2.5 12,7";
+            case "card"->"M2,6H22V18H2Z M2,10H22";
+            case "unknown"->"M12,3a9,9 0,1 0,0.01,0 M9.5,9.5Q9.5,7 12,7Q14.5,7 14.5,9Q14.5,10.5 13,11.5Q12,12.2 12,13.5 M12,16.5H12.1";
+            case "vision"->"M2,12Q12,3 22,12Q12,21 2,12Z M12,9a3,3 0,1 0,0.01,0";
+            case "text"->"M3,6H21V18H3Z M7,11H17 M7,14.5H13";
+            case "video"->"M3,6H15V18H3Z M15,10L21,7V17L15,14";
+            case "audio"->"M4,10V14 M8,7V17 M12,4V20 M16,8V16 M20,10V14";
+            case "image"->"M3,5H21V19H3Z M3,15L9,10L14,15L17,12.5L21,16 M15.5,8a1.2,1.2 0,1 0,0.01,0";
+            case "rotate"->"M4,12a8,8 0,1 0,2.5-5.8 M4,4V9H9";
             case "file"->"M13,3H5V21H19V9Z M13,3V9H19 M8,13H16 M8,17H13";
             case "copy"->"M9,8H20V21H9Z M5,16H3V3H14V5";
             case "download"->"M12,3V16 M7,11L12,16L17,11 M4,17V21H20V17";

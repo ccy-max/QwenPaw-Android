@@ -63,7 +63,7 @@ abstract class ManagementActivity extends AppCompatActivity {
     }
     protected void showError(Exception e){
         if(e instanceof ApiClient.ApiException a&&a.detail instanceof JSONObject detail&&"security_scan_failed".equals(detail.optString("type"))){notice("技能安全扫描未通过",Json.text(detail));return;}
-        notice("操作未完成",e.getMessage()==null?"请检查网络并重试。":e.getMessage());
+        notice("操作未完成",StatusText.friendly(e));
     }
     protected static JSONObject object(Object value)throws IOException{if(value instanceof JSONObject o)return o;throw new IOException("服务器未返回有效对象，请刷新重试");}
     protected static JSONArray array(Object value)throws IOException{if(value instanceof JSONArray a)return a;throw new IOException("服务器未返回有效列表，请刷新重试");}

@@ -43,8 +43,21 @@ public class ProtocolTest {
         Transcript t=new Transcript();t.history(Json.arr(
             Json.obj("id","call","type","plugin_call","role","assistant","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","shared","name","send_file_to_user","arguments","{}")))),
             Json.obj("id","output","type","plugin_call_output","role","assistant","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","shared","output","[{\"type\":\"data\",\"source\":{\"type\":\"url\",\"url\":\"file:///tmp/a.txt\"},\"name\":\"a.txt\"}]"))))
-        ));assertEquals(2,t.rows().size());assertEquals("tool",t.rows().get(0).kind);assertTrue(t.rows().get(0).done);assertEquals("file",t.rows().get(1).kind);assertEquals("a.txt",t.rows().get(1).title);
+        ));assertEquals(2,t.rows().size());assertEquals("plugin",t.rows().get(0).kind);assertTrue(t.rows().get(0).done);assertEquals("file",t.rows().get(1).kind);assertEquals("a.txt",t.rows().get(1).title);
     }
+    @Test public void pluginAndComponentCallsKeepTheirKinds(){
+        Transcript t=new Transcript();t.history(Json.arr(
+            Json.obj("id","q","role","user","content","go"),
+            Json.obj("id","p","type","plugin_call","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","p1","name","execute_shell_command","arguments","{}")))),
+            Json.obj("id","po","type","plugin_call_output","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","p1","output","done")))),
+            Json.obj("id","c","type","component_call","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","c1","name","my_component","arguments","{}")))),
+            Json.obj("id","co","type","component_call_output","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","c1","output","ok"))))
+        ));
+        List<Transcript.Row> rows=t.rows();
+        assertEquals("plugin",rows.get(1).kind);assertEquals("execute_shell_command",rows.get(1).title);assertEquals("done",rows.get(1).text);assertFalse(rows.get(1).raw.isEmpty());
+        assertEquals("component",rows.get(2).kind);assertEquals("my_component",rows.get(2).title);assertEquals("ok",rows.get(2).text);
+    }
+
     @Test public void reasoningEnvelopeCreatesCollapsibleRow(){Transcript t=new Transcript();t.history(Json.arr(Json.obj("id","a","type","reasoning","role","assistant","status","completed","content",Json.arr(Json.obj("type","text","text","thinking")))));assertEquals("thinking",t.rows().get(0).kind);assertTrue(t.rows().get(0).done);}
     @Test public void indicesAreBounded(){Transcript t=new Transcript();JSONObject d=delta(1,"x");Json.put(d,"index",Integer.MAX_VALUE);t.accept(d);assertFalse(t.error.isEmpty());}
     @Test public void sequenceNumbersResetBetweenTurns(){Transcript t=new Transcript();t.accept(delta(1,"a"));t.beginTurn();t.accept(delta(1,"b"));assertEquals("ab",t.rows().get(0).text);}
@@ -56,7 +69,7 @@ public class ProtocolTest {
     );}
     @Test public void syntheticStreamRendersMermaidAndTool(){
         Transcript t=new Transcript();t.accept(Json.obj("object","response","status","completed","output",syntheticMessages()));
-        assertTrue(t.terminal);assertEquals(1,t.rows().stream().filter(r->r.kind.equals("tool")).count());assertTrue(t.rows().stream().anyMatch(r->r.text.contains("```mermaid")));
+        assertTrue(t.terminal);assertEquals(1,t.rows().stream().filter(r->r.kind.equals("plugin")).count());assertTrue(t.rows().stream().anyMatch(r->r.text.contains("```mermaid")));
     }
     @Test public void syntheticHistoryAndStreamHaveEquivalentVisibleContent(){
         Transcript stream=new Transcript(),history=new Transcript();JSONArray messages=syntheticMessages();stream.accept(Json.obj("object","response","status","completed","output",messages));history.history(messages);

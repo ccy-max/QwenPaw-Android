@@ -61,10 +61,133 @@ final class ChatHistory {
         Long created=parse(chat.optString("created_at"));
         return updated!=null?updated:created!=null?created:Long.MIN_VALUE;
     }
+
+    /** One line of the home list: a section header, an empty-group hint, or a chat. */
+    static final class HomeRow {
+        final String header;
+        final String icon;
+        final String hint;
+        final JSONObject chat;
+        HomeRow(String header,String icon){this.header=header;this.icon=icon;this.hint=null;this.chat=null;}
+        private HomeRow(String hint){this.header=null;this.icon=null;this.hint=hint;this.chat=null;}
+        HomeRow(JSONObject chat){this.header=null;this.icon=null;this.hint=null;this.chat=chat;}
+        static HomeRow hint(String text){return new HomeRow(text);}
+        boolean isHeader(){return header!=null;}
+        boolean isHint(){return hint!=null;}
+    }
+
+    private static final String GROUP_DEFAULT="未分组", GROUP_CRON="定时任务", GROUP_SUBAGENTS="子智能体";
+    private static final String BUCKET_PINNED="置顶", BUCKET_TODAY="今天", BUCKET_WEEK="最近 7 天",
+        BUCKET_MONTH="最近 30 天", BUCKET_OLDER="更早";
+
+    static String groupName(JSONObject group) {
+        String id=Json.str(group,"id"), kind=Json.str(group,"kind");
+        if("default".equals(id) || "default".equals(kind)) return GROUP_DEFAULT;
+        if("cron".equals(id) || "cron".equals(kind)) return GROUP_CRON;
+        if("subagents".equals(id) || "subagents".equals(kind)) return GROUP_SUBAGENTS;
+        String name=Json.str(group,"name");
+        return name.isBlank()?GROUP_DEFAULT:name;
+    }
+
+    private static String groupIcon(JSONObject group) {
+        String kind=Json.str(group,"kind"),id=Json.str(group,"id");
+        if("default".equals(id)||"default".equals(kind)) return "chat";
+        if("cron".equals(id)||"cron".equals(kind)) return "clock";
+        if("subagents".equals(id)||"subagents".equals(kind)) return "spark";
+        return "folder";
+    }
+
+    /**
+     * Official-style home grouping: server groups in their own order, with the default group
+     * split into pinned/today/7d/30d/older buckets. Falls back to buckets when groups are absent.
+     */
+    static List<HomeRow> homeRows(JSONArray chats, JSONArray groups, long now) {
+        List<HomeRow> rows=new ArrayList<>();
+        List<JSONObject> all=sorted(chats);
+        if(groups==null || groups.length()==0) {
+            addBuckets(rows,all,now);
+            return rows;
+        }
+        Set<String> known=new HashSet<>();
+        for(int i=0;i<groups.length();i++) {
+            JSONObject group=groups.optJSONObject(i);
+            if(group==null) continue;
+            String id=Json.str(group,"id");
+            known.add(id);
+            List<JSONObject> members=new ArrayList<>();
+            for(JSONObject chat:all) {
+                String owner=Json.str(chat,"group_id");
+                if(owner.isEmpty()) owner="default";
+                if(id.equals(owner)) members.add(chat);
+            }
+            if(members.isEmpty()) {
+                if("custom".equals(Json.str(group,"kind"))) {
+                    rows.add(new HomeRow(groupName(group),groupIcon(group)));
+                    rows.add(HomeRow.hint("暂无对话"));
+                }
+                continue;
+            }
+            if("default".equals(id) || "default".equals(Json.str(group,"kind"))) {
+                addBuckets(rows,members,now);
+            } else {
+                rows.add(new HomeRow(groupName(group),groupIcon(group)));
+                for(JSONObject chat:members) rows.add(new HomeRow(chat));
+            }
+        }
+        List<JSONObject> ungrouped=new ArrayList<>();
+        for(JSONObject chat:all) {
+            String owner=Json.str(chat,"group_id");
+            if(owner.isEmpty()) owner="default";
+            if(!known.contains(owner)) ungrouped.add(chat);
+        }
+        if(!ungrouped.isEmpty()) addBuckets(rows,ungrouped,now);
+        return rows;
+    }
+
+    private static void addBuckets(List<HomeRow> rows,List<JSONObject> chats,long now) {
+        if(chats.isEmpty()) return;
+        List<JSONObject> pinned=new ArrayList<>(),today=new ArrayList<>(),week=new ArrayList<>(),month=new ArrayList<>(),older=new ArrayList<>();
+        java.time.LocalDate todayDate=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate();
+        for(JSONObject chat:chats) {
+            if(chat.optBoolean("pinned")) { pinned.add(chat); continue; }
+            long at=time(chat);
+            if(at==Long.MIN_VALUE) { older.add(chat); continue; }
+            long days=Math.max(0,(now-at)/86400000L);
+            java.time.LocalDate day=Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate();
+            if(day.equals(todayDate)) today.add(chat);
+            else if(days<=7) week.add(chat);
+            else if(days<=30) month.add(chat);
+            else older.add(chat);
+        }
+        addBucket(rows,BUCKET_PINNED,pinned);
+        addBucket(rows,BUCKET_TODAY,today);
+        addBucket(rows,BUCKET_WEEK,week);
+        addBucket(rows,BUCKET_MONTH,month);
+        addBucket(rows,BUCKET_OLDER,older);
+    }
+
+    private static void addBucket(List<HomeRow> rows,String label,List<JSONObject> chats) {
+        if(chats.isEmpty()) return;
+        rows.add(new HomeRow(label,"clock"));
+        for(JSONObject chat:chats) rows.add(new HomeRow(chat));
+    }
     private static Long parse(String value) {
         try{return OffsetDateTime.parse(value).toInstant().toEpochMilli();}catch(Exception ignored){}
         try{return LocalDateTime.parse(value).toInstant(ZoneOffset.UTC).toEpochMilli();}catch(Exception ignored){}
         try{return LocalDate.parse(value).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();}catch(Exception ignored){}
         return null;
+    }
+    /** Compact relative time for list rows: 刚刚 / 12:30 / 昨天 12:30 / 11月5日 / 2025年11月5日. */
+    static String displayTime(JSONObject chat) {
+        Long millis=time(chat);if(millis==null||millis==Long.MIN_VALUE)return "";
+        ZonedDateTime now=ZonedDateTime.now(), at=Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault());
+        long minutes=Math.max(0,java.time.Duration.between(at,now).toMinutes());
+        if(minutes<1)return "刚刚";
+        if(minutes<60)return minutes+" 分钟前";
+        java.time.format.DateTimeFormatter clock=java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+        if(at.toLocalDate().equals(now.toLocalDate()))return at.format(clock);
+        if(at.toLocalDate().equals(now.toLocalDate().minusDays(1)))return "昨天 "+at.format(clock);
+        if(at.getYear()==now.getYear())return (at.getMonthValue())+"月"+(at.getDayOfMonth())+"日";
+        return at.getYear()+"年"+(at.getMonthValue())+"月"+(at.getDayOfMonth())+"日";
     }
 }

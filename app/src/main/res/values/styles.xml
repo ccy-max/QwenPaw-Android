@@ -1,21 +1,35 @@
 <resources>
     <style name="AppTheme.Base" parent="Theme.Material3.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="colorPrimary">#216653</item>
+        <item name="colorPrimary">#2563EB</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorPrimaryContainer">#E6F0EA</item>
-        <item name="colorOnPrimaryContainer">#184C3D</item>
-        <item name="colorSecondary">#587366</item>
+        <item name="colorPrimaryContainer">#EAF1FE</item>
+        <item name="colorOnPrimaryContainer">#1D4ED8</item>
+        <item name="colorSecondary">#475569</item>
         <item name="colorSurface">#FFFFFF</item>
-        <item name="colorOnSurface">#202A26</item>
-        <item name="colorSurfaceVariant">#F0F3F0</item>
-        <item name="colorOnSurfaceVariant">#727C76</item>
-        <item name="colorOutline">#DCE3DD</item>
-        <item name="android:colorAccent">#216653</item>
+        <item name="colorOnSurface">#1B1F24</item>
+        <item name="colorSurfaceVariant">#F3F4F6</item>
+        <!-- Material 3 fills dialogs and sheets with surfaceContainerHigh, whose default #ECE6F0
+             reads as pink against our cool neutral palette. Every container tone is pinned to the
+             same near-white so no dialog can fall back to the lavender default. -->
+        <item name="colorSurfaceContainerLowest">#FFFFFF</item>
+        <item name="colorSurfaceContainerLow">#FFFFFF</item>
+        <item name="colorSurfaceContainer">#FFFFFF</item>
+        <item name="colorSurfaceContainerHigh">#FFFFFF</item>
+        <item name="colorSurfaceContainerHighest">#F7F8FA</item>
+        <item name="colorSurfaceBright">#FFFFFF</item>
+        <item name="colorSurfaceDim">#F3F4F6</item>
+        <!-- Material tints elevated surfaces by blending the primary colour in at the view's
+             elevation. On a white dialog the blend is a visible pale blue, so the overlay is off:
+             our palette is flat and every surface colour here is already final. -->
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="colorOnSurfaceVariant">#6B7280</item>
+        <item name="colorOutline">#E5E7EB</item>
+        <item name="android:colorAccent">#2563EB</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowBackground">#FAFBF8</item>
-        <item name="android:statusBarColor">#FAFBF8</item>
-        <item name="android:navigationBarColor">#202A26</item>
+        <item name="android:windowBackground">#FAFBFC</item>
+        <item name="android:statusBarColor">#FAFBFC</item>
+        <item name="android:navigationBarColor">#FAFBFC</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="shapeAppearanceLargeComponent">@style/PawShape.Large</item>
         <item name="shapeAppearanceMediumComponent">@style/PawShape.Medium</item>
@@ -26,5 +40,19 @@
     <style name="PawShape.Medium" parent="ShapeAppearance.Material3.MediumComponent">
         <item name="cornerSize">16dp</item>
     </style>
-    <style name="AppTheme" parent="AppTheme.Base" />
+    <!-- MaterialAlertDialogBuilder resolves its own theme; pin the container and window background
+         there as well so no dialog can come out tinted by the library default. -->
+    <style name="AppTheme" parent="AppTheme.Base">
+        <item name="materialAlertDialogTheme">@style/PawDialog</item>
+    </style>
+    <style name="PawDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <!-- The dialog's own background drawable (m3_alert_dialog_background) is tinted by
+             colorSurfaceContainerHigh; pinning the tones is enough to kill the pink, and keeping
+             the library drawable preserves the standard inset margins and corner radius. -->
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorSurfaceContainerHigh">#FFFFFF</item>
+        <item name="colorSurfaceContainerHighest">#FFFFFF</item>
+        <item name="android:colorBackground">#FFFFFF</item>
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
 </resources>

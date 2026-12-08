@@ -52,7 +52,7 @@ public class ChatStopTest {
         assertTrue(tool(t,"active").interrupted);assertTrue(tool(t,"active").done);
         assertFalse(tool(t,"finished").interrupted);assertEquals("完整结果",tool(t,"finished").text);
         assertTrue(t.rows().stream().anyMatch(r->r.text.equals("已经输出的一半")));
-        assertTrue(ProcessGroups.project(t.rows(),false,new HashMap<>()).stream().anyMatch(r->r.kind.equals("process") && r.title.contains("已中断")));
+        assertTrue(ProcessGroups.project(t.rows(),false,new HashMap<>()).stream().anyMatch(r->r.kind.equals("process") && r.title.contains("已取消")));
     }
     @Test public void interruptedRowsStayClosedWhenNextTurnStarts() {
         Transcript t=new Transcript();t.addUser("u1",new JSONArray());t.accept(call("old"));t.finish(true);
@@ -79,7 +79,8 @@ public class ChatStopTest {
         Transcript t=new Transcript();t.accept(Json.obj("type","error","error","Task cancelled"));t.finish(true);
         assertTrue(t.rows().stream().anyMatch(r->r.text.contains("执行已中断") && r.text.contains("Task cancelled")));
         assertFalse(t.rows().stream().anyMatch(r->r.text.contains("生成失败")));
-        t.clear();t.accept(Json.obj("type","error","error","Model failed"));t.finish(false);
+        t.clear();t.addUser("u2",new JSONArray());t.accept(Json.obj("type","error","error","Model failed"));t.finish(false);
         assertTrue(t.rows().stream().anyMatch(r->r.text.contains("生成失败")));
+        assertTrue(t.rows().stream().anyMatch(r->r.turnFailed));
     }
 }

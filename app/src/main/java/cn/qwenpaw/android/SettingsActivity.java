@@ -9,6 +9,7 @@ import android.view.*;
 import android.widget.*;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 import org.json.*;
@@ -93,18 +94,49 @@ public final class SettingsActivity extends AppCompatActivity {
         int scrollY=contentScroll!=null&&renderedPage==page&&renderedSection==section?contentScroll.getScrollY():0;
         renderedPage=page;renderedSection=section;
         root=ui.column();root.setBackgroundColor(Ui.BG);root.setPadding(ui.dp(16),0,ui.dp(16),ui.dp(8));setContentView(root);
+        // requestApplyInsets() is required: without it this listener never fires and the header slides under the status bar.
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(ui.dp(16),i.getSystemWindowInsetTop(),ui.dp(16),Math.max(ui.dp(8),i.getSystemWindowInsetBottom()));return i;});
-        LinearLayout head=ui.row();head.addView(ui.iconButton("返回对话","close",v->onBackPressed()));head.addView(ui.heading(new String[]{"运行配置","环境变量","Token 消耗分析"}[page],22),new LinearLayout.LayoutParams(0,-2,1));root.addView(head);
-        root.addView(ui.text(page==0?"当前智能体 · "+api.agent:page==1?"当前账户的运行环境":"当前账户 · 所有智能体",12,Ui.MUTED));ui.gap(root,10);
-        LinearLayout nav=ui.row();String[] pages={"运行配置","环境变量","Token 分析"};for(int i=0;i<pages.length;i++){final int target=i;var b=ui.button(pages[i],null,page==i,v->{if(!busy){page=target;revision++;loading=false;error="";if(page==0&&config!=null||page==1&&envLoaded||page==2&&usageLoaded)render();else load();}});b.setEnabled(!busy);nav.addView(b,new LinearLayout.LayoutParams(0,ui.dp(48),1));}root.addView(nav);
-        ScrollView scroll=new ScrollView(this);contentScroll=scroll;scroll.setFillViewport(true);body=ui.column();body.setPadding(0,ui.dp(8),0,ui.dp(20));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));scroll.post(()->scroll.scrollTo(0,scrollY));
+        LinearLayout head=ui.row();head.setMinimumHeight(ui.dp(56));head.setPadding(0,ui.dp(2),0,ui.dp(2));
+        MaterialButton back=ui.circleButton("返回对话","back",false,v->onBackPressed());
+        head.addView(back,new LinearLayout.LayoutParams(ui.dp(44),ui.dp(44)));
+        LinearLayout titles=ui.column();titles.setGravity(Gravity.CENTER_VERTICAL);titles.setPadding(ui.dp(12),0,0,0);
+        titles.addView(ui.heading(new String[]{"运行配置","环境变量","Token 消耗分析"}[page],20));
+        titles.addView(ui.text(page==0?"当前智能体 · "+api.agent:page==1?"当前账户的运行环境":"当前账户 · 所有智能体",11,Ui.MUTED));
+        head.addView(titles,new LinearLayout.LayoutParams(0,ui.dp(44),1));root.addView(head);root.requestApplyInsets();
+        ui.gap(root,10);
+        LinearLayout nav=ui.row();String[] pages={"运行配置","环境变量","Token 分析"};
+        for(int i=0;i<pages.length;i++){
+            final int target=i;MaterialButton b=segment(pages[i],page==i);
+            b.setOnClickListener(v->{if(busy)return;page=target;revision++;loading=false;error="";if(page==0&&config!=null||page==1&&envLoaded||page==2&&usageLoaded)render();else load();});
+            b.setEnabled(!busy);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,ui.dp(44),1);if(i>0)lp.leftMargin=ui.dp(8);nav.addView(b,lp);
+        }
+        root.addView(nav);ui.gap(root,4);
+        ScrollView scroll=new ScrollView(this);contentScroll=scroll;scroll.setFillViewport(true);body=ui.column();body.setPadding(0,ui.dp(8),0,ui.dp(28));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));scroll.post(()->scroll.scrollTo(0,scrollY));
         footer=ui.column();root.addView(footer);
         if(loading){body.addView(ui.text("正在加载…",15,Ui.MUTED));return;}
         if(!error.isEmpty()){note(body,error,true);body.addView(ui.button("重新加载",null,false,v->{if(busy)return;if(page==0&&!edits.isEmpty())confirm("重新加载配置？","将保留当前未保存的字段修改。",this::load);else load();}));}
         if(page==0&&config!=null)runtime();else if(page==1&&envLoaded)environments();else if(page==2&&usageLoaded)usage();
+        // The footer is pinned below the scroll area; keep the last field clear of it.
+        View tail=new View(this);body.addView(tail,new LinearLayout.LayoutParams(1,ui.dp(72)));
     }
-    private void note(LinearLayout parent,String text,boolean warning){TextView v=ui.text(text,12,warning?Ui.DANGER:Ui.MUTED);v.setLineSpacing(ui.dp(4),1);v.setPadding(0,ui.dp(7),0,ui.dp(9));parent.addView(v);}
-    private LinearLayout card(LinearLayout parent,String title){LinearLayout box=ui.column();ui.padding(box,16,12);box.setBackground(ui.shape(Ui.WHITE,18,Ui.LINE));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=ui.dp(12);parent.addView(box,lp);if(!title.isEmpty()){box.addView(ui.heading(title,17));ui.gap(box,10);}return box;}
+    private void note(LinearLayout parent,String text,boolean warning){TextView v=ui.text(text,12,warning?Ui.DANGER:Ui.MUTED);v.setLineSpacing(ui.dp(4),1);v.setPadding(0,ui.dp(6),0,ui.dp(8));parent.addView(v);}
+    private void section(LinearLayout parent,String title){
+        TextView v=ui.heading(title,13);v.setTextColor(Ui.MUTED);v.setPadding(ui.dp(4),ui.dp(14),ui.dp(4),ui.dp(6));parent.addView(v);
+    }
+    /** Segmented page switch: neutral fill when selected, never a large saturated block. */
+    private MaterialButton segment(String label,boolean selected){
+        MaterialButton b=ui.button(label,null,false,v->{});
+        b.setTextSize(12.5f);b.setCornerRadius(ui.dp(14));
+        if(selected){ui.tone(b,Ui.TINT,Ui.ACCENT);b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
+        else{ui.tone(b,Ui.WHITE,Ui.MUTED);b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
+        return b;
+    }
+    private LinearLayout card(LinearLayout parent,String title){
+        LinearLayout box=ui.column();ui.padding(box,16,14);box.setBackground(ui.shape(Ui.WHITE,18,Ui.LINE));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=ui.dp(10);parent.addView(box,lp);
+        if(!title.isEmpty()){box.addView(ui.heading(title,16));View line=new View(this);line.setBackgroundColor(Ui.LINE);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,ui.dp(1));lineParams.topMargin=ui.dp(10);lineParams.bottomMargin=ui.dp(4);box.addView(line,lineParams);}
+        return box;
+    }
     private EditText edit(LinearLayout parent,String label,String value,boolean numeric){parent.addView(ui.text(label,13,Ui.INK));EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setTextSize(15);e.setTextColor(Ui.INK);e.setSingleLine(true);e.setText(value);e.setHint(label);e.setContentDescription(label);e.setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(10));e.setMinHeight(ui.dp(48));e.setBackground(ui.shape(Ui.BG,10,Ui.LINE));if(numeric)e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=ui.dp(7);lp.bottomMargin=ui.dp(8);parent.addView(e,lp);return e;}
     private void watch(EditText e,Consumer<String> changed){e.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){changed.accept(s.toString());}public void afterTextChanged(Editable e){}});}
     private void confirm(String title,String text,Runnable action){new MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setNegativeButton("取消",null).setPositiveButton("确定",(d,w)->action.run()).show();}
@@ -112,14 +144,14 @@ public final class SettingsActivity extends AppCompatActivity {
     private void change(String path,String v){String original=RuntimeConfig.display(RuntimeConfig.get(config,path));if(original.equals(v))edits.remove(path);else edits.put(path,v);}
 
     private void runtime(){
-        HorizontalScrollView tabs=new HorizontalScrollView(this);tabs.setHorizontalScrollBarEnabled(false);LinearLayout row=ui.row();String[] names={"ReAct 智能体","LLM 自动重试","上下文管理","工具审批模式"};for(int i=0;i<names.length;i++){final int selected=i;row.addView(ui.button(names[i],null,section==i,v->{section=selected;render();}));}tabs.addView(row);body.addView(tabs);tabs.post(()->tabs.scrollTo(Math.max(0,row.getChildAt(section).getLeft()-ui.dp(30)),0));
+        HorizontalScrollView tabs=new HorizontalScrollView(this);tabs.setHorizontalScrollBarEnabled(false);tabs.setClipToPadding(false);tabs.setPadding(0,0,ui.dp(14),0);LinearLayout row=ui.row();String[] names={"ReAct 智能体","LLM 自动重试","上下文管理","工具审批模式"};for(int i=0;i<names.length;i++){final int selected=i;MaterialButton tab=segment(names[i],section==i);tab.setOnClickListener(v->{section=selected;render();});LinearLayout.LayoutParams tabParams=new LinearLayout.LayoutParams(-2,ui.dp(42));if(i>0)tabParams.leftMargin=ui.dp(8);row.addView(tab,tabParams);}tabs.addView(row);body.addView(tabs);tabs.post(()->tabs.scrollTo(Math.max(0,row.getChildAt(section).getLeft()-ui.dp(30)),0));
         LinearLayout box=card(body,names[section]);
         if(section==0){reactExtras(box);fields(box,0,4);note(box,ac("memoryManagerBackendRestartWarning"),false);}
         if(section==1){fields(box,4,8);}
         if(section==2){
             fields(box,8,10);String strategy=String.valueOf(RuntimeConfig.get(config,RuntimeConfig.LIGHT+"strategy"));note(box,"上下文策略："+(strategy.equals("native")?"Native":"Scroll"),false);
             LinearLayout compact=collapse(box,ac("contextCompactCollapseLabel"));fields(compact,10,13);
-            TextView preview=ui.text("",13,Ui.GREEN);compact.addView(preview);updateThreshold(preview);
+            TextView preview=ui.text("",13,Ui.ACCENT);compact.addView(preview);updateThreshold(preview);
             // Keep the live threshold preview synchronized without rebuilding focused input fields.
             for(int i=0;i<compact.getChildCount();i++)if(compact.getChildAt(i) instanceof EditText e)watch(e,s->updateThreshold(preview));
             if(!strategy.equals("native")){fields(compact,13,14);TextView hint=ui.text("",12,Ui.DANGER);compact.addView(hint);Runnable update=()->{double days=RuntimeConfig.number(config,RuntimeConfig.LIGHT+"scroll_config.history_retention_days",30);try{days=Double.parseDouble(edits.getOrDefault(RuntimeConfig.LIGHT+"scroll_config.history_retention_days",String.valueOf(days)));}catch(Exception ignored){}hint.setText(days==0?ac("historyRetentionDaysForeverWarning"):days>30?ac("historyRetentionDaysLargeWarning"):"");};update.run();for(int i=0;i<compact.getChildCount();i++)if(compact.getChildAt(i) instanceof EditText e)watch(e,s->update.run());}
@@ -131,7 +163,15 @@ public final class SettingsActivity extends AppCompatActivity {
     }
     private void updateThreshold(TextView preview){long trigger=(long)(contextLimit*numericValue(RuntimeConfig.COMPACT+"compact_threshold_ratio",0.8));long reserve=RuntimeConfig.reserve(contextLimit,numericValue(RuntimeConfig.COMPACT+"reserve_threshold_ratio",0.1),String.valueOf(RuntimeConfig.get(config,RuntimeConfig.LIGHT+"strategy")));preview.setText(contextLimit>0?ac("contextCompactThreshold")+"："+trigger+"\n"+ac("contextCompactReserveThreshold")+"："+reserve:"模型上下文上限暂不可用，阈值将在获取后显示");}
     private double numericValue(String path,double fallback){try{return Double.parseDouble(edits.getOrDefault(path,String.valueOf(RuntimeConfig.number(config,path,fallback))));}catch(Exception e){return fallback;}}
-    private LinearLayout collapse(LinearLayout parent,String title){String key=page+":"+section+":"+title;LinearLayout inside=ui.column();inside.setVisibility(expandedPanels.contains(key)?View.VISIBLE:View.GONE);var toggle=ui.button(title+" ▾",null,false,v->{boolean open=inside.getVisibility()!=View.VISIBLE;inside.setVisibility(open?View.VISIBLE:View.GONE);if(open)expandedPanels.add(key);else expandedPanels.remove(key);});parent.addView(toggle);parent.addView(inside);return inside;}
+    private LinearLayout collapse(LinearLayout parent,String title){
+        String key=page+":"+section+":"+title;boolean startOpen=expandedPanels.contains(key);
+        LinearLayout inside=ui.column();inside.setVisibility(startOpen?View.VISIBLE:View.GONE);
+        MaterialButton toggle=ui.button(title+(startOpen?"  ˄":"  ˅"),null,false,v->{
+            boolean open=inside.getVisibility()!=View.VISIBLE;inside.setVisibility(open?View.VISIBLE:View.GONE);
+            ((MaterialButton)v).setText(title+(open?"  ˄":"  ˅"));
+            if(open)expandedPanels.add(key);else expandedPanels.remove(key);
+        });
+        ui.tone(toggle,Ui.SOFT,Ui.INK);toggle.setTextSize(12);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,ui.dp(44));lp.topMargin=ui.dp(6);parent.addView(toggle,lp);parent.addView(inside);return inside;}
     private void fields(LinearLayout parent,int from,int to){for(int i=from;i<to;i++)field(parent,RuntimeConfig.FIELDS.get(i));}
     private void field(LinearLayout parent,RuntimeConfig.Field f){
         Object original=RuntimeConfig.get(config,f.path());String label=ac(f.label());Object val=value(f.path());
@@ -189,7 +229,7 @@ public final class SettingsActivity extends AppCompatActivity {
     }
     private String description(JSONObject spec){String key=spec.optString("description_key");String text=t(key);return text.equals(key)?t("environments.mutabilityDescription."+spec.optString("mutability","hot_runtime")):text;}
     private void envRows(LinearLayout parent){parent.removeAllViews();Map<String,String> configured=new HashMap<>();Set<String> known=new HashSet<>();for(int i=0;i<envs.length();i++){JSONObject e=Json.object(envs.opt(i));configured.put(e.optString("key"),e.optString("value"));}for(int i=0;i<catalog.length();i++)known.add(Json.object(catalog.opt(i)).optString("key"));String query=envQuery.trim().toLowerCase(Locale.ROOT);
-        for(int group=0;group<3;group++){parent.addView(ui.heading(t("environments."+new String[]{"customSettings","liveSettings","readonlySettings"}[group]),17));int count=0;JSONArray rows=group==0?envs:catalog;
+        for(int group=0;group<3;group++){section(parent,t("environments."+new String[]{"customSettings","liveSettings","readonlySettings"}[group]));int count=0;JSONArray rows=group==0?envs:catalog;
             for(int i=0;i<rows.length();i++){JSONObject spec=Json.object(rows.opt(i));String key=spec.optString("key"),desc=group==0?"":description(spec);boolean custom=group==0;if(custom&&known.contains(key)||!custom&&(group==1)!=spec.optBoolean("editable"))continue;if(!(key+" "+desc).toLowerCase(Locale.ROOT).contains(query))continue;count++;String val=configured.getOrDefault(key,spec.optString("effective_value"));LinearLayout card=card(parent,key);TextView value=ui.text(custom?"••••••••":val.isEmpty()?"—":val,14,Ui.INK);value.setTextIsSelectable(true);card.addView(value);if(custom){var eye=ui.button(t("environments.showValue"),"eye",false,v->{boolean reveal=!Boolean.TRUE.equals(value.getTag());value.setTag(reveal);value.setText(reveal?val:"••••••••");((TextView)v).setText(t("environments."+(reveal?"hideValue":"showValue")));});card.addView(eye);}
                 note(card,t("environments.source."+(custom?"user":spec.optString("source","default"))),false);if(!custom){note(card,desc,false);note(card,"默认值："+spec.optString("default"),false);}
                 if(custom||spec.optBoolean("editable")){LinearLayout actions=ui.row();actions.addView(ui.button("编辑",null,false,v->envEditor(key,val)));if(custom||spec.optBoolean("configured")){boolean reset=!custom;actions.addView(ui.button(reset?"重置":"删除",null,false,v->confirm(reset?t("environments.resetVariable"):t("environments.deleteVariable"),t("environments.deleteConfirm").replace("{{name}}",key),()->envMutation(reset?"POST":"DELETE","/envs/"+ApiClient.enc(key)+(reset?"/reset":""),null))));}card.addView(actions);}else note(card,t("environments.readonlyReason."+spec.optString("readonly_reason_code","startup")),false);

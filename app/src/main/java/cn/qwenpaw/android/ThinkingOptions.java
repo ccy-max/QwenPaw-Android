@@ -17,6 +17,28 @@ final class ThinkingOptions {
         if(values.isEmpty())return List.of();
         if(control.optBoolean("supports_off"))values.add(0,"off");values.add(0,"inherit");return values;
     }
+    /**
+     * The level that actually applies right now. The server reports the stored preference in
+     * {@code value} and the resolved one in {@code effective}: when the user leaves it on "inherit"
+     * the model's own declared default (e.g. high) is what runs, so the UI must show that.
+     */
+    static String effectiveLevel(JSONObject state){
+        JSONObject effective=Json.object(state.opt("effective"));
+        String level=effective.optString("level");
+        if(level.isEmpty()||level.equals("inherit"))return Json.object(state.opt("value")).optString("level","inherit");
+        return level;
+    }
+    /** True when the shown level comes from the model rather than an explicit user choice. */
+    static boolean inherits(JSONObject state){
+        JSONObject value=Json.object(state.opt("value"));
+        return value.optString("level","inherit").equals("inherit");
+    }
+    /** Slider position for the current level, resolving "inherit" through the model default. */
+    static int indexOf(List<String> levels,JSONObject state){
+        int index=levels.indexOf(effectiveLevel(state));
+        if(index<0)index=levels.indexOf("inherit");
+        return Math.max(0,index);
+    }
     static String label(String level){return switch(level){case "inherit"->"跟随默认";case "off"->"关闭思考";case "minimal"->"最少";case "low"->"低";case "medium"->"中";case "high"->"高";case "xhigh"->"更高";case "max"->"最高";case "budget"->"自定义思考预算";default->"跟随默认";};}
     static boolean accepts(boolean sessionModels,JSONObject state,JSONObject value){
         String level=value.optString("level");if(!levels(sessionModels,state).contains(level))return false;

@@ -24,8 +24,27 @@ public final class UsageSnapshot {
     public boolean hasContext(){return context.has("estimated_tokens")&&!context.isNull("estimated_tokens")&&context.optDouble("estimated_tokens",-1)>=0;}
     public long tokens(){return number(context,"estimated_tokens");}
     public double percent(long activeLimit){long max=limit(activeLimit);return max>0?Math.min(100,100.0*tokens()/max):0;}
-    public boolean hasCache(){return usage.optBoolean("session_cache_observed",false);}
-    public double cachePercent(){double value=usage.optDouble("session_cache_hit_rate",Double.NaN);if(!Double.isFinite(value)){long total=number(usage,"session_cache_eligible_input_tokens");value=total>0?100.0*number(usage,"session_cache_read_tokens")/total:0;}return Math.max(0,Math.min(100,value));}
+    /**
+     * Whether the server reported any cache figure for this session. The hit rate arrives as
+     * {@code session_cache_hit_rate}, which the server sends as null when nothing was cache-eligible,
+     * so an observed-but-empty session is not a hit rate of 0%. The eligible tokens decide: with no
+     * eligible prompt there is no rate to show, and the badge must fall back to "—" instead of 0.
+     */
+    public boolean hasCache(){
+        if(!usage.optBoolean("session_cache_observed",false))return false;
+        if(usage.has("session_cache_hit_rate")&&!usage.isNull("session_cache_hit_rate"))return true;
+        return number(usage,"session_cache_eligible_input_tokens")>0;
+    }
+    public double cachePercent(){
+        double value=usage.optDouble("session_cache_hit_rate",Double.NaN);
+        if(!Double.isFinite(value)){
+            long total=number(usage,"session_cache_eligible_input_tokens");
+            // A zero denominator used to yield 0, which read as "0% cached" rather than "unknown".
+            if(total<=0)return Double.NaN;
+            value=100.0*number(usage,"session_cache_read_tokens")/total;
+        }
+        return Math.max(0,Math.min(100,value));
+    }
     public static long number(JSONObject o,String key){return Math.max(0,o.optLong(key,0));}
     public static String count(long value){return String.format(Locale.CHINA,"%,d",value);}
     public static String ratio(double value){return String.format(Locale.CHINA,value>0&&value<1?"%.2f%%":"%.1f%%",value);}

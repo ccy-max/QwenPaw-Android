@@ -27,3 +27,6 @@ local.properties
 .env.*
 !*.env.example
 AGENTS.md
+
+# 本地设计稿：记录了内网地址与调试过程，不随代码发布。
+docs/UI-*-PLAN*.md

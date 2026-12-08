@@ -28,6 +28,30 @@ public class AccountAndThinkingTest {
         for(Object tokens:new Object[]{1023,8193,1024.5,"2048",JSONObject.NULL})assertFalse(ThinkingOptions.accepts(true,state,Json.obj("level","budget","budget_tokens",tokens)));
         assertTrue(ThinkingOptions.levels(true,state(Json.obj("kind","budget","budget_min",8192,"budget_max",1024))).isEmpty());
     }
+    /** "跟随默认" must display the model's own resolved level, not the literal word 默认. */
+    @Test public void inheritDisplaysTheModelsOwnDefaultLevel(){
+        JSONObject inherited=Json.obj("model_key","prov:m","control",Json.obj("kind","effort","efforts",Json.arr("low","medium","high")),
+            "value",Json.obj("level","inherit"),"effective",Json.obj("level","high"));
+        assertEquals("high",ThinkingOptions.effectiveLevel(inherited));
+        assertEquals(3,ThinkingOptions.indexOf(ThinkingOptions.levels(true,inherited),inherited));
+        assertTrue(ThinkingOptions.inherits(inherited));
+
+        JSONObject explicit=Json.obj("model_key","prov:m","control",Json.obj("kind","effort","efforts",Json.arr("low","medium","high")),
+            "value",Json.obj("level","low"),"effective",Json.obj("level","low"));
+        assertEquals("low",ThinkingOptions.effectiveLevel(explicit));
+        assertEquals(1,ThinkingOptions.indexOf(ThinkingOptions.levels(true,explicit),explicit));
+        assertFalse(ThinkingOptions.inherits(explicit));
+    }
+    /** An older server that omits "effective" must fall back to the stored preference. */
+    @Test public void missingEffectiveFallsBackToStoredValue(){
+        JSONObject legacy=Json.obj("model_key","prov:m","control",Json.obj("kind","effort","efforts",Json.arr("low")),
+            "value",Json.obj("level","low"));
+        assertEquals("low",ThinkingOptions.effectiveLevel(legacy));
+        JSONObject inheritOnly=Json.obj("model_key","prov:m","control",Json.obj("kind","effort","efforts",Json.arr("low")),
+            "value",Json.obj("level","inherit"));
+        assertEquals("inherit",ThinkingOptions.effectiveLevel(inheritOnly));
+        assertEquals(0,ThinkingOptions.indexOf(ThinkingOptions.levels(true,inheritOnly),inheritOnly));
+    }
     @Test public void profileShowsAllowlistedFieldsWithoutLeakingMetadata(){
         AccountProfile p=new AccountProfile(Json.obj("enabled",true,"mode","hub"),Json.obj("username","alice","user_id","u1","role","user","disabled",false,"last_login_at",JSONObject.NULL,"profile",Json.obj("workspace_dir","/workspace","token","secret"),"metadata",Json.obj("secret","hidden")));
         assertEquals(Map.of("账号","alice","用户 ID","u1","角色","普通用户","账号状态","正常","个人工作目录","/workspace"),p.fields());

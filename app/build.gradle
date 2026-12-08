@@ -11,7 +11,9 @@ if (welcomePromptsFile && !welcomePromptsFile.isFile()) throw new GradleExceptio
 if (welcomePromptsFile && welcomePromptsFile.name != 'welcome-prompts.json') throw new GradleException('appWelcomePromptsFile must be named welcome-prompts.json')
 if (welcomePromptsFile && welcomePromptsFile.parentFile.listFiles().toList() != [welcomePromptsFile]) throw new GradleException('appWelcomePromptsFile must be the only entry in its assets directory')
 def appId = edition == 'public' ? 'cn.qwenpaw.android.open' : 'cn.qwenpaw.android'
-def appLabel = edition == 'public' ? 'QwenPaw 开源版' : 'QwenPaw'
+// The open build is the same product; the edition suffix only confused users on the launcher.
+// It stays in the package id so both builds can coexist.
+def appLabel = 'QwenPaw'
 def quoted = { String value -> '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"' }
 android {
     namespace 'cn.qwenpaw.android'
@@ -28,6 +30,17 @@ android {
         buildConfigField 'String', 'DEFAULT_SERVER', quoted(defaultServer)
         resValue 'string', 'app_name', appLabel
         resValue 'string', 'app_package', appId
+    }
+    // Every debug build gets a fresh, monotonically increasing version so installs are distinguishable.
+    applicationVariants.all { variant ->
+        if (variant.buildType.name == 'debug') {
+            def stamp = new Date().format('MMdd-HHmmss')
+            variant.outputs.all { output ->
+                long buildMinutes = System.currentTimeMillis().longValue() / 60000L
+                output.versionCodeOverride = 100000 + (int) (buildMinutes % 800000L)
+                output.versionNameOverride = "${variant.versionName}-d${stamp}"
+            }
+        }
     }
     buildFeatures { buildConfig true }
     compileOptions {

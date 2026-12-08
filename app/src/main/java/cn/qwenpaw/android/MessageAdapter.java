@@ -23,6 +23,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         @Override protected boolean removeEldestEntry(Map.Entry<String,Spanned> eldest){return size()>64;}
     };
     private boolean following=true;
+    /** The prose view the current bind produced, so streaming can reuse exactly that TextView. */
+    private TextView proseCreated;
     private static final Pattern MERMAID=Pattern.compile("(?m)^\\s*```mermaid[^\\n]*\\n([\\s\\S]*?)^\\s*```\\s*$");
     public MessageAdapter(MainActivity activity,ChatController controller) {
         this.activity=activity;c=controller;
@@ -52,73 +54,382 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     }
     @Override public int getItemCount(){return rows.size();}
     @Override public Holder onCreateViewHolder(ViewGroup parent,int type){return new Holder(activity.column());}
-    @Override public void onViewRecycled(Holder holder){destroyDiagrams(holder.box);holder.box.removeAllViews();}
+    @Override public void onViewRecycled(Holder holder){
+        destroyDiagrams(holder.box);holder.box.removeAllViews();
+        // The prose view died with the children; a stale reference would be written to off-screen.
+        holder.streamId="";holder.streamSource="";holder.streamText=null;
+    }
     private void destroyDiagrams(ViewGroup group){for(int i=0;i<group.getChildCount();i++){View v=group.getChildAt(i);if(v instanceof DiagramView d)d.destroy();else if(v instanceof ViewGroup g)destroyDiagrams(g);}}
     @Override public void onBindViewHolder(Holder h,int position) {
-        destroyDiagrams(h.box);h.box.removeAllViews();Transcript.Row r=rows.get(position);
+        Transcript.Row r=rows.get(position);
+        // Streaming fast path: a growing answer used to tear down every view and re-parse the whole
+        // message on each tick, which is what made the text arrive in visible lumps. When the row is
+        // still the same plain paragraph, only the text is replaced.
+        if(h.streamId.equals(r.id)&&h.streamText!=null&&streamCanUpdateInPlace(h,r)){
+            h.streamSource=r.text;
+            Spanned parsed=markdown.toMarkdown(r.text);
+            markdown.setParsedMarkdown(h.streamText,parsed);
+            return;
+        }
+        destroyDiagrams(h.box);h.box.removeAllViews();
+        h.streamId="";h.streamText=null;h.streamSource="";proseCreated=null;
         if(r.kind.equals("tail")){
             h.box.setPadding(0,0,0,0);h.box.setBackground(null);h.box.setOnLongClickListener(null);h.box.setOnClickListener(null);
             h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,1));return;
         }
         Ui ui=activity.design;boolean user=r.role.equals("user");
-        h.box.setPadding(activity.dp(user?16:4),activity.dp(12),activity.dp(user?16:4),activity.dp(12));
-        RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,-2);lp.setMargins(activity.dp(user?40:0),activity.dp(6),0,activity.dp(10));h.box.setLayoutParams(lp);
-        h.box.setBackground(user?ui.shape(Ui.TINT,22,0):null);h.box.setOnLongClickListener(null);h.box.setOnClickListener(null);h.box.setClickable(false);
+        // Attachment rows are drawn before the user-bubble branch: that branch returns early and
+        // no bubble can wrap them, which is why an uploaded picture showed up as a literal "image".
+        if(r.kind.equals("file")){
+            h.box.setPadding(activity.dp(user?48:4),activity.dp(4),activity.dp(user?0:4),activity.dp(8));
+            renderFileRow(h,r,user,ui);
+            return;
+        }
+        h.box.setPadding(activity.dp(user?48:4),activity.dp(4),activity.dp(user?0:4),activity.dp(8));
+        RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,-2);h.box.setLayoutParams(lp);
+        h.box.setBackground(null);h.box.setGravity(user?Gravity.END:Gravity.NO_GRAVITY);h.box.setOnLongClickListener(null);h.box.setOnClickListener(null);h.box.setClickable(false);
+        if(user){
+            boolean pending=r.delivery==Transcript.Delivery.PENDING, failed=r.delivery==Transcript.Delivery.FAILED;
+            // No "你" author line: the right-aligned bubble already makes the sender obvious.
+            LinearLayout author=ui.row();author.setGravity(Gravity.END);
+            if(pending||failed){
+                int mark=failed?0xffb8323b:Ui.MUTED;
+                LinearLayout state=ui.row();
+                // One spinner everywhere: the platform indeterminate drawable collapsed to a block
+                // at these sizes, and mixing two looks made the same state read differently.
+                if(pending)state.addView(new SpinRing(activity,Ui.MUTED),new LinearLayout.LayoutParams(activity.dp(13),activity.dp(13)));
+                else state.addView(ui.icon("warning",mark,14));
+                TextView label=ui.text(pending?"发送中…":"发送失败",11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);author.addView(state);
+            }
+            if(author.getChildCount()>0)h.box.addView(author,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout bubble=ui.column();bubble.setBackground(ui.shape(pending?Ui.SOFT:failed?0xfffbeeed:Ui.TINT,20,pending?Ui.LINE:failed?0xfff0cfcc:0));
+            bubble.setPadding(activity.dp(12),activity.dp(8),activity.dp(12),activity.dp(8));
+            LinearLayout.LayoutParams bubbleParams=new LinearLayout.LayoutParams(-2,-2);bubbleParams.gravity=Gravity.END;h.box.addView(bubble,bubbleParams);
+            markdown(bubble,r.text,false,r.done||pending||failed);
+            if(failed){
+                LinearLayout retryRow=ui.row();retryRow.setGravity(Gravity.END);retryRow.setPadding(0,activity.dp(4),0,0);
+                MaterialButton retry=activity.design.chip("发送失败 · 点按重试","loop",v->activity.retrySend(r));
+                activity.design.tone(retry,Color.TRANSPARENT,0xffb8323b);retryRow.addView(retry);
+                h.box.addView(retryRow,new LinearLayout.LayoutParams(-1,-2));
+            }
+            LinearLayout userActions=actionBar(r,true);if(userActions!=null&&!pending&&!failed)h.box.addView(userActions);
+            h.box.setOnLongClickListener(v->{activity.copy(r.text);return true;});
+            h.box.setContentDescription(r.text+(pending?"，发送中":failed?"，发送失败，可点按重试":""));
+            return;
+        }
+        if(r.kind.equals("typing")){
+            h.box.setPadding(activity.dp(8),activity.dp(6),activity.dp(8),activity.dp(10));h.box.setBackground(null);
+            // Animation only: a text label here just adds noise, and the spinner already says "working".
+            LinearLayout waiting=ui.row();
+            TypingDots dots=new TypingDots(activity,Ui.MUTED,activity.dp(3),activity.dp(5));waiting.addView(dots);
+            h.box.addView(waiting);h.box.setContentDescription(waitingLabel(c));
+            return;
+        }
         if(r.kind.equals("process")){
-            h.box.setPadding(0,0,0,0);boolean open=Boolean.parseBoolean(r.params);
-            MaterialButton toggle=ui.button(r.title+"  ·  "+r.text,open?"chevron":"right",false,v->{c.pauseFollow();c.expanded.put(r.id,!open);update(c.transcript.rows());activity.followChanged();});
-            ui.tone(toggle,Color.TRANSPARENT,Ui.MUTED);toggle.setTextSize(12);toggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);toggle.setIconGravity(MaterialButton.ICON_GRAVITY_START);toggle.setSingleLine(true);toggle.setEllipsize(TextUtils.TruncateAt.END);toggle.setContentDescription((open?"收起本轮过程":"展开本轮过程"));h.box.addView(toggle,new LinearLayout.LayoutParams(-1,activity.dp(48)));return;
+            h.box.setPadding(0,activity.dp(2),0,activity.dp(2));boolean open=Boolean.parseBoolean(r.params);
+            LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Color.WHITE,18,Ui.LINE));
+            int stateColor=r.failed?0xffb8323b:r.interrupted?Ui.MUTED:Ui.ACCENT;
+            if(!r.done){
+                pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));
+            }else pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,18));
+            TextView title=ui.text(r.title,13,r.failed?0xffb8323b:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
+            pill.addView(ui.icon(open?"chevron":"right",Ui.MUTED,16));
+            pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+(open?"，点击收起":"，点击展开"));
+            pill.setOnClickListener(v->{c.pauseFollow();c.expanded.put(r.id,!open);update(c.transcript.rows());activity.followChanged();});
+            h.box.addView(pill,new LinearLayout.LayoutParams(-2,activity.dp(38)));return;
         }
-        if(r.kind.equals("file")) {
-            h.box.setPadding(activity.dp(14),activity.dp(12),activity.dp(8),activity.dp(12));h.box.setBackground(ui.shape(Color.WHITE,20,Ui.LINE));
-            LinearLayout row=ui.row();ImageView file=ui.icon("file",Ui.GREEN,44);file.setPadding(activity.dp(10),activity.dp(10),activity.dp(10),activity.dp(10));file.setBackground(ui.shape(Ui.TINT,12,0));row.addView(file);
-            LinearLayout copy=ui.column();TextView title=ui.heading(r.title,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,6);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
-            if(AttachmentPreview.kind(r.title)!=AttachmentPreview.Kind.UNSUPPORTED)
-                row.addView(ui.button("预览",null,false,v->activity.previewFile(r.url,r.title)));
-            row.addView(ui.iconButton("保存文件："+r.title,"download",v->activity.saveFile(r.url,r.title)));h.box.addView(row);return;
-        }
-        if(r.kind.equals("tool") || r.kind.equals("thinking")) {
-            h.box.setPadding(activity.dp(8),0,activity.dp(8),0);h.box.setBackground(ui.shape(Ui.SOFT,16,0));
-            boolean open=c.expanded.getOrDefault(r.id,!r.done);
-            MaterialButton toggle=ui.button((r.kind.equals("thinking")?"思考过程":r.title)+(r.interrupted?" · 已中断":r.failed?" · 失败":r.done?"":" · 进行中"),r.kind.equals("thinking")?"spark":"settings",false,v->{
-                c.pauseFollow();c.expanded.put(r.id,!open);if(h.getBindingAdapterPosition()!=RecyclerView.NO_POSITION)notifyItemChanged(h.getBindingAdapterPosition());activity.followChanged();
-            });ui.tone(toggle,Color.TRANSPARENT,Ui.MUTED);toggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);toggle.setIconGravity(MaterialButton.ICON_GRAVITY_START);toggle.setTextSize(12);toggle.setSingleLine(true);toggle.setEllipsize(TextUtils.TruncateAt.END);toggle.setContentDescription((open?"收起":"展开")+toggle.getText());
-            LinearLayout header=ui.row();header.addView(toggle,new LinearLayout.LayoutParams(0,activity.dp(48),1));ImageView arrow=ui.icon(open?"chevron":"right",Ui.MUTED,16);header.addView(arrow);h.box.addView(header);
-            if(!open)return;
-            ProcessScrollBehavior scroll=new ProcessScrollBehavior(activity,activity.dp(6),this::pauseReading,()->c.autoFollow,processScrollPositions.getOrDefault(r.id,0));scroll.setFillViewport(false);scroll.setContentDescription("思考或工具详情，可在内容区上下滑动");
-            scroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->processScrollPositions.put(r.id,y));
-            TextView content=activity.text((r.params.isEmpty()?"":r.params+"\n\n")+r.text,12,MainActivity.MUTED);content.setTypeface(Typeface.MONOSPACE);content.setPadding(activity.dp(12),activity.dp(4),activity.dp(12),activity.dp(12));content.setLineSpacing(activity.dp(4),1);
-            content.setTextIsSelectable(true);scroll.addView(content);
-            watchSelection(content);
-            h.box.addView(scroll,new LinearLayout.LayoutParams(-1,activity.dp(220)));return;
+
+        if(r.kind.equals("tool") || r.kind.equals("thinking") || r.kind.equals("plugin") || r.kind.equals("component")) {
+            renderProcessRow(h,r);return;
         }
         boolean intermediate=r.outputPhase.equals("intermediate");
         if(intermediate){
-            h.box.setPadding(activity.dp(14),activity.dp(10),activity.dp(14),activity.dp(10));h.box.setBackground(ui.shape(Ui.SOFT,14,Ui.LINE));
+            h.box.setPadding(activity.dp(12),activity.dp(4),activity.dp(12),activity.dp(4));h.box.setBackground(null);
             LinearLayout heading=ui.row();heading.addView(ui.icon("chat",Ui.MUTED,16));TextView label=ui.text("中间输出",11,Ui.MUTED);label.setPadding(activity.dp(6),0,0,0);heading.addView(label);h.box.addView(heading);ui.gap(h.box,6);
         }else if(!user){
-            LinearLayout author=ui.row();ImageView mark=ui.icon("paw",Ui.GREEN,24);author.addView(mark);TextView name=ui.heading("QwenPaw",12);name.setPadding(activity.dp(8),0,0,0);author.addView(name);
-            if(!r.outputPhase.isEmpty()){TextView phase=ui.text(r.outputPhase.equals("final")?"最终回复":"正在回复",11,Ui.GREEN);phase.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(4));phase.setBackground(ui.shape(Ui.TINT,8,0));LinearLayout.LayoutParams badge=new LinearLayout.LayoutParams(-2,-2);badge.leftMargin=activity.dp(8);author.addView(phase,badge);}
-            h.box.addView(author);ui.gap(h.box,12);
+            LinearLayout author=ui.row();ImageView mark=ui.icon("paw",Ui.ACCENT,24);author.addView(mark);TextView name=ui.heading("QwenPaw",12);name.setPadding(activity.dp(8),0,0,0);author.addView(name);
+            if(!r.outputPhase.isEmpty()){TextView phase=ui.text(r.outputPhase.equals("final")?"最终回复":"正在回复",11,Ui.ACCENT);phase.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(4));phase.setBackground(ui.shape(Ui.TINT,8,0));LinearLayout.LayoutParams badge=new LinearLayout.LayoutParams(-2,-2);badge.leftMargin=activity.dp(8);author.addView(phase,badge);}
+            h.box.addView(author);ui.gap(h.box,8);
         }
         Matcher matcher=MERMAID.matcher(r.text);int end=0;
         while(matcher.find()) {
             markdown(h.box,r.text.substring(end,matcher.start()),intermediate,r.done);String source=matcher.group(1);
             if(r.done && source.length()<=50000) {
-                LinearLayout diagramCard=ui.column();diagramCard.setBackground(ui.shape(Color.WHITE,18,Ui.LINE));diagramCard.setClipToOutline(true);ui.gap(diagramCard,8);DiagramView diagram=new DiagramView(activity,source);diagramCard.addView(diagram,new LinearLayout.LayoutParams(-1,activity.dp(250)));
-                MaterialButton zoom=ui.button("放大图表 / 查看源码","search",false,v->activity.diagram(source));ui.tone(zoom,Color.TRANSPARENT,Ui.GREEN);diagramCard.addView(zoom);h.box.addView(diagramCard);ui.gap(h.box,8);
+                LinearLayout diagramCard=ui.column();diagramCard.setBackground(ui.shape(Color.WHITE,18,Ui.LINE));diagramCard.setClipToOutline(true);ui.gap(diagramCard,6);DiagramView diagram=new DiagramView(activity,source);diagramCard.addView(diagram,new LinearLayout.LayoutParams(-1,activity.dp(250)));
+                MaterialButton zoom=ui.button("放大图表 / 查看源码","search",false,v->activity.diagram(source));ui.tone(zoom,Color.TRANSPARENT,Ui.ACCENT);diagramCard.addView(zoom);h.box.addView(diagramCard);ui.gap(h.box,8);
             } else markdown(h.box,"```mermaid\n"+source+"\n```",intermediate,r.done);
             end=matcher.end();
         }
         markdown(h.box,r.text.substring(end),intermediate,r.done);
-        if(!user && r.done&&!intermediate){LinearLayout actions=ui.row();MaterialButton copy=ui.iconButton("复制回复","copy",v->activity.copy(r.text));ui.tone(copy,Color.TRANSPARENT,Ui.MUTED);actions.addView(copy);h.box.addView(actions);}
+        if(!user && r.done&&!intermediate){LinearLayout actions=actionBar(r,false);if(actions!=null)h.box.addView(actions);}
         h.box.setOnLongClickListener(v->{activity.copy(r.text);return true;});
+        // A live answer with a single prose block is the only shape that can be updated in place;
+        // the moment a table, a diagram or the finished badge appears the row is rebuilt. The view
+        // is taken from the markdown builder instead of guessed from the child index: an author line
+        // followed by a gap spacer meant the prose never sat at position 1.
+        if(!user&&!r.done&&!r.interrupted&&!r.failed){
+            h.streamId=r.id;h.streamSource=r.text;h.streamText=proseCreated;
+        }
     }
+    /** True when the bound view can absorb one more delta without being torn down. */
+    private boolean streamCanUpdateInPlace(Holder h,Transcript.Row r){
+        return StreamedText.canPatch(r.kind,r.role,r.done,r.interrupted,r.failed,h.streamSource,r.text);
+    }
+    /**
+     * An attachment row: a picture becomes a tappable thumbnail, anything else a file card.
+     * Both the sender bubble and tool output reach here, so the layout adapts to {@code user}.
+     */
+    private void renderFileRow(Holder h,Transcript.Row r,boolean user,Ui ui){
+        boolean photo=r.mediaType.equals("image")&&!r.url.isEmpty();
+        if(photo){
+            LinearLayout holder=ui.column();
+            ImageView image=new ImageView(activity);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(ui.shape(Ui.SOFT,16,Ui.LINE));
+            image.setClipToOutline(true);
+            image.setContentDescription("图片："+r.title);
+            // Tapping the picture is the obvious way to see it full size; no extra button needed.
+            image.setOnClickListener(v->activity.previewToolImage(c.api(),r.url));
+            holder.addView(image,new LinearLayout.LayoutParams(user?activity.dp(200):-1,user?activity.dp(200):activity.dp(200)));
+            if(user){
+                LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+                params.gravity=Gravity.END;
+                h.box.addView(holder,params);
+            }else h.box.addView(holder,new LinearLayout.LayoutParams(-1,-2));
+            activity.loadToolImage(c.api(),r.url,image);
+            return;
+        }
+        h.box.setPadding(activity.dp(12),activity.dp(10),activity.dp(8),activity.dp(10));
+        h.box.setBackground(ui.shape(Color.WHITE,20,Ui.LINE));
+        LinearLayout row=ui.row();ImageView file=ui.icon("file",Ui.ACCENT,44);file.setPadding(activity.dp(10),activity.dp(10),activity.dp(10),activity.dp(10));file.setBackground(ui.shape(Ui.TINT,12,0));row.addView(file);
+        LinearLayout copy=ui.column();TextView title=ui.heading(r.title,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,6);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
+        if(AttachmentPreview.kind(r.title)!=AttachmentPreview.Kind.UNSUPPORTED)
+            row.addView(ui.button("预览",null,false,v->activity.previewFile(r.url,r.title)));
+        row.addView(ui.iconButton("保存文件："+r.title,"download",v->activity.saveFile(r.url,r.title)));
+        h.box.addView(row);
+    }
+
+    /**
+     * Flat single-line process entry, matching the console: glyph, one line of text, an optional
+     * caret. File and shell calls no longer become big cards; their detail lives behind the caret so
+     * the transcript reads as prose between steps.
+     */
+    private void renderProcessRow(Holder h,Transcript.Row r){
+        Ui ui=activity.design;
+        // Plugin and builtin tool calls both carry the tool name in title, so match on the name:
+        // keying off kind made plugin-delivered view_image calls fall through to raw JSON.
+        String toolName=r.title==null?"":r.title;
+        boolean media=(r.kind.equals("tool")||r.kind.equals("plugin"))
+            &&(toolName.equals("view_image")||toolName.equals("view_video")||toolName.equals("view_audio"));
+        // question_modal blocks the tool call until answered, so it gets a real form rather than JSON.
+        boolean survey=(r.kind.equals("tool")||r.kind.equals("plugin"))
+            &&toolName.equals("question_modal")&&!r.params.isBlank();
+        boolean flat=r.kind.equals("thinking")||r.kind.equals("plugin")||r.kind.equals("component")
+            ||r.kind.equals("tool")&&!media;
+        h.box.setPadding(activity.dp(12),activity.dp(1),activity.dp(12),activity.dp(1));
+        h.box.setBackground(null);
+        // Every step is collapsed by default: a running tool already shows a spinner, and expanding
+        // it poured raw command JSON into the transcript. Details stay one tap away.
+        boolean open=c.expanded.getOrDefault(r.id,false);
+
+        if(survey){
+            h.box.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(6));
+            h.box.setBackground(null);
+            h.box.addView(new QuestionnaireView(activity,c,this,r).build());
+            return;
+        }
+        if(media){
+            // view_image: show the actual picture inline instead of the raw JSON payload.
+            LinearLayout body=ui.column();body.setBackground(ui.shape(Ui.SOFT,14,0));
+            body.setPadding(activity.dp(10),activity.dp(8),activity.dp(10),activity.dp(10));h.box.addView(body);
+            body.addView(mediaHeader(r,open,()->{
+                c.pauseFollow();c.expanded.put(r.id,!open);
+                if(h.getBindingAdapterPosition()!=RecyclerView.NO_POSITION)notifyItemChanged(h.getBindingAdapterPosition());
+                activity.followChanged();
+            }));
+            if(open)addMediaPreview(body,r);
+            return;
+        }
+
+        int ink=r.failed?0xffb8323b:Ui.MUTED;
+        LinearLayout header=ui.row();header.setMinimumHeight(activity.dp(38));
+        ToolPresentation.Group group=r.kind.equals("thinking")?ToolPresentation.Group.OTHER:ToolPresentation.group(r.title);
+        String icon=r.kind.equals("thinking")?"spark":r.kind.equals("plugin")?"plug":r.kind.equals("component")?"component":ToolPresentation.icon(r.title,group);
+        // A running step spins where a finished step shows its tool glyph, so "still working" is
+        // visible at a glance instead of only in the wording.
+        // Matched to the label's cap height on device: 17dp outgrew the 12sp text, 14dp measured
+        // 42px against 35px of glyph, so the ring now sits inside the line instead of beside it.
+        if(!r.done&&!r.failed&&!r.interrupted)header.addView(stepSpinner(),new LinearLayout.LayoutParams(activity.dp(12),activity.dp(12)));
+        else header.addView(ui.icon(icon,ink,17));
+        TextView label=ui.text(processLabel(r),12,ink);
+        label.setPadding(activity.dp(8),0,activity.dp(6),0);
+        label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        boolean expandable=hasDetail(r);
+        if(expandable)header.addView(ui.icon(open?"chevron":"right",Ui.MUTED,15));
+        header.setContentDescription((expandable?(open?"收起":"展开"):"")+processLabel(r));
+        if(expandable)header.setOnClickListener(v->{
+            c.pauseFollow();c.expanded.put(r.id,!open);
+            if(h.getBindingAdapterPosition()!=RecyclerView.NO_POSITION)notifyItemChanged(h.getBindingAdapterPosition());
+            activity.followChanged();
+        });
+        h.box.addView(header);
+        // A thinking step in progress shows its newest two lines in place; opening it still gives
+        // the full chain, which keep following the stream to the bottom.
+        if(r.kind.equals("thinking")&&!r.done&&!open&&!r.text.isBlank()){
+            addThinkingPreview(h.box,r);
+            return;
+        }
+        if(!open||!expandable)return;
+        ProcessScrollBehavior scroll=new ProcessScrollBehavior(activity,activity.dp(6),this::pauseReading,()->c.autoFollow,processScrollPositions.getOrDefault(r.id,0));
+        scroll.setFillViewport(false);scroll.setBackground(ui.shape(Ui.SOFT,12,0));
+        scroll.setContentDescription("工具详情，可在内容区上下滑动");
+        scroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->processScrollPositions.put(r.id,y));
+        TextView content=activity.text(detailText(r),11,MainActivity.MUTED);
+        content.setTypeface(Typeface.MONOSPACE);
+        content.setPadding(activity.dp(10),activity.dp(6),activity.dp(10),activity.dp(8));
+        content.setLineSpacing(activity.dp(3),1);content.setTextIsSelectable(true);
+        scroll.addView(content);watchSelection(content);
+        h.box.addView(scroll,new LinearLayout.LayoutParams(-1,activity.dp(180)));
+    }
+
+    /** Rotating arc marking a step that is still running. */
+    private View stepSpinner(){
+        return new SpinRing(activity,Ui.ACCENT);
+    }
+
+    /**
+     * Collapsed preview of a running thinking step: the tail of the reasoning, capped at two lines.
+     * Reasoning streams in, so the newest text is the part worth showing; tapping the row header
+     * still opens the whole chain.
+     */
+    private void addThinkingPreview(LinearLayout parent,Transcript.Row r){
+        // Show the newest text: the beginning of a long reasoning chain is the least useful part.
+        String tail=thinkingTail(r.text);
+        TextView preview=activity.text(tail,12,Ui.MUTED);
+        preview.setMaxLines(2);
+        preview.setEllipsize(TextUtils.TruncateAt.START);
+        preview.setLineSpacing(activity.dp(3),1);
+        preview.setPadding(activity.dp(25),activity.dp(2),activity.dp(6),activity.dp(4));
+        parent.addView(preview);
+    }
+
+    /**
+     * Last {@code limit} characters of streamed reasoning, cut on a word boundary. Rendering the
+     * whole string only to clip it made the two-line preview follow the stream at the wrong end.
+     */
+    static String thinkingTail(String text){
+        int limit=320;
+        if(text==null)return "";
+        if(text.length()<=limit)return text;
+        String tail=text.substring(text.length()-limit);
+        int space=tail.indexOf(' ');
+        if(space>0&&space<40)tail=tail.substring(space+1);
+        return "…"+tail;
+    }
+
+    /** Whether this row has anything worth expanding into. */
+    private static boolean hasDetail(Transcript.Row r){
+        if(r.kind.equals("thinking"))return !r.text.isBlank();
+        return !r.text.isBlank()||!r.params.isBlank();
+    }
+
+    /** One line of prose per step, mirroring the console's "已执行 / 执行 …" wording. */
+    private static String processLabel(Transcript.Row r){
+        String state=r.interrupted?"已中断":r.failed?"失败":!r.done?"进行中":"已完成";
+        // The console prints the bare word "Thinking" here and keeps the reasoning behind the caret,
+        // so the transcript stays scannable instead of turning into a wall of model narration.
+        if(r.kind.equals("thinking"))return r.failed?"Thinking · 失败":r.interrupted?"Thinking · 已中断":!r.done?"Thinking · 进行中":"Thinking";
+        // Interrupted rows say so on their own; appending the state again would read "已执行 … 已中断".
+        String suffix=r.failed?" · 失败":r.interrupted?" · 已中断":!r.done?" · 处理中":"";
+        return ToolCardClassifier.label(r)+suffix;
+    }
+
+    private String detailText(Transcript.Row r){
+        StringBuilder text=new StringBuilder();
+        if(!r.params.isBlank())text.append(r.params);
+        if(!r.text.isBlank()){if(text.length()>0)text.append("\n\n");text.append(r.text);}
+        return text.toString();
+    }
+
+    /** Header for the view_image card: file name on the left, state and caret on the right. */
+    private View mediaHeader(Transcript.Row r,boolean open,Runnable toggle){
+        Ui ui=activity.design;
+        int ink=r.failed?0xffb8323b:Ui.ACCENT;
+        LinearLayout header=ui.row();header.setMinimumHeight(activity.dp(40));
+        header.addView(ui.icon("image",ink,17));
+        String path=ToolCardClassifier.field(r.params,"image_path","path","file_path");
+        String name=path.isEmpty()?r.title:path.substring(path.lastIndexOf('/')+1);
+        TextView label=ui.heading("查看图片 · "+name,13);
+        label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(activity.dp(8),0,activity.dp(6),0);
+        header.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(ui.icon(open?"chevronUp":"chevron",Ui.MUTED,15));
+        header.setContentDescription((open?"收起":"展开")+"图片 "+name);
+        header.setOnClickListener(v->toggle.run());
+        return header;
+    }
+
+    /**
+     * Inline image for view_image / desktop_screenshot. The console renders the file the tool read,
+     * resolved through the server's preview endpoint, so the user sees the picture rather than JSON.
+     */
+    private void addMediaPreview(LinearLayout parent,Transcript.Row r){
+        Ui ui=activity.design;
+        String path=ToolCardClassifier.field(r.params,"image_path","path","file_path","video_path");
+        if(path.isEmpty()){
+            TextView empty=ui.text("没有可显示的图片路径",11,Ui.MUTED);
+            empty.setPadding(0,activity.dp(6),0,activity.dp(2));parent.addView(empty);return;
+        }
+        ImageView image=new ImageView(activity);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setAdjustViewBounds(true);
+        image.setBackground(ui.shape(Color.WHITE,10,Ui.LINE));
+        image.setContentDescription("工具读取的图片，点按放大："+path);
+        // Tapping the picture is the obvious gesture; a separate "全屏查看" button was one step too many.
+        image.setOnClickListener(v->activity.previewToolImage(c.api(),path));
+        parent.addView(image,new LinearLayout.LayoutParams(-1,activity.dp(220)));
+        activity.loadToolImage(c.api(),path,image);
+    }
+
+    /** Splits markdown into prose and table blocks so wide tables can scroll horizontally. */
     private void markdown(LinearLayout parent,String source,boolean intermediate,boolean cache){
-        if(source.isBlank())return;TextView text=activity.text("",intermediate?13:15,intermediate?0xff52615a:MainActivity.INK);text.setTextIsSelectable(true);text.setLinkTextColor(Ui.GREEN);text.setLineSpacing(activity.dp(intermediate?3:5),1);text.setPadding(0,activity.dp(2),0,activity.dp(2));
+        if(source.isBlank())return;
+        StringBuilder prose=new StringBuilder();List<String> table=new ArrayList<>();boolean fence=false;
+        for(String line:source.split("\n",-1)){
+            String trimmed=line.trim();
+            boolean fenceLine=trimmed.startsWith("```");
+            boolean tableLine=!fence&&!fenceLine&&trimmed.startsWith("|")&&trimmed.endsWith("|")&&trimmed.length()>2;
+            if(!table.isEmpty()&&!tableLine){
+                if(table.size()>=2)tableBlock(parent,String.join("\n",table),intermediate,cache);else prose.append(String.join("\n",table)).append('\n');
+                table.clear();
+            }
+            if(tableLine){table.add(line);continue;}
+            prose.append(line).append('\n');
+            if(fenceLine)fence=!fence;
+        }
+        if(!table.isEmpty()){
+            if(table.size()>=2)tableBlock(parent,String.join("\n",table),intermediate,cache);else prose.append(String.join("\n",table)).append('\n');
+        }
+        markdownText(parent,prose.toString(),intermediate,cache);
+    }
+    private void tableBlock(LinearLayout parent,String table,boolean intermediate,boolean cache){
+        // Intermediate and final output share one type scale; only the header says which is which.
+        TextView content=activity.text("",14,MainActivity.INK);
+        content.setTextIsSelectable(true);content.setLinkTextColor(Ui.ACCENT);content.setHorizontallyScrolling(true);
+        content.setMinimumWidth(activity.getResources().getDisplayMetrics().widthPixels*2);
+        Spanned parsed=parsedMarkdown.get(table);if(parsed==null){parsed=markdown.toMarkdown("\n\n"+table+"\n\n");if(cache)parsedMarkdown.put(table,parsed);}
+        markdown.setParsedMarkdown(content,parsed);
+        watchSelection(content);
+        HorizontalScrollView scroll=new HorizontalScrollView(activity);scroll.setHorizontalScrollBarEnabled(true);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setPadding(0,activity.dp(2),0,activity.dp(2));scroll.addView(content);
+        parent.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void markdownText(LinearLayout parent,String source,boolean intermediate,boolean cache){
+        if(source.isBlank())return;TextView text=activity.text("",15,MainActivity.INK);text.setTextIsSelectable(true);text.setLinkTextColor(Ui.ACCENT);text.setLineSpacing(activity.dp(4),1);text.setPadding(0,activity.dp(2),0,activity.dp(2));
         Spanned parsed=parsedMarkdown.get(source);if(parsed==null){parsed=markdown.toMarkdown(source);if(cache)parsedMarkdown.put(source,parsed);}
         markdown.setParsedMarkdown(text,parsed);
-        watchSelection(text);parent.addView(text);
+        watchSelection(text);parent.addView(text);proseCreated=text;
     }
     private void pauseReading(){c.pauseFollow();activity.followChanged();}
     private void watchSelection(TextView text){text.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
@@ -127,5 +438,36 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         public boolean onActionItemClicked(ActionMode mode,MenuItem item){return false;}
         public void onDestroyActionMode(ActionMode mode){}
     });}
-    static final class Holder extends RecyclerView.ViewHolder {final LinearLayout box;Holder(LinearLayout box){super(box);this.box=box;}}
+    static final class Holder extends RecyclerView.ViewHolder {
+        final LinearLayout box;
+        /** Streaming reuse slots: which row is bound and the prose view that can be updated in place. */
+        String streamId="";String streamSource="";TextView streamText;
+        Holder(LinearLayout box){super(box);this.box=box;}
+    }
+
+    private LinearLayout actionBar(Transcript.Row row,boolean user){
+        Ui ui=activity.design;
+        List<MessageActions.Action> actions=activity.messageActions().actions(row,user);
+        if(actions.isEmpty())return null;
+        LinearLayout bar=ui.row();bar.setGravity(user?Gravity.END:Gravity.START);bar.setPadding(0,activity.dp(2),0,0);
+        for(MessageActions.Action action:actions){
+            MaterialButton button=ui.iconButton(action.label,action.icon,view->action.handler.run(activity,row));
+            // Copy affordances are quiet by design: small and light grey, never competing with the text.
+            button.setIconSize(activity.dp(15));button.setLayoutParams(new LinearLayout.LayoutParams(activity.dp(30),activity.dp(30)));ui.tone(button,Color.TRANSPARENT,0xff9ca3af);
+            bar.addView(button);
+        }
+        return bar;
+    }
+
+
+    /** Short, honest status while nothing has streamed yet. */
+    private static String waitingLabel(ChatController c){
+        String status=c.status==null?"":c.status;
+        if(status.contains("压缩"))return "正在压缩上下文…";
+        if(status.contains("恢复"))return "正在恢复连接…";
+        if(status.contains("重连")||status.contains("中断"))return "连接中断，正在重连…";
+        if(status.contains("停止"))return "正在停止…";
+        return "正在思考…";
+    }
+
 }

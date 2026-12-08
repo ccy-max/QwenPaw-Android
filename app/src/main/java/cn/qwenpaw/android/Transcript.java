@@ -16,14 +16,54 @@ public final class Transcript {
     public UsageSnapshot metrics;
     public boolean liveMetrics;
     public boolean terminal, cancelled;
-    public void clear() { messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false; }
+    /**
+     * Set only when the stream itself is over. {@link #terminal} flips true after every completed
+     * model response, which happens between tool rounds — treating that as "the turn ended" made
+     * still-running tools render as 已中断. Only this flag may close out unfinished rows.
+     */
+    public boolean closed;
+    public void clear() { messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
     private int lastTurn() {int turn=-1;for(JSONObject message:messages.values())if(Json.str(message,"role").equals("user"))turn++;return turn;}
-    public void beginTurn() {if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;liveMetrics=false; }
-    public void finish(boolean stopped) {terminal=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
+    public void beginTurn() {if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
+    /**
+     * Re-attaches to a turn that is still running on the server.
+     *
+     * <p>{@link #beginTurn()} retires the previous turn, which is wrong here: the new turn has not
+     * started, the current one never finished. Retiring it marked every in-flight tool as 已中断
+     * while the PC console still showed 执行中.
+     */
+    public void resumeTurn() {
+        endedTurns.remove(lastTurn());
+        sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false;
+    }
+    public void finish(boolean stopped) {terminal=true;closed=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
     public void history(JSONArray items) {
         clear(); for(int i=0;i<items.length();i++) snapshot(Json.object(items.opt(i)),"history-"+i);
+        terminal=true;closed=true;
     }
-    public void addUser(String id,JSONArray content) { snapshot(Json.obj("id",id,"role","user","content",content),id); }
+    /** Local delivery state for optimistic messages: pending → sent, or failed when the server rejects/never confirms. */
+    public enum Delivery { SENT, PENDING, FAILED }
+    private final Map<String,Delivery> deliveries=new LinkedHashMap<>();
+    public void addUser(String id,JSONArray content) { addUser(id,content,Delivery.PENDING); }
+    public void addUser(String id,JSONArray content,Delivery delivery) {
+        deliveries.put(id,delivery);
+        snapshot(Json.obj("id",id,"role","user","content",content),id);
+    }
+    public Delivery delivery(String messageId) {return deliveries.getOrDefault(messageId,Delivery.SENT);}
+    /** Original content of a user message, so a failed send can be retried without retyping. */
+    public JSONArray userContent(String messageId) {
+        JSONObject m=messages.get(messageId);
+        return m==null?null:m.optJSONArray("content");
+    }
+    public void markDelivery(String messageId,Delivery delivery) {
+        if(messageId==null || messageId.isEmpty())return;
+        if(delivery==Delivery.SENT)deliveries.remove(messageId);else deliveries.put(messageId,delivery);
+    }
+    /** Marks every still-pending user message as sent once the server has echoed it. */
+    public void confirmDelivery(Set<String> receipts) {
+        if(receipts==null || deliveries.isEmpty())return;
+        for(String id:new ArrayList<>(deliveries.keySet())) if(receipts.contains(id) && deliveries.get(id)==Delivery.PENDING) deliveries.remove(id);
+    }
     private String id(JSONObject m,String fallback) { String id=Json.str(m,"id"); if(id.isEmpty()) id=Json.str(m,"msg_id",fallback); return id; }
     private void snapshot(JSONObject message,String fallback) {
         String key=id(message,fallback); JSONObject existing=messages.get(key);
@@ -42,7 +82,11 @@ public final class Transcript {
             JSONArray out=e.optJSONArray("output");
             if(out!=null) for(int i=0;i<out.length();i++) snapshot(Json.object(out.opt(i)),"output-"+i);
             terminal=Arrays.asList("completed","failed","canceled","cancelled").contains(status);
-            if(terminal)finish(status.equals("canceled") || status.equals("cancelled"));
+            // "completed" only ends one model step: the agent keeps calling tools afterwards, so
+            // closing here would mark live tools as interrupted. A cancellation genuinely ends the
+            // turn, and its running tools must report 已中断 immediately.
+            boolean stopped=status.equals("canceled") || status.equals("cancelled");
+            if(stopped)finish(true);
             return;
         }
         if(object.equals("message")) { snapshot(e,"message-"+messages.size()); return; }
@@ -83,21 +127,25 @@ public final class Transcript {
                 String deliveryStatus=Json.str(b,"status",messageStatus);
                 if(type.equals("data") && b.optJSONObject("data")!=null && envelope.contains("call")) {b=b.optJSONObject("data");type=envelope;}
                 String callId=Json.str(b,"call_id",Json.str(b,"id",Json.str(m,"call_id")));
-                if(type.equals("tool_call") || type.equals("tool_use") || type.equals("function_call") || type.equals("plugin_call") || type.equals("mcp_tool_call")) {
+                if(type.equals("tool_call") || type.equals("tool_use") || type.equals("function_call") || type.equals("plugin_call") || type.equals("component_call") || type.equals("mcp_tool_call") || type.equals("mcp_call")) {
                     JSONObject f=b.optJSONObject("function"); if(f==null) f=b;
+                    String kind=type.equals("plugin_call")?"plugin":type.equals("component_call")?"component":"tool";
                     Row r=calls.get(callId);
-                    if(r==null) {r=new Row(callId.isEmpty()?key:"call:"+callId,"tool","assistant");result.add(r);if(!callId.isEmpty()) calls.put(callId,r);}
+                    if(r==null) {r=new Row(callId.isEmpty()?key:"call:"+callId,kind,"assistant");result.add(r);if(!callId.isEmpty()) calls.put(callId,r);}
                     r.title=Json.str(f,"name",Json.str(b,"name","工具")); r.params=Json.text(f.opt("arguments"));
                     if(r.params.isEmpty()) r.params=Json.text(b.opt("input"));
+                    if(!kind.equals("tool"))r.raw=b.toString();
                     // A completed call message only means its arguments arrived, not that the tool finished.
                     if(Arrays.asList("canceled","cancelled").contains(deliveryStatus)){r.interrupted=true;r.done=true;}
                     if(Arrays.asList("failed","rejected").contains(deliveryStatus)){r.failed=true;r.done=true;}
                     continue;
                 }
-                if(type.equals("tool_result") || type.equals("function_call_output") || type.equals("plugin_call_output") || type.equals("mcp_tool_call_output") || (role.equals("tool") && !callId.isEmpty())) {
+                if(type.equals("tool_result") || type.equals("function_call_output") || type.equals("plugin_call_output") || type.equals("component_call_output") || type.equals("mcp_tool_call_output") || type.equals("mcp_call_output") || (role.equals("tool") && !callId.isEmpty())) {
                     Object output=b.has("output")?b.opt("output"):b.has("content")?b.opt("content"):b.opt("text");
                     Row r=calls.get(callId);
-                    if(r==null) {r=new Row("call:"+callId,"tool","assistant");result.add(r);if(!callId.isEmpty())calls.put(callId,r);}
+                    String kind=type.equals("plugin_call_output")?"plugin":type.equals("component_call_output")?"component":"tool";
+                    if(r==null) {r=new Row("call:"+callId,kind,"assistant");result.add(r);if(!callId.isEmpty())calls.put(callId,r);}
+                    if(!r.kind.equals("tool")||!kind.equals("tool"))r.raw=b.toString();
                     r.title=Json.str(b,"name",r.title);r.text=toolText(output);
                     String state=Json.str(b,"state"), resultStatus=Json.str(b,"status",deliveryStatus);
                     r.interrupted=state.equals("interrupted") || resultStatus.equals("canceled") || resultStatus.equals("cancelled");
@@ -110,18 +158,25 @@ public final class Transcript {
                 Row r=new Row(key,type.equals("thinking") || type.equals("reasoning") || envelope.equals("reasoning")?"thinking":"text",role);
                 r.messageId=entry.getKey();
                 r.text=Json.str(b,"text",Json.str(b,"thinking",Json.str(b,"reasoning")));
-                r.done="completed".equals(messageStatus);
+                // A reasoning block reports its own finished_at, so "still reasoning" is known even
+                // while the enclosing assistant message is only partially streamed.
+                boolean reasoning=type.equals("thinking")||type.equals("reasoning")||envelope.equals("reasoning");
+                r.done="completed".equals(messageStatus)
+                    ||(reasoning&&b.has("finished_at")&&!b.isNull("finished_at"));
                 r.interrupted=Arrays.asList("canceled","cancelled").contains(messageStatus);
                 r.done|=r.interrupted;
                 if(!r.text.isEmpty()) result.add(r);
             }
             if(role.equals("user")&&result.size()==first){Row placeholder=new Row(entry.getKey()+":question","text","user");placeholder.text="[无文字提问]";result.add(placeholder);}
-            for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).messageId=entry.getKey();}
+            for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).messageId=entry.getKey();if(role.equals("user"))result.get(i).delivery=delivery(entry.getKey());}
         }
         for(Row row:result) {
-            boolean ended=terminal || row.turn<turn || endedTurns.contains(row.turn);
-            if(!row.done && ended){row.done=true;row.interrupted=row.kind.equals("tool") || (row.kind.equals("thinking") && stoppedTurns.contains(row.turn));}
+            // Later turns are finished by definition; the live turn only when the stream closed.
+            boolean ended=row.turn<turn || endedTurns.contains(row.turn) || closed;
+            if(!row.done && ended){row.done=true;row.interrupted=row.kind.equals("tool")||row.kind.equals("plugin")||row.kind.equals("component") || (row.kind.equals("thinking") && stoppedTurns.contains(row.turn));}
         }
+        // A turn-level error marks the current turn, not individual tool failures.
+        if(!error.isEmpty()) for(Row row:result) if(row.turn==turn) row.turnFailed=true;
         // Attachments stay outside collapsible process rows, including send_file_to_user outputs.
         if(!error.isEmpty()){Row warning=new Row("stream-error","text","system");warning.text=(cancelled?"**执行已中断**":"**生成失败**")+"\n\n"+error;warning.done=true;result.add(warning);}
         return result;
@@ -155,19 +210,37 @@ public final class Transcript {
         if(url.isEmpty()) for(String k:List.of("file_url","image_url","video_url","audio_url","file_id")) {
             Object value=b.opt(k); if(value instanceof String) url=(String)value; else if(value instanceof JSONObject o) url=Json.str(o,"url"); if(!url.isEmpty()) break;
         }
+        // History re-serialises a stored picture as data:{mime};base64,... instead of a file path,
+        // so a url-only check dropped every uploaded image on reopen.
+        if(url.isEmpty() && source!=null && "base64".equals(Json.str(source,"type"))){
+            String media=Json.str(source,"media_type");
+            String data=Json.str(source,"data");
+            if(!data.isEmpty() && media.startsWith("image/"))url="data:"+media+";base64,"+data;
+        }
         if(!url.isEmpty()) {
             Row r=new Row(key+":file","file",role);r.url=url;
-            r.title=Json.str(b,"filename",Json.str(b,"file_name",Json.str(b,"name",url.substring(url.lastIndexOf('/')+1))));
-            r.text=Json.str(b,"type","file"); r.done=true; out.add(r);
+            String fallback=url.startsWith("data:")?"图片":url.substring(url.lastIndexOf('/')+1);
+            r.title=Json.str(b,"filename",Json.str(b,"file_name",Json.str(b,"name",fallback)));
+            r.text=Json.str(b,"type","file"); r.done=true;
+            // The block type is the only reliable signal: an uploaded picture is type=image with an
+            // image_url, and the avatar bubble needs to know to draw a thumbnail instead of a file row.
+            String media=Json.str(b,"type","");
+            if(media.equals("image")||media.equals("video")||media.equals("audio"))r.mediaType=media;
+            else if(url.startsWith("data:image/"))r.mediaType="image";
+            else if(url.matches("(?i).*\\.(png|jpe?g|gif|webp|bmp)$"))r.mediaType="image";
+            out.add(r);
         }
         for(String k:List.of("content","output","result")) if(b.has(k)) extractFiles(b.opt(k),key+":"+k,out,depth+1,role);
     }
     public static final class Row {
         public final String id,kind,role;
-        public String text="",title="工具",params="",url="",messageId="",outputPhase="";
-        public boolean done, interrupted, failed;
+        public String text="",title="工具",params="",url="",messageId="",outputPhase="",raw="";
+        /** "image" / "video" / "audio" for attachment rows; empty for anything else. */
+        public String mediaType="";
+        public boolean done, interrupted, failed, turnFailed;
+        public Delivery delivery=Delivery.SENT;
         public int turn=-1;
         public Row(String id,String kind,String role) {this.id=id;this.kind=kind;this.role=role;}
-        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase;}
+        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType;}
     }
 }

@@ -4,7 +4,7 @@ import java.util.*;
 
 /** One disclosure per turn; visible events always retain transcript order. */
 final class ProcessGroups {
-    static boolean process(Transcript.Row row){return row.kind.equals("thinking")||row.kind.equals("tool");}
+    static boolean process(Transcript.Row row){return row.kind.equals("thinking")||row.kind.equals("tool")||row.kind.equals("plugin")||row.kind.equals("component");}
     static String key(int turn){return "process:"+turn;}
     private static boolean assistantText(Transcript.Row row){return row.kind.equals("text")&&row.role.equals("assistant");}
     private static String messageKey(Transcript.Row row){return row.messageId.isEmpty()?row.id:row.messageId;}
@@ -36,19 +36,37 @@ final class ProcessGroups {
             boolean open=expanded.getOrDefault(key(r.turn),!done);
             if(inserted.add(r.turn)){
                 Transcript.Row group=new Transcript.Row(key(r.turn),"process","assistant");group.turn=r.turn;group.done=done;
-                long tools=children.stream().filter(x->x.kind.equals("tool")).count();long thoughts=children.stream().filter(x->x.kind.equals("thinking")).count();
+                long tools=children.stream().filter(x->x.kind.equals("tool")||x.kind.equals("plugin")||x.kind.equals("component")).count();
+                long thoughts=children.stream().filter(x->x.kind.equals("thinking")).count();
                 long texts=children.stream().filter(ProcessGroups::assistantText).count();
+                long steps=children.size()-texts;
                 group.interrupted=children.stream().anyMatch(x->x.interrupted);
-                group.title=done?(group.interrupted?"查看过程 · 已中断":"查看过程"):"正在处理";
+                group.failed=children.stream().anyMatch(x->x.turnFailed);
+                int count=(int)Math.max(1,steps);
+                if(!done)group.title="正在执行中… · "+count+" 个步骤";
+                else if(group.failed)group.title="执行失败 · "+count+" 个步骤";
+                else if(group.interrupted)group.title="已取消 · "+count+" 个步骤";
+                else group.title="已完成 "+count+" 个步骤";
                 ArrayList<String> counts=new ArrayList<>();
-                if(thoughts>0)counts.add(thoughts+" 段思考");if(tools>0)counts.add(tools+" 次工具调用");if(texts>0)counts.add(texts+" 段中间输出");
+                if(thoughts>0)counts.add(thoughts+" 段思考");if(tools>0)counts.add(tools+" 次插件/工具调用");if(texts>0)counts.add(texts+" 段中间输出");
                 group.text=String.join(" · ",counts);
                 group.params=Boolean.toString(open);output.add(group);
             }
             // The disclosure controls visibility, never the location of later Loop events.
             if(open)output.add(r);
         }
+        // While a turn is running but has produced nothing yet, keep a visible "thinking" row
+        // so the wait never looks like a dead screen.
+        if(running && !hasAssistantOutput(output,lastTurn)){
+            Transcript.Row typing=new Transcript.Row("typing:"+lastTurn,"typing","assistant");typing.turn=lastTurn;
+            output.add(typing);
+        }
         return output;
+    }
+    private static boolean hasAssistantOutput(List<Transcript.Row> rows,int turn){
+        if(turn<0)return true;
+        for(Transcript.Row row:rows) if(row.turn==turn && row.role.equals("assistant")) return true;
+        return false;
     }
     static void freeze(List<Transcript.Row> rows,boolean running,Map<String,Boolean> expanded){
         for(Transcript.Row r:project(rows,running,expanded))if(r.kind.equals("process"))expanded.putIfAbsent(r.id,Boolean.parseBoolean(r.params));

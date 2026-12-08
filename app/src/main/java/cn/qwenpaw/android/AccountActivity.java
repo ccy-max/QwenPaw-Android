@@ -76,7 +76,7 @@ public final class AccountActivity extends AppCompatActivity {
     }
     private void documentEntry(){
         LinearLayout card=ui.column();ui.padding(card,16,16);card.setBackground(ui.shape(Ui.TINT,18,0));
-        card.addView(ui.heading("了解你的智能体",19));ui.gap(card,8);TextView description=ui.text("做事规则、身份与用户画像、沟通风格和主动检查清单。",13,Ui.GREEN);description.setLineSpacing(ui.dp(4),1);card.addView(description);ui.gap(card,10);
+        card.addView(ui.heading("了解你的智能体",19));ui.gap(card,8);TextView description=ui.text("做事规则、身份与用户画像、沟通风格和主动检查清单。",13,Ui.ACCENT);description.setLineSpacing(ui.dp(4),1);card.addView(description);ui.gap(card,10);
         card.addView(ui.button("查看智能体档案","right",false,v->startActivity(new Intent(this,AgentDocumentsActivity.class))),new LinearLayout.LayoutParams(-1,ui.dp(48)));body.addView(card);ui.gap(body,24);
         body.addView(ui.heading("智能体管理",18));
         body.addView(ui.button("技能","spark",false,v->startActivity(new Intent(this,SkillsActivity.class))),new LinearLayout.LayoutParams(-1,-2));

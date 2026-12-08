@@ -19,7 +19,7 @@ public class ProcessGroupsTest {
     @Test public void completionAndReopeningNeverMoveIntermediateTextOrFiles(){
         List<Transcript.Row> source=loopTurn();Map<String,Boolean> expanded=new HashMap<>();
         assertEquals(List.of("process:0","file","answer"),ids(ProcessGroups.project(source,false,expanded)));
-        assertEquals("3 段思考 · 2 次工具调用 · 2 段中间输出",ProcessGroups.project(source,false,expanded).get(0).text);
+        assertEquals("3 段思考 · 2 次插件/工具调用 · 2 段中间输出",ProcessGroups.project(source,false,expanded).get(0).text);
         expanded.put("process:0",true);
         assertEquals(ids(source),ids(ProcessGroups.project(source,false,expanded).stream().filter(r->!r.kind.equals("process")).toList()));
     }
@@ -44,7 +44,7 @@ public class ProcessGroupsTest {
     private static class JSONArrayBuilder{final org.json.JSONArray items=new org.json.JSONArray();void add(org.json.JSONObject item){items.put(item);}}
     private Transcript.Row row(String id,String kind,int turn){Transcript.Row r=new Transcript.Row(id,kind,"assistant");r.turn=turn;r.text=id;return r;}
     private List<Transcript.Row> turn(){return List.of(row("thought","thinking",0),row("tool1","tool",0),row("file","file",0),row("thought2","thinking",0),row("tool2","tool",0),row("answer","text",0));}
-    @Test public void completedTurnHasOneDisclosureAndKeepsFileAndAnswer(){List<Transcript.Row> r=ProcessGroups.project(turn(),false,new HashMap<>());assertEquals(List.of("process","file","text"),r.stream().map(x->x.kind).toList());assertEquals("2 段思考 · 2 次工具调用",r.get(0).text);}
+    @Test public void completedTurnHasOneDisclosureAndKeepsFileAndAnswer(){List<Transcript.Row> r=ProcessGroups.project(turn(),false,new HashMap<>());assertEquals(List.of("process","file","text"),r.stream().map(x->x.kind).toList());assertEquals("2 段思考 · 2 次插件/工具调用",r.get(0).text);}
     @Test public void runningTurnShowsEveryProcessStep(){List<Transcript.Row> r=ProcessGroups.project(turn(),true,new HashMap<>());assertEquals(7,r.size());assertEquals(2,r.stream().filter(x->x.kind.equals("tool")).count());}
     @Test public void pausedReaderKeepsOpenGroupAfterCompletion(){Map<String,Boolean> state=new HashMap<>();ProcessGroups.freeze(turn(),true,state);assertEquals(7,ProcessGroups.project(turn(),false,state).size());}
     @Test public void returningToLatestRestoresCombinedCollapse(){Map<String,Boolean> state=new HashMap<>();ProcessGroups.freeze(turn(),true,state);state.clear();assertEquals(3,ProcessGroups.project(turn(),false,state).size());}
@@ -67,6 +67,21 @@ public class ProcessGroupsTest {
         assertEquals(List.of("process:0","answer","warning"),ids(ProcessGroups.project(source,false,new HashMap<>())));
         assertEquals(ids(source),ids(ProcessGroups.project(source,true,new HashMap<>())));
     }
+    @Test public void officialStepTitlesAndCounts(){
+        List<Transcript.Row> source=List.of(row("p","plugin",0),row("t","thinking",0),row("a","text",0));
+        List<Transcript.Row> done=ProcessGroups.project(source,false,new HashMap<>());
+        assertEquals("已完成 2 个步骤",done.get(0).title);
+        assertEquals("1 段思考 · 1 次插件/工具调用",done.get(0).text);
+        List<Transcript.Row> running=ProcessGroups.project(source,true,new HashMap<>());
+        assertEquals("正在执行中… · 2 个步骤",running.get(0).title);
+        source.get(0).failed=true;
+        assertEquals("已完成 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
+        source.get(0).failed=false;source.get(0).interrupted=true;
+        assertEquals("已取消 · 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
+        source.get(0).interrupted=false;source.get(0).turnFailed=true;
+        assertEquals("执行失败 · 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
+    }
+
     @Test public void cancelledTurnFoldsIntermediateOutputAndCanReopenInOrder(){
         List<Transcript.Row> source=new ArrayList<>(loopTurn());source.get(5).interrupted=true;
         Map<String,Boolean> state=new HashMap<>();

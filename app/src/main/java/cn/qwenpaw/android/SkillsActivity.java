@@ -41,7 +41,7 @@ public final class SkillsActivity extends ManagementActivity {
         state.setContentDescription("技能状态筛选");tagSelect.setContentDescription("技能标签筛选");
         selectChanged(state,value->{filter=value;renderList();});selectChanged(tagSelect,value->{tag=value;renderList();});
         LinearLayout actions=ui.row();actions.addView(ui.button("批量管理",null,false,v->batchMenu()),new LinearLayout.LayoutParams(0,-2,1));actions.addView(ui.button(pool?"导入内置技能":"从技能池下载",null,false,v->{if(pool)builtins();else downloadPicker();}),new LinearLayout.LayoutParams(0,-2,1));body.addView(actions);
-        selection=ui.text("",12,Ui.GREEN);body.addView(selection);list=ui.column();body.addView(list);renderList();
+        selection=ui.text("",12,Ui.ACCENT);body.addView(selection);list=ui.column();body.addView(list);renderList();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
         if(pool)action(body,"查看内置技能更新提示",()->task("正在检查内置技能更新…",api->object(api.call("GET","/skills/pool/builtin-notice",null)),r->notice("内置技能更新",r.optBoolean("has_updates")?"共 "+r.optInt("total_changes")+" 项变化\n\n"+noticeText(r):"内置技能暂无更新")));
     }

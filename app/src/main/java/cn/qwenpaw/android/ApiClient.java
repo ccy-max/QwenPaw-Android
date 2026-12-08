@@ -12,7 +12,10 @@ public final class ApiClient {
     public final String base, token, agent;
     private static final OkHttpClient HTTP=new OkHttpClient.Builder().connectTimeout(20,TimeUnit.SECONDS)
         .readTimeout(90,TimeUnit.SECONDS).writeTimeout(90,TimeUnit.SECONDS)
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
+        .followRedirects(false).followSslRedirects(false)
+        // The server closes idle keep-alive sockets; retrying a fresh connection is required for
+        // management/plugin endpoints and avoids spurious "unexpected end of stream" errors.
+        .retryOnConnectionFailure(true).build();
     // QwenPaw SSE has no keepalive and tools/approvals can be silent for minutes; ChatController's
     // watchdog checks /chats/{id}/status instead of letting a socket timeout kill a healthy run.
     private static final OkHttpClient STREAM=HTTP.newBuilder().readTimeout(0,TimeUnit.SECONDS).build();
@@ -32,8 +35,40 @@ public final class ApiClient {
         return callWithClient(HTTP,method,path,body);
     }
     /** Optional status reads must never hold a completed management operation for 90 seconds. */
+    /** Public plugin endpoints are intentionally unauthenticated; do not send the bearer token. */
+    public Object publicGet(String path) throws IOException {
+        Request request=new Request.Builder().url(url(path)).header("Accept","application/json").build();
+        try(Response response=HTTP.newCall(request).execute()) {
+            check(response); String raw=response.body()==null?"":response.body().string();
+            return raw.isEmpty()?new JSONObject():Json.parse(raw);
+        }
+    }
     public Object optionalStatus(String path) throws IOException {
         return callWithClient(HTTP.newBuilder().callTimeout(5,TimeUnit.SECONDS).build(),"GET",path,null);
+    }
+    /**
+     * Resolves the pending survey for a tool call. The plugin answers this without auth like its
+     * other public endpoints, but the agent id is still required for session-scoped operations.
+     */
+    public JSONObject questionResolve(String toolCallId,String sessionId) throws IOException {
+        String path="/question-modal/resolve?tool_call_id="+enc(toolCallId)+"&session_id="+enc(sessionId);
+        try(Response response=HTTP.newCall(request(url(path)).header("X-Agent-Id",agent).build()).execute()) {
+            check(response);String raw=response.body()==null?"":response.body().string();
+            return raw.isEmpty()?new JSONObject():Json.object(Json.parse(raw));
+        }
+    }
+    /** The already-submitted answer for a tool call, so a reopened chat does not offer the form again. */
+    public JSONObject questionResult(String toolCallId) throws IOException {
+        String path="/question-modal/result?tool_call_id="+enc(toolCallId);
+        try(Response response=HTTP.newCall(request(url(path)).header("X-Agent-Id",agent).build()).execute()) {
+            check(response);String raw=response.body()==null?"":response.body().string();
+            return raw.isEmpty()?new JSONObject():Json.object(Json.parse(raw));
+        }
+    }
+    /** Submits answers; the plugin wakes the parked tool call on success. */
+    public JSONObject questionAnswer(JSONObject body) throws IOException {
+        Object result=call("POST","/question-modal/answer",body);
+        return result instanceof JSONObject object?object:new JSONObject();
     }
     public JSONObject saveRunningConfig(JSONObject body) throws IOException {
         // A backend change can reload memory. Console allows ten minutes for the same operation.

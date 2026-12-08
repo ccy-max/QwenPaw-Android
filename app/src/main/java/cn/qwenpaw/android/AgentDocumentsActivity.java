@@ -89,17 +89,17 @@ public final class AgentDocumentsActivity extends AppCompatActivity {
     private void render(){
         if(isFinishing()||isDestroyed())return;int oldY=scroll.getScrollY();body.removeAllViews();refresh.setEnabled(!loading);
         if(selected.isEmpty()){
-            LinearLayout intro=card(Ui.TINT);intro.addView(ui.heading("了解你的智能体",23));ui.gap(intro,10);paragraph(intro,"它怎样做事、如何与你相处、记住了谁，以及会主动检查什么。",14,Ui.GREEN);
+            LinearLayout intro=card(Ui.TINT);intro.addView(ui.heading("了解你的智能体",23));ui.gap(intro,10);paragraph(intro,"它怎样做事、如何与你相处、记住了谁，以及会主动检查什么。",14,Ui.ACCENT);
             if(loading)paragraph(body,"正在读取当前智能体的档案状态…",12,Ui.MUTED);
             if(!catalogError.isEmpty())paragraph(body,catalogError,12,Ui.MUTED);
             for(AgentDocument.Kind kind:AgentDocument.ALL){
-                LinearLayout item=card(Ui.WHITE),heading=ui.row();heading.addView(ui.icon(kind.icon(),Ui.GREEN,24));TextView title=ui.heading(kind.title(),17);title.setPadding(ui.dp(10),0,0,0);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));heading.addView(ui.icon("right",Ui.MUTED,18));item.addView(heading);ui.gap(item,10);paragraph(item,kind.summary(),13,Ui.MUTED);ui.gap(item,12);
+                LinearLayout item=card(Ui.WHITE),heading=ui.row();heading.addView(ui.icon(kind.icon(),Ui.ACCENT,24));TextView title=ui.heading(kind.title(),17);title.setPadding(ui.dp(10),0,0,0);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));heading.addView(ui.icon("right",Ui.MUTED,18));item.addView(heading);ui.gap(item,10);paragraph(item,kind.summary(),13,Ui.MUTED);ui.gap(item,12);
                 JSONObject info=AgentDocument.metadata(files,kind.file());paragraph(item,kind.file()+" · "+(files==null?(loading?"正在读取":"目录状态未知"):info==null?"尚未创建":"可查看"),11,Ui.MUTED);
-                paragraph(item,AgentDocument.status(kind,promptFiles,heartbeat),11,Ui.GREEN);item.setContentDescription("查看"+kind.title());item.setFocusable(true);item.setOnClickListener(v->{selected=kind.file();scroll.scrollTo(0,0);load();});
+                paragraph(item,AgentDocument.status(kind,promptFiles,heartbeat),11,Ui.ACCENT);item.setContentDescription("查看"+kind.title());item.setFocusable(true);item.setOnClickListener(v->{selected=kind.file();scroll.scrollTo(0,0);load();});
             }
         }else{
-            AgentDocument.Kind kind=AgentDocument.find(selected);LinearLayout intro=card(Ui.TINT);intro.addView(ui.icon(kind.icon(),Ui.GREEN,30));ui.gap(intro,12);intro.addView(ui.heading(kind.title(),24));ui.gap(intro,8);paragraph(intro,kind.summary(),14,Ui.GREEN);ui.gap(intro,12);paragraph(intro,kind.examples(),12,Ui.MUTED);ui.gap(intro,8);paragraph(intro,kind.usage(),12,Ui.MUTED);
-            paragraph(body,kind.file()+" · "+AgentDocument.status(kind,promptFiles,heartbeat),12,Ui.GREEN);String updated=AgentDocument.modified(AgentDocument.metadata(files,selected));if(!updated.isEmpty())paragraph(body,"文件更新于 "+updated+"（本地时间）",11,Ui.MUTED);ui.gap(body,16);
+            AgentDocument.Kind kind=AgentDocument.find(selected);LinearLayout intro=card(Ui.TINT);intro.addView(ui.icon(kind.icon(),Ui.ACCENT,30));ui.gap(intro,12);intro.addView(ui.heading(kind.title(),24));ui.gap(intro,8);paragraph(intro,kind.summary(),14,Ui.ACCENT);ui.gap(intro,12);paragraph(intro,kind.examples(),12,Ui.MUTED);ui.gap(intro,8);paragraph(intro,kind.usage(),12,Ui.MUTED);
+            paragraph(body,kind.file()+" · "+AgentDocument.status(kind,promptFiles,heartbeat),12,Ui.ACCENT);String updated=AgentDocument.modified(AgentDocument.metadata(files,selected));if(!updated.isEmpty())paragraph(body,"文件更新于 "+updated+"（本地时间）",11,Ui.MUTED);ui.gap(body,16);
             LinearLayout tools=ui.row();tools.addView(ui.heading("当前文档",18),new LinearLayout.LayoutParams(0,-2,1));
             if(!loading&&error.isEmpty()){
                 MaterialButton source=ui.button(sourceMode?"阅读模式":"Markdown 源码",null,false,v->{sourceMode=!sourceMode;render();});source.setTextSize(11);tools.addView(source);tools.addView(ui.iconButton("复制文档源码","copy",v->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(selected,content));Toast.makeText(this,"已复制文档源码",Toast.LENGTH_SHORT).show();}));
@@ -110,7 +110,7 @@ public final class AgentDocumentsActivity extends AppCompatActivity {
             }else if(content.isBlank()||!sourceMode&&AgentDocument.markdown(content).isBlank()){
                 paragraph(body,content.isBlank()?"这份档案目前还没有正文。":"文档目前只有说明元数据，可切换到 Markdown 源码查看。",14,Ui.MUTED);
             }else{
-                LinearLayout document=card(Ui.WHITE);TextView text=ui.text("",15,Ui.INK);text.setTag("agent-document-content");text.setTextIsSelectable(true);text.setLinkTextColor(Ui.GREEN);text.setLineSpacing(ui.dp(5),1);
+                LinearLayout document=card(Ui.WHITE);TextView text=ui.text("",15,Ui.INK);text.setTag("agent-document-content");text.setTextIsSelectable(true);text.setLinkTextColor(Ui.ACCENT);text.setLineSpacing(ui.dp(5),1);
                 if(sourceMode){text.setTypeface(Typeface.MONOSPACE);text.setTextSize(12);text.setText(content);}else markdown.setParsedMarkdown(text,rendered);
                 document.addView(text,new LinearLayout.LayoutParams(-1,-2));
             }
