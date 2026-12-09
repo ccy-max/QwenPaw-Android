@@ -18,10 +18,12 @@ public class ProcessGroupsTest {
     }
     @Test public void completionAndReopeningNeverMoveIntermediateTextOrFiles(){
         List<Transcript.Row> source=loopTurn();Map<String,Boolean> expanded=new HashMap<>();
-        assertEquals(List.of("process:0","file","answer"),ids(ProcessGroups.project(source,false,expanded)));
+        assertEquals(List.of("process:0","answer","file"),ids(ProcessGroups.project(source,false,expanded)));
         assertEquals("3 段思考 · 2 次插件/工具调用 · 2 段中间输出",ProcessGroups.project(source,false,expanded).get(0).text);
         expanded.put("process:0",true);
-        assertEquals(ids(source),ids(ProcessGroups.project(source,false,expanded).stream().filter(r->!r.kind.equals("process")).toList()));
+        // Files now trail the final reply, matching the desktop transcript.
+        assertEquals(List.of("think1","explain1","call1","think2","explain2","call2","think3","answer","file"),
+            ids(ProcessGroups.project(source,false,expanded).stream().filter(r->!r.kind.equals("process")).toList()));
     }
     @Test public void messageSnapshotsDeltasAndHistoryKeepLoopSequence(){
         Transcript transcript=new Transcript();JSONArrayBuilder fixture=new JSONArrayBuilder();
@@ -44,7 +46,7 @@ public class ProcessGroupsTest {
     private static class JSONArrayBuilder{final org.json.JSONArray items=new org.json.JSONArray();void add(org.json.JSONObject item){items.put(item);}}
     private Transcript.Row row(String id,String kind,int turn){Transcript.Row r=new Transcript.Row(id,kind,"assistant");r.turn=turn;r.text=id;return r;}
     private List<Transcript.Row> turn(){return List.of(row("thought","thinking",0),row("tool1","tool",0),row("file","file",0),row("thought2","thinking",0),row("tool2","tool",0),row("answer","text",0));}
-    @Test public void completedTurnHasOneDisclosureAndKeepsFileAndAnswer(){List<Transcript.Row> r=ProcessGroups.project(turn(),false,new HashMap<>());assertEquals(List.of("process","file","text"),r.stream().map(x->x.kind).toList());assertEquals("2 段思考 · 2 次插件/工具调用",r.get(0).text);}
+    @Test public void completedTurnHasOneDisclosureAndKeepsFileAndAnswer(){List<Transcript.Row> r=ProcessGroups.project(turn(),false,new HashMap<>());assertEquals(List.of("process","text","file"),r.stream().map(x->x.kind).toList());assertEquals("2 段思考 · 2 次插件/工具调用",r.get(0).text);}
     @Test public void runningTurnShowsEveryProcessStep(){List<Transcript.Row> r=ProcessGroups.project(turn(),true,new HashMap<>());assertEquals(7,r.size());assertEquals(2,r.stream().filter(x->x.kind.equals("tool")).count());}
     @Test public void pausedReaderKeepsOpenGroupAfterCompletion(){Map<String,Boolean> state=new HashMap<>();ProcessGroups.freeze(turn(),true,state);assertEquals(7,ProcessGroups.project(turn(),false,state).size());}
     @Test public void returningToLatestRestoresCombinedCollapse(){Map<String,Boolean> state=new HashMap<>();ProcessGroups.freeze(turn(),true,state);state.clear();assertEquals(3,ProcessGroups.project(turn(),false,state).size());}
@@ -59,7 +61,7 @@ public class ProcessGroupsTest {
                 Json.obj("type","text","text","报告已完成"),
                 Json.obj("type","file","filename","report.md","file_url","/files/report.md"),
                 Json.obj("type","text","text","请查看附件")))));
-        assertEquals(List.of("u:0","process:0","final:0","final:1:file","final:2"),ids(ProcessGroups.project(t.rows(),false,new HashMap<>())));
+        assertEquals(List.of("u:0","process:0","final:0","final:2","final:1:file"),ids(ProcessGroups.project(t.rows(),false,new HashMap<>())));
     }
     @Test public void completedTextOnlyTurnFoldsEarlierRepliesButLeavesSystemError(){
         Transcript.Row warning=new Transcript.Row("warning","text","system");warning.turn=0;
@@ -87,6 +89,7 @@ public class ProcessGroupsTest {
         Map<String,Boolean> state=new HashMap<>();
         assertTrue(ProcessGroups.project(source,false,state).get(0).interrupted);
         state.put("process:0",true);
-        assertEquals(ids(source),ids(ProcessGroups.project(source,false,state).stream().filter(r->!r.kind.equals("process")).toList()));
+        assertEquals(List.of("think1","explain1","call1","think2","explain2","call2","think3","answer","file"),
+            ids(ProcessGroups.project(source,false,state).stream().filter(r->!r.kind.equals("process")).toList()));
     }
 }

@@ -30,6 +30,9 @@ public final class ChatController {
     public boolean chatsLoading=false;
     /** Extra metadata for the home list; missing on older servers and then ignored. */
     public JSONArray chatGroups=new JSONArray();
+    /** Bumped whenever the chat list or the groups actually change; the home screen uses it to
+     *  skip re-projecting (sorting/grouping) the list on every stream tick. */
+    public int chatsVersion,groupsVersion;
     public boolean chatGroupsLoading=false;
     /** True when the current status should render as an error banner rather than progress. */
     public boolean statusError=false;
@@ -116,7 +119,7 @@ public final class ChatController {
         for(String key:prefs.getAll().keySet())if(key.startsWith(prefix))edit.remove(key);edit.apply();
     }
     private void resetWorkspace() {
-        chat=null;draft="";attachments.clear();approvals=new JSONArray();transcript.clear();expanded.clear();agents=new JSONArray();chats=new JSONArray();
+        chat=null;draft="";attachments.clear();approvals=new JSONArray();transcript.clear();expanded.clear();agents=new JSONArray();chats=new JSONArray();chatsVersion++;groupsVersion++;
         loops=new JSONArray();skills=new JSONArray();providers=new JSONArray();chatGroups=new JSONArray();chatGroupsLoading=false;selectedLoop=new JSONObject();loopActive=false;archived=false;autoFollow=true;
     }
     public String accountLabel() {return Accounts.label(Accounts.find(accounts,accountId));}
@@ -258,7 +261,7 @@ public final class ChatController {
     }
     public void selectAgent(String id,boolean restore) {
         saveDraft();invalidate();agent=id;remember("agent",id);chat=null;draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
-        thinking=new JSONObject();selectedLoop=new JSONObject();loopActive=false;autoFollow=true;skills=new JSONArray();loops=new JSONArray();providers=new JSONArray();chats=new JSONArray();chatGroups=new JSONArray();
+        thinking=new JSONObject();selectedLoop=new JSONObject();loopActive=false;autoFollow=true;skills=new JSONArray();loops=new JSONArray();providers=new JSONArray();chats=new JSONArray();chatGroups=new JSONArray();chatsVersion++;groupsVersion++;
         refreshCatalog();refreshChats(restore);refreshChatGroups();emit();
     }
     public void refreshChats(boolean restore) {
@@ -281,7 +284,7 @@ public final class ChatController {
         },r->{
             if(revision!=chatsRevision){request.finish(false);return;}chatsLoading=false;activeChatList=null;
             if(requestedArchived!=archived){request.finish(false);return;}
-            boolean changed=!chats.toString().equals(r.toString());if(changed)chats=r;
+            boolean changed=!chats.toString().equals(r.toString());if(changed){chats=r;chatsVersion++;}
             changed=ChatHistory.syncName(chat,r)||changed;
             // Metadata refresh must not replace stream/error status or reset the active conversation.
             if(!running && (status.equals("正在加载工作区…")||status.equals("正在重新连接…"))){statusError=false;status="已连接";}
@@ -300,7 +303,7 @@ public final class ChatController {
         chatGroupsLoading=true;
         task(a->Json.array(a.call("GET","/chats/groups",null)),r->{
             chatGroupsLoading=false;
-            if(!chatGroups.toString().equals(r.toString())){chatGroups=r;emit();}
+            if(!chatGroups.toString().equals(r.toString())){chatGroups=r;groupsVersion++;emit();}
         },e->{
             chatGroupsLoading=false;
             if(e instanceof ApiClient.ApiException a && a.status==401){failure(e);return;}

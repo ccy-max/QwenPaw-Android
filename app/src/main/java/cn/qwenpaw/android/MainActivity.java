@@ -367,7 +367,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
-        tailScrollQueued=false;list=null;adapter=null;empty=null;homeRefresh=null;
+        tailScrollQueued=false;list=null;adapter=null;empty=null;homeRefresh=null;homeRowsKey="";
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         LinearLayout page=column();setRoot(page);
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
@@ -515,9 +515,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         else{c.refreshCatalog();c.refreshChats(false);c.refreshChatGroups();}
         updateStatus();
     }
+    /** Inputs of the last projection; without this the list was re-sorted on every stream tick. */
+    private String homeRowsKey="";
     private void renderHomeRows(){
         if(homeList==null||homeAdapter==null||!"home".equals(screen))return;
         String query=homeSearch==null?"":homeSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+        String key=c.chatsVersion+"/"+c.groupsVersion+"/"+c.archived+"/"+c.chatsLoading+"/"+query
+            +"/"+(c.chat==null?"":Json.str(c.chat,"id"));
+        if(key.equals(homeRowsKey))return;homeRowsKey=key;
         List<ChatHistory.HomeRow> rows=ChatHistory.homeRows(c.chats,c.chatGroups,System.currentTimeMillis());
         List<ChatHistory.HomeRow> filtered=new ArrayList<>();
         if(query.isEmpty())filtered.addAll(rows);
@@ -1379,7 +1384,61 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         try{startActivity(new Intent(Intent.ACTION_VIEW,uri));}catch(ActivityNotFoundException e){notice("未安装可打开链接的应用");}
     }
     private void pickFiles(){if(c.uploads>=4){notice("请等待当前上传完成");return;}pickerScope=c.scope();Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(intent,PICK);}
-    public void saveFile(String url,String name){downloadUrl=url;downloadName=safeName(name);downloadScope=c.scope();Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,downloadName);startActivityForResult(intent,SAVE);}
+    public void saveFile(String url,String name){
+        downloadUrl=url;downloadName=safeName(name);downloadScope=c.scope();
+        if(Build.VERSION.SDK_INT>=29){saveToDownloads();return;}
+        // API 26-28 have no scoped Downloads collection, so the document picker is the only route.
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mimeFor(downloadName))
+            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,downloadName);
+        startActivityForResult(intent,SAVE);
+    }
+    /**
+     * Writes straight into the public Downloads collection, the way the desktop client does.
+     *
+     * <p>Going through ACTION_CREATE_DOCUMENT meant the system owned the file name: several OEM
+     * pickers rewrote "app-debug.apk" (octet-stream became ".zip"), so the saved file no longer
+     * matched what was sent. Writing the entry ourselves keeps the name byte-for-byte, and the
+     * user gets one tap instead of a file browser.
+     */
+    @android.annotation.TargetApi(29)
+    private void saveToDownloads(){
+        String name=downloadName;String raw=downloadUrl;String export=exportText;long scope=downloadScope;
+        c.task(a->{
+            android.content.ContentValues values=new android.content.ContentValues();
+            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name);
+            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,mimeFor(name));
+            values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS);
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
+            Uri target=getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+            if(target==null)throw new IOException("无法在下载目录创建文件");
+            try(OutputStream out=getContentResolver().openOutputStream(target)){
+                if(out==null)throw new IOException("无法写入下载目录");
+                if(raw.equals("export:markdown"))out.write(export.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                else a.download(raw,out);
+            }catch(Exception e){
+                getContentResolver().delete(target,null,null);throw e;
+            }
+            android.content.ContentValues done=new android.content.ContentValues();
+            done.put(android.provider.MediaStore.MediaColumns.IS_PENDING,0);
+            getContentResolver().update(target,done,null,null);
+            return target;
+        },uri->{if(scope!=c.scope())return;notice("已保存到「下载」："+name);},e->notice("保存失败："+StatusText.friendly(e)));
+    }
+    /** Best-effort MIME by extension; falls back to the binary type the picker used to always get. */
+    static String mimeFor(String name){
+        String ext=AttachmentPreview.extension(name);
+        switch(ext){
+            case "apk":return "application/vnd.android.package-archive";
+            case "md","markdown":return "text/markdown";
+            case "log","sh","bat","ps1","py","kt","java","c","cpp","h","sql","yml","yaml","toml","ini","conf","properties","gitignore":return "text/plain";
+            case "json":return "application/json";
+            case "csv":return "text/csv";
+            case "txt":return "text/plain";
+            default:
+                String mime=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                return mime==null?"application/octet-stream":mime;
+        }
+    }
     public void previewFile(String url,String name){
         AttachmentPreview.Kind kind=AttachmentPreview.kind(name);if(kind==AttachmentPreview.Kind.UNSUPPORTED)return;
         long scope=c.scope();ApiClient api=c.api();String filename=safeName(name);

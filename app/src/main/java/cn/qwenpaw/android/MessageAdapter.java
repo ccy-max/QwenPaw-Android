@@ -37,11 +37,52 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         boolean followChanged=following!=c.autoFollow;following=c.autoFollow;
         Set<String> liveIds=new HashSet<>();for(Transcript.Row row:source)liveIds.add(row.id);
         processScrollPositions.keySet().retainAll(liveIds);
-        DiffUtil.DiffResult diff=DiffUtil.calculateDiff(new DiffUtil.Callback(){
-            public int getOldListSize(){return previous.size();}public int getNewListSize(){return next.size();}
-            public boolean areItemsTheSame(int o,int n){return previous.get(o).id.equals(next.get(n).id);}
-            public boolean areContentsTheSame(int o,int n){return !(followChanged&&ProcessGroups.process(next.get(n)))&&previous.get(o).signature().equals(next.get(n).signature());}
-        });rows=next;diff.dispatchUpdatesTo(this);
+
+        // Streaming ticks usually only append (or rewrite the last row). Running DiffUtil over the
+        // whole transcript every ~60 ms was the main-thread cost behind the laggy scroll.
+        int common=0,limit=Math.min(previous.size(),next.size());
+        while(common<limit&&previous.get(common).id.equals(next.get(common).id))common++;
+        if(common==previous.size()||common==next.size()){
+            java.util.List<Integer> changed=new java.util.ArrayList<>();
+            for(int i=0;i<common;i++){
+                if(followChanged&&ProcessGroups.process(next.get(i)))continue;
+                if(!sameContent(previous.get(i),next.get(i)))changed.add(i);
+            }
+            rows=next;
+            if(followChanged)notifyDataSetChanged();
+            else for(int index:changed)notifyItemChanged(index);
+            if(next.size()>previous.size())notifyItemRangeInserted(previous.size(),next.size()-previous.size());
+            else if(next.size()<previous.size())notifyItemRangeRemoved(next.size(),previous.size()-next.size());
+            return;
+        }
+        // Rows are inserted into the middle whenever a tool call starts, which used to fall back to
+        // DiffUtil over the whole transcript (80+ ms on a long chat). A prefix/suffix split covers
+        // that shape in one pass: the unmatched middle is exactly the inserted/removed block.
+        int suffix=0;int maxSuffix=limit-common;
+        while(suffix<maxSuffix&&previous.get(previous.size()-1-suffix).id.equals(next.get(next.size()-1-suffix).id))suffix++;
+        int oldMiddle=previous.size()-common-suffix,newMiddle=next.size()-common-suffix;
+        rows=next;
+        if(oldMiddle>0)notifyItemRangeRemoved(common,oldMiddle);
+        if(newMiddle>0)notifyItemRangeInserted(common,newMiddle);
+        for(int i=0;i<common;i++){
+            if(followChanged&&ProcessGroups.process(next.get(i)))continue;
+            if(!sameContent(previous.get(i),next.get(i)))notifyItemChanged(i);
+        }
+        for(int j=0;j<suffix;j++){
+            int before=previous.size()-suffix+j,now=next.size()-suffix+j;
+            if(followChanged&&ProcessGroups.process(next.get(now)))continue;
+            if(!sameContent(previous.get(before),next.get(now)))notifyItemChanged(now);
+        }
+    }
+
+    /** Field-by-field compare: the old signature() concatenated the whole body once per row per tick. */
+    private static boolean sameContent(Transcript.Row a,Transcript.Row b){
+        return a.kind.equals(b.kind)&&a.role.equals(b.role)&&a.done==b.done
+            &&a.interrupted==b.interrupted&&a.failed==b.failed&&a.turnFailed==b.turnFailed
+            &&a.turn==b.turn&&a.delivery==b.delivery&&a.time/60000==b.time/60000
+            &&a.text.equals(b.text)&&a.title.equals(b.title)&&a.params.equals(b.params)
+            &&a.url.equals(b.url)&&a.messageId.equals(b.messageId)
+            &&a.outputPhase.equals(b.outputPhase)&&a.mediaType.equals(b.mediaType);
     }
     public List<Transcript.Row> rows(){return rows;}
     void followProcessDetails(ViewGroup group){
@@ -113,6 +154,12 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             bubble.setPadding(activity.dp(12),activity.dp(8),activity.dp(12),activity.dp(8));
             LinearLayout.LayoutParams bubbleParams=new LinearLayout.LayoutParams(-2,-2);bubbleParams.gravity=Gravity.END;h.box.addView(bubble,bubbleParams);
             markdown(bubble,r.text,false,r.done||pending||failed);
+            if(r.time>0){
+                LinearLayout stamp=ui.row();stamp.setGravity(Gravity.END);
+                TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
+                clock.setPadding(0,activity.dp(4),activity.dp(2),0);
+                stamp.addView(clock);h.box.addView(stamp);
+            }
             if(failed){
                 LinearLayout retryRow=ui.row();retryRow.setGravity(Gravity.END);retryRow.setPadding(0,activity.dp(4),0,0);
                 MaterialButton retry=activity.design.chip("发送失败 · 点按重试","loop",v->activity.retrySend(r));
@@ -169,6 +216,10 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         markdown(h.box,r.text.substring(end),intermediate,r.done);
         if(!user && r.done&&!intermediate){LinearLayout actions=actionBar(r,false);if(actions!=null)h.box.addView(actions);}
+        if(!user && !intermediate && r.outputPhase.equals("final") && r.time>0){
+            TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
+            clock.setPadding(activity.dp(2),activity.dp(2),0,0);h.box.addView(clock);
+        }
         h.box.setOnLongClickListener(v->{activity.copy(r.text);return true;});
         // A live answer with a single prose block is the only shape that can be updated in place;
         // the moment a table, a diagram or the finished badge appears the row is rebuilt. The view
@@ -186,6 +237,16 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
      * An attachment row: a picture becomes a tappable thumbnail, anything else a file card.
      * Both the sender bubble and tool output reach here, so the layout adapts to {@code user}.
      */
+    /** "HH:mm" today, "M月d日 HH:mm" this year, full date otherwise. */
+    static String clockText(long millis){
+        java.time.ZonedDateTime at=java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault());
+        java.time.ZonedDateTime now=java.time.ZonedDateTime.now();
+        String hm=String.format(java.util.Locale.ROOT,"%02d:%02d",at.getHour(),at.getMinute());
+        if(at.toLocalDate().equals(now.toLocalDate())) return hm;
+        if(at.getYear()==now.getYear()) return at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+hm;
+        return at.getYear()+"年"+at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+hm;
+    }
+
     private void renderFileRow(Holder h,Transcript.Row r,boolean user,Ui ui){
         boolean photo=r.mediaType.equals("image")&&!r.url.isEmpty();
         if(photo){

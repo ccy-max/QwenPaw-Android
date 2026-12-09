@@ -55,6 +55,7 @@ final class ProcessGroups {
             // The disclosure controls visibility, never the location of later Loop events.
             if(open)output.add(r);
         }
+        output=attachFilesToReply(output);
         // While a turn is running but has produced nothing yet, keep a visible "thinking" row
         // so the wait never looks like a dead screen.
         if(running && !hasAssistantOutput(output,lastTurn)){
@@ -63,6 +64,37 @@ final class ProcessGroups {
         }
         return output;
     }
+    /**
+     * Files the agent sends land under the turn's final reply instead of inside the process log.
+     * The desktop transcript does the same, so a send_file_to_user result is read as part of the
+     * answer rather than something to scroll back for.
+     */
+    private static ArrayList<Transcript.Row> attachFilesToReply(List<Transcript.Row> rows){
+        Map<Integer,Integer> finals=new HashMap<>();
+        for(int i=0;i<rows.size();i++){
+            Transcript.Row r=rows.get(i);
+            if(r.kind.equals("text")&&r.role.equals("assistant")&&"final".equals(r.outputPhase)) finals.put(r.turn,i);
+        }
+        if(finals.isEmpty()) return new ArrayList<>(rows);
+        Map<Integer,List<Transcript.Row>> moved=new HashMap<>();
+        ArrayList<Transcript.Row> out=new ArrayList<>(rows.size());
+        for(int i=0;i<rows.size();i++){
+            Transcript.Row r=rows.get(i);
+            boolean file=r.kind.equals("file")&&r.role.equals("assistant");
+            if(file&&finals.containsKey(r.turn)&&i<finals.get(r.turn)){
+                moved.computeIfAbsent(r.turn,k->new ArrayList<>()).add(r);
+                continue;
+            }
+            out.add(r);
+            Integer end=finals.get(r.turn);
+            if(end!=null&&i==end){
+                List<Transcript.Row> queued=moved.remove(r.turn);
+                if(queued!=null) out.addAll(queued);
+            }
+        }
+        return out;
+    }
+
     private static boolean hasAssistantOutput(List<Transcript.Row> rows,int turn){
         if(turn<0)return true;
         for(Transcript.Row row:rows) if(row.turn==turn && row.role.equals("assistant")) return true;

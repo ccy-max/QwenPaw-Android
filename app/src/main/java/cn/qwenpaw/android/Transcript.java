@@ -22,9 +22,17 @@ public final class Transcript {
      * still-running tools render as 已中断. Only this flag may close out unfinished rows.
      */
     public boolean closed;
-    public void clear() { messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
+    /**
+     * rows() walks every message, which is ~80 ms on a long chat and used to run on each stream
+     * tick (multiple times per frame). Cache it and bump this counter on every mutation.
+     */
+    private int revision;
+    private List<Row> rowsCache;
+    private int rowsRevision=-1;
+    private String rowsError=null;
+    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
     private int lastTurn() {int turn=-1;for(JSONObject message:messages.values())if(Json.str(message,"role").equals("user"))turn++;return turn;}
-    public void beginTurn() {if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
+    public void beginTurn() {revision++;if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
     /**
      * Re-attaches to a turn that is still running on the server.
      *
@@ -33,10 +41,10 @@ public final class Transcript {
      * while the PC console still showed 执行中.
      */
     public void resumeTurn() {
-        endedTurns.remove(lastTurn());
+        revision++;endedTurns.remove(lastTurn());
         sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false;
     }
-    public void finish(boolean stopped) {terminal=true;closed=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
+    public void finish(boolean stopped) {revision++;terminal=true;closed=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
     public void history(JSONArray items) {
         clear(); for(int i=0;i<items.length();i++) snapshot(Json.object(items.opt(i)),"history-"+i);
         terminal=true;closed=true;
@@ -56,17 +64,17 @@ public final class Transcript {
         return m==null?null:m.optJSONArray("content");
     }
     public void markDelivery(String messageId,Delivery delivery) {
-        if(messageId==null || messageId.isEmpty())return;
+        if(messageId==null || messageId.isEmpty())return;revision++;
         if(delivery==Delivery.SENT)deliveries.remove(messageId);else deliveries.put(messageId,delivery);
     }
     /** Marks every still-pending user message as sent once the server has echoed it. */
     public void confirmDelivery(Set<String> receipts) {
-        if(receipts==null || deliveries.isEmpty())return;
+        if(receipts==null || deliveries.isEmpty())return;revision++;
         for(String id:new ArrayList<>(deliveries.keySet())) if(receipts.contains(id) && deliveries.get(id)==Delivery.PENDING) deliveries.remove(id);
     }
     private String id(JSONObject m,String fallback) { String id=Json.str(m,"id"); if(id.isEmpty()) id=Json.str(m,"msg_id",fallback); return id; }
     private void snapshot(JSONObject message,String fallback) {
-        String key=id(message,fallback); JSONObject existing=messages.get(key);
+        revision++;String key=id(message,fallback); JSONObject existing=messages.get(key);
         JSONObject next=existing==null?new JSONObject():Json.copy(existing);
         for(Iterator<String> it=message.keys();it.hasNext();) { String k=it.next(); if(!message.isNull(k)) Json.put(next,k,message.opt(k)); }
         Json.put(next,"id",key); messages.put(key,next);
@@ -115,12 +123,16 @@ public final class Transcript {
         try { content.put(index,block); } catch(JSONException ex) { throw new IllegalArgumentException(ex); }
     }
     public List<Row> rows() {
+        if(rowsCache!=null&&rowsRevision==revision&&java.util.Objects.equals(rowsError,error))return rowsCache;
         ArrayList<Row> result=new ArrayList<>(); Map<String,Row> calls=new HashMap<>();int turn=-1;
         for(Map.Entry<String,JSONObject> entry:messages.entrySet()) {
             JSONObject m=entry.getValue(); String role=Json.str(m,"role","assistant"); Object raw=m.opt("content");
             if(role.equals("user"))turn++;int first=result.size();
             JSONArray blocks=raw instanceof JSONArray?(JSONArray)raw:Json.arr(Json.obj("type","text","text",Json.text(raw)));
             String messageStatus=Json.str(m,"status");
+            org.json.JSONObject meta=Json.object(m.opt("metadata"));
+            long sentAt=clock(Json.str(meta,"timestamp",Json.str(m,"created_at")));
+            long finishedAt=clock(Json.str(meta,"finished_at"));
             for(int i=0;i<blocks.length();i++) {
                 JSONObject b=Json.object(blocks.opt(i)); String type=Json.str(b,"type","text"); String key=entry.getKey()+":"+i;
                 String envelope=Json.str(m,"type");
@@ -157,6 +169,7 @@ public final class Transcript {
                 if(Arrays.asList("file","image","video","audio","data").contains(type)) { extractFiles(b,key,result,0,role); continue; }
                 Row r=new Row(key,type.equals("thinking") || type.equals("reasoning") || envelope.equals("reasoning")?"thinking":"text",role);
                 r.messageId=entry.getKey();
+                r.time=role.equals("user")?sentAt:(finishedAt>0?finishedAt:sentAt);
                 r.text=Json.str(b,"text",Json.str(b,"thinking",Json.str(b,"reasoning")));
                 // A reasoning block reports its own finished_at, so "still reasoning" is known even
                 // while the enclosing assistant message is only partially streamed.
@@ -167,7 +180,7 @@ public final class Transcript {
                 r.done|=r.interrupted;
                 if(!r.text.isEmpty()) result.add(r);
             }
-            if(role.equals("user")&&result.size()==first){Row placeholder=new Row(entry.getKey()+":question","text","user");placeholder.text="[无文字提问]";result.add(placeholder);}
+            if(role.equals("user")&&result.size()==first){Row placeholder=new Row(entry.getKey()+":question","text","user");placeholder.text="[无文字提问]";placeholder.time=sentAt;result.add(placeholder);}
             for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).messageId=entry.getKey();if(role.equals("user"))result.get(i).delivery=delivery(entry.getKey());}
         }
         for(Row row:result) {
@@ -179,8 +192,17 @@ public final class Transcript {
         if(!error.isEmpty()) for(Row row:result) if(row.turn==turn) row.turnFailed=true;
         // Attachments stay outside collapsible process rows, including send_file_to_user outputs.
         if(!error.isEmpty()){Row warning=new Row("stream-error","text","system");warning.text=(cancelled?"**执行已中断**":"**生成失败**")+"\n\n"+error;warning.done=true;result.add(warning);}
+        rowsCache=result;rowsRevision=revision;rowsError=error;
         return result;
     }
+    /** Accepts the ISO timestamps the server stores; anything unparseable simply has no clock. */
+    private static long clock(String iso){
+        if(iso==null||iso.isBlank())return 0;
+        try{return java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli();}catch(Exception ignored){}
+        try{return java.time.LocalDateTime.parse(iso).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();}catch(Exception ignored){}
+        return 0;
+    }
+
     private String toolText(Object value) {
         if(value instanceof String s) {
             String cached=toolTexts.get(s);
@@ -248,9 +270,11 @@ public final class Transcript {
         /** "image" / "video" / "audio" for attachment rows; empty for anything else. */
         public String mediaType="";
         public boolean done, interrupted, failed, turnFailed;
+        /** Epoch millis for the bubble's clock: message time for users, finish time for replies. */
+        public long time;
         public Delivery delivery=Delivery.SENT;
         public int turn=-1;
         public Row(String id,String kind,String role) {this.id=id;this.kind=kind;this.role=role;}
-        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType;}
+        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType+(time/60000);}
     }
 }
