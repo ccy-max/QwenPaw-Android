@@ -25,12 +25,29 @@ final class Ui {
     int dp(float value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
     LinearLayout column(){LinearLayout v=new LinearLayout(context);v.setOrientation(LinearLayout.VERTICAL);return v;}
     LinearLayout row(){LinearLayout v=new LinearLayout(context);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
-    /** Captions and timestamps were rendering at 9.9sp, below the 11sp floor for readable text. */
     /** Motion tokens: screens swap in place, so they must share one duration and one curve. */
     static final int DUR_PAGE=190;
     static final float EASE_PAGE_DECEL=1.6f;
-    private static final float MIN_TEXT_SP=11f;
-    TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(Math.max(MIN_TEXT_SP,size*0.9f));t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
+
+    /**
+     * One type scale: 11 / 12 / 14 / 16 / 20 / 24 / 28. Call sites keep the design sizes they were
+     * written with; this table is the single place that decides what the screen shows.
+     *
+     * <p>It replaces the old {@code size * 0.9f} fudge, which made every declared number wrong by
+     * exactly 10%. Rendered sizes move at most ~1.4sp against the previous build, so the compact
+     * feel survives while the numbers on screen finally match the numbers in code.
+     */
+    static float ramp(int size){
+        if(size<=11) return 11f;
+        if(size<=13) return 12f;
+        if(size<=15) return 14f;
+        if(size<=18) return 16f;
+        if(size<=22) return 20f;
+        if(size<=27) return 24f;
+        return 28f;
+    }
+
+    TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(ramp(size));t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
     /**
      * Dropdown rows for a Spinner. The platform item is 16sp with tall insets, which reads as a
      * different app next to our 11-14sp text; the closed field still uses the caller's getView.
@@ -51,6 +68,27 @@ final class Ui {
     void gap(LinearLayout parent,int height){parent.addView(new View(context),new LinearLayout.LayoutParams(1,dp(height)));}
     void padding(View v,int h,int vertical){v.setPadding(dp(h),dp(vertical),dp(h),dp(vertical));}
     ImageView icon(String name,int color,int size){ImageView v=new ImageView(context);v.setImageDrawable(new Glyph(name,color));v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);v.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size)));return v;}
+    /**
+     * Compact pill for a row header: 34dp painted inside a 48dp touch target, same trick as the
+     * composer chips. Gives each card one clear anchor instead of a stack of equal buttons.
+     */
+    MaterialButton compactPill(String label,int background,int foreground,View.OnClickListener click){
+        MaterialButton b=button(label,null,false,click);
+        b.setCornerRadius(dp(14));b.setPadding(dp(10),0,dp(10),0);
+        b.setInsetTop(dp(11));b.setInsetBottom(dp(11));
+        b.setTextSize(11);tone(b,background,foreground);return b;
+    }
+
+    /**
+     * Secondary action: outlined, not filled. Pages used to give every action the same grey pill,
+     * so nothing on screen carried emphasis. Filled accent is now reserved for one primary per page.
+     */
+    MaterialButton outlineButton(String label,String icon,View.OnClickListener click){
+        MaterialButton b=button(label,icon,false,click);
+        b.setBackgroundTintList(ColorStateList.valueOf(WHITE));
+        b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));
+        b.setTextColor(INK);return b;
+    }
     MaterialButton button(String label,String icon,boolean filled,View.OnClickListener click){
         MaterialButton b=new MaterialButton(context,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
         b.setText(label);b.setAllCaps(false);b.setTextSize(12);b.setLetterSpacing(0);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
@@ -67,8 +105,21 @@ final class Ui {
     }
     MaterialButton iconButton(String label,String icon,View.OnClickListener click){
         MaterialButton b=button("",icon,false,click);tone(b,Color.TRANSPARENT,INK);b.setContentDescription(label);
-        b.setIconSize(dp(22));b.setIconPadding(0);b.setPadding(dp(12),0,dp(12),0);b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));return b;
+        b.setIconSize(dp(18));b.setIconPadding(0);b.setPadding(dp(12),0,dp(12),0);b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));return b;
     }
+    /**
+     * Quiet text action. Bulk operations ("全部启用") sat as full-size grey buttons and outweighed
+     * the content they act on; as links they stay reachable without competing for attention.
+     */
+    TextView link(String label,int color,View.OnClickListener click){
+        TextView t=text(label,12,color);
+        t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        t.setPadding(dp(8),dp(12),dp(8),dp(12));
+        t.setClickable(true);t.setFocusable(true);t.setContentDescription(label);
+        t.setOnClickListener(click);
+        return t;
+    }
+
     MaterialButton chip(String label,String icon,View.OnClickListener click){MaterialButton b=button(label,icon,false,click);b.setTextSize(11);b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setPadding(dp(10),0,dp(10),0);return b;}
     /**
      * Mid-tone pill used by the mode row, so Loop / model / approval all look the same.

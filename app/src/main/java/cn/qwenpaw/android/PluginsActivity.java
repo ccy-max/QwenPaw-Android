@@ -90,24 +90,26 @@ public final class PluginsActivity extends ManagementActivity {
     private void installedCard(JSONObject plugin) {
         String id = PluginCatalog.id(plugin), name = PluginCatalog.name(plugin), version = PluginCatalog.version(plugin);
         LinearLayout card = card(body);
+        boolean enabled = plugin.optBoolean("enabled", true);
         LinearLayout head = ui.row();
         head.addView(ui.heading(name, 16), new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(ui.text(version.isBlank() ? "" : "v" + version, 12, Ui.MUTED));
+        // Same anchor as the tools and skills lists: the on/off control lives in the title row.
+        head.addView(ui.compactPill(enabled ? "禁用" : "启用",
+                enabled ? Ui.SOFT : Ui.TINT, enabled ? Ui.INK : Ui.ACCENT,
+                v -> toggle(id, !enabled)), new LinearLayout.LayoutParams(-2, ui.dp(48)));
         card.addView(head);
         String description = PluginCatalog.description(plugin);
         if (!description.isBlank()) summary(card, description);
         String type = PluginCatalog.type(plugin), author = PluginCatalog.author(plugin);
         String status = Json.str(plugin, "status");
-        boolean enabled = plugin.optBoolean("enabled", true);
-        text(card, (type.isBlank() ? "插件" : type) + (author.isBlank() ? "" : " · " + author)
+        text(card, (version.isBlank() ? "" : "v" + version + " · ")
+            + (type.isBlank() ? "插件" : type) + (author.isBlank() ? "" : " · " + author)
             + " · " + (enabled ? "已启用" : "已禁用")
             + (status.isBlank() ? "" : " · " + status)
             + (Json.str(plugin, "frontend_entry").isBlank() ? "" : " · 自定义 UI"));
         if (Json.array(plugin.opt("diagnostics")).length()>0) text(card, "诊断：" + Json.text(plugin.opt("diagnostics")));
         LinearLayout actions = ui.row();
-        actions.addView(ui.button(enabled ? "禁用" : "启用", null, false, v -> toggle(id, !enabled)), new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(0, -2, 1);
-        removeParams.leftMargin = ui.dp(8);
+        LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(-1, -2);
         com.google.android.material.button.MaterialButton remove=ui.button("卸载", null, false, v -> confirm("卸载插件", "将卸载并删除插件 " + name + "。", () -> uninstall(id)));
         // Reads as the destructive choice next to the reversible "禁用".
         ui.tone(remove, Ui.DANGER_BG, Ui.DANGER);
@@ -116,7 +118,7 @@ public final class PluginsActivity extends ManagementActivity {
         actions.addView(remove, removeParams);
         card.addView(actions);
         if (!Json.str(plugin, "frontend_entry").isBlank()) {
-            card.addView(ui.button("打开插件 UI", "right", false, v -> openWeb(PluginWebHost.route(id))),
+            card.addView(ui.outlineButton("打开插件 UI", "right", v -> openWeb(PluginWebHost.route(id))),
                 new LinearLayout.LayoutParams(-1, -2));
         }
     }

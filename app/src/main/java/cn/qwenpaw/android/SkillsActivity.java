@@ -41,7 +41,10 @@ public final class SkillsActivity extends ManagementActivity {
         TreeSet<String> tags=new TreeSet<>();for(int i=0;i<skills.length();i++){JSONArray a=Json.array(Json.object(skills.opt(i)).opt("tags"));for(int j=0;j<a.length();j++)tags.add(a.optString(j));}ArrayList<String> tagOptions=new ArrayList<>(List.of("全部标签"));tagOptions.addAll(tags);if(!tagOptions.contains(tag))tag="全部标签";Spinner tagSelect=compactSpinner(filters,tagOptions,tag);body.addView(filters);
         state.setContentDescription("技能状态筛选");tagSelect.setContentDescription("技能标签筛选");
         selectChanged(state,value->{filter=value;renderList();});selectChanged(tagSelect,value->{tag=value;renderList();});
-        LinearLayout actions=ui.row();actions.addView(ui.button("批量管理",null,false,v->batchMenu()),new LinearLayout.LayoutParams(0,-2,1));actions.addView(ui.button(pool?"导入内置技能":"从技能池下载",null,false,v->{if(pool)builtins();else downloadPicker();}),new LinearLayout.LayoutParams(0,-2,1));body.addView(actions);
+        LinearLayout actions=ui.row();actions.setGravity(android.view.Gravity.END);
+        actions.addView(ui.link("批量管理",Ui.ACCENT,v->batchMenu()));
+        actions.addView(ui.link(pool?"导入内置技能":"从技能池下载",Ui.ACCENT,v->{if(pool)builtins();else downloadPicker();}));
+        body.addView(actions);
         selection=ui.text("",12,Ui.ACCENT);body.addView(selection);list=ui.column();body.addView(list);renderList();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
         if(pool)action(body,"查看内置技能更新提示",()->task("正在检查内置技能更新…",api->object(api.call("GET","/skills/pool/builtin-notice",null)),r->notice("内置技能更新",r.optBoolean("has_updates")?"共 "+r.optInt("total_changes")+" 项变化\n\n"+noticeText(r):"内置技能暂无更新")));
@@ -55,10 +58,14 @@ public final class SkillsActivity extends ManagementActivity {
         for(int i=0;i<skills.length();i++){JSONObject s=skills.optJSONObject(i);if(s==null||!matches(s))continue;shown++;String key=s.optString("name");LinearLayout c=card(list);LinearLayout head=ui.row();CheckBox choice=new CheckBox(this);choice.setChecked(selected.contains(key));choice.setContentDescription("选择技能 "+key);choice.setOnCheckedChangeListener((b,checked)->{if(checked)selected.add(key);else selected.remove(key);selection.setText("共 "+skills.length()+" 项 · 已选择 "+selected.size()+" 项");});head.addView(choice);head.addView(ui.icon("spark",Ui.ACCENT,16));
             ui.gapRow(head,7);
             TextView title=ui.heading(key,16);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
-            head.addView(title,new LinearLayout.LayoutParams(0,-2,1));c.addView(head);summary(c,s.optString("description","暂无描述"));text(c,(pool?sourceLabel(s)+" · "+syncLabel(s.optString("sync_status")):(s.optBoolean("enabled")?"已启用":"未启用")+(s.optBoolean("preload")?" · 预加载":""))+" · "+s.optString("version_text",""));
+            head.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            boolean on=s.optBoolean("enabled");
+            head.addView(ui.compactPill(pool?"分发":on?"禁用":"启用",on?Ui.SOFT:Ui.TINT,on?Ui.INK:Ui.ACCENT,
+                v->{if(pool)broadcast(List.of(key));else mutate("POST",path(key)+(on?"/disable":"/enable"),null,()->load(false));}),
+                new LinearLayout.LayoutParams(-2,ui.dp(48)));
+            c.addView(head);summary(c,s.optString("description","暂无描述"));text(c,(pool?sourceLabel(s)+" · "+syncLabel(s.optString("sync_status")):(s.optBoolean("enabled")?"已启用":"未启用")+(s.optBoolean("preload")?" · 预加载":""))+" · "+s.optString("version_text",""));
             if(Json.array(s.opt("tags")).length()>0)text(c,"标签："+SkillLogic.join(Json.array(s.opt("tags"))));
-            LinearLayout buttons=ui.row();buttons.addView(ui.button("查看 / 配置",null,false,v->open(key)),new LinearLayout.LayoutParams(0,-2,1));
-            buttons.addView(ui.button(pool?"分发":s.optBoolean("enabled")?"禁用":"启用",null,false,v->{if(pool)broadcast(List.of(key));else mutate("POST",path(key)+(s.optBoolean("enabled")?"/disable":"/enable"),null,()->load(false));}),new LinearLayout.LayoutParams(0,-2,1));c.addView(buttons);
+            action(c,"查看 / 配置",()->open(key));
         }selection.setText("共 "+skills.length()+" 项 · 已选择 "+selected.size()+" 项");if(shown==0)text(list,skills.length()==0?"暂无技能":"没有匹配的技能");
     }
     private String sourceLabel(JSONObject s){return s.optBoolean("external")?"外部技能":SkillLogic.builtin(s)?"内置技能":"自定义技能";}
@@ -71,7 +78,7 @@ public final class SkillsActivity extends ManagementActivity {
         TextView content=ui.text("",14,Ui.INK);content.setTag("skill-markdown-preview");content.setContentDescription("技能 Markdown 正文（只读）");content.setTextIsSelectable(true);content.setLineSpacing(ui.dp(4),1);
         String rendered=AgentDocument.markdown(value.optString("content"));if(rendered.isBlank())content.setText("暂无正文");else markdown.setMarkdown(content,rendered);document.addView(content,new LinearLayout.LayoutParams(-1,-2));
         config=field(body,"技能配置（JSON 对象）",originalConfig,true);config.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);config.setTypeface(android.graphics.Typeface.MONOSPACE);
-        action(body,"保存配置",this::saveConfig);action(body,"标签："+SkillLogic.join(Json.array(value.opt("tags"))),()->leaveEditor(()->editTags(value)));
+        primaryAction(body,"保存配置",this::saveConfig);action(body,"标签："+SkillLogic.join(Json.array(value.opt("tags"))),()->leaveEditor(()->editTags(value)));
         if(!pool){
             action(body,"可用渠道："+SkillLogic.join(Json.array(value.opt("channels"))),()->leaveEditor(()->channels(value)));
             action(body,value.optBoolean("preload")?"关闭预加载":"开启预加载",()->leaveEditor(()->mutate("PUT",path(originalName)+"/preload",Json.obj("preload",!value.optBoolean("preload")),()->open(originalName))));

@@ -25,7 +25,11 @@ public final class ToolsActivity extends ManagementActivity {
     private void load(){task("正在读取工具…",api->array(api.call("GET","/tools",null)),data->{tools=data;showList();});}
     private void showList(){
         editing=false;fields.clear();schemas.clear();initial=null;if(agentSelector!=null)agentSelector.setEnabled(true);body.removeAllViews();LinearLayout intro=card(body);intro.addView(ui.heading("选择智能体可使用的工具",20));ui.gap(intro,8);text(intro,"启用工具、配置服务以及调整执行方式。配置会保存到所选智能体。");
-        EditText search=searchField(body,"搜索工具名称或描述",query);LinearLayout actions=ui.row();actions.addView(ui.button("全部启用",null,false,v->batch(true)),new LinearLayout.LayoutParams(0,-2,1));actions.addView(ui.button("全部禁用",null,false,v->confirm("全部禁用？","将禁用当前智能体的全部工具。",()->batch(false))),new LinearLayout.LayoutParams(0,-2,1));body.addView(actions);list=ui.column();body.addView(list);renderList();
+        EditText search=searchField(body,"搜索工具名称或描述",query);// Bulk operations are secondary to the list itself, so they read as links, right-aligned.
+        LinearLayout actions=ui.row();actions.setGravity(android.view.Gravity.END);
+        actions.addView(ui.link("全部启用",Ui.ACCENT,v->batch(true)));
+        actions.addView(ui.link("全部禁用",Ui.DANGER,v->confirm("全部禁用？","将禁用当前智能体的全部工具。",()->batch(false))));
+        body.addView(actions);list=ui.column();body.addView(list);renderList();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
     }
     private void renderList(){if(editing||list==null)return;list.removeAllViews();String q=query.trim().toLowerCase(Locale.ROOT);int count=0;
@@ -35,12 +39,16 @@ public final class ToolsActivity extends ManagementActivity {
             LinearLayout titleRow=ui.row();
             titleRow.addView(ui.icon(ToolPresentation.icon(name,ToolPresentation.group(name)),Ui.MUTED,16));
             ui.gapRow(titleRow,6);
-            titleRow.addView(ui.heading(name,17));
+            titleRow.addView(ui.heading(name,17),new LinearLayout.LayoutParams(0,-2,1));
+            // The on/off switch is the card's anchor; everything else is secondary.
+            titleRow.addView(ui.compactPill(active?"禁用":"启用",
+                active?Ui.SOFT:Ui.TINT,active?Ui.INK:Ui.ACCENT,
+                v->{if(!active&&!ToolLogic.configured(tool))configure(tool,"");else toggle(tool);}),
+                new LinearLayout.LayoutParams(-2,ui.dp(48)));
             c.addView(titleRow);ui.gap(c,8);JSONObject cfg=Json.object(tool.opt("config_values"));
             if(name.equals("browser")){boolean effective=cfg.has("experimental_effective")?cfg.optBoolean("experimental_effective",true):cfg.optBoolean("experimental",true);text(c,effective?"使用新版统一浏览器能力。":"使用原有浏览器实现，适用于需要旧行为的场景。");if(cfg.has("experimental_effective")&&effective!=cfg.optBoolean("experimental",true))text(c,"重启服务后将切换为："+(cfg.optBoolean("experimental",true)?"统一浏览器（Beta）":"旧版兼容模式"));}
             else text(c,tool.optString("description"));
             if(tool.optBoolean("requires_config"))text(c,ToolLogic.configured(tool)?"已配置":"需要配置");
-            action(c,active?"禁用":"启用",()->{if(!active&&!ToolLogic.configured(tool))configure(tool,"");else toggle(tool);});
             if(active&&(name.equals("execute_shell_command")||name.equals("delegate_external_agent")))action(c,tool.optBoolean("async_execution")?"异步执行已启用":"异步执行已禁用",()->mutation("PATCH",path(name)+"/async-execution",Json.obj("async_execution",!tool.optBoolean("async_execution"))));
             if(active&&name.equals("browser"))action(c,cfg.optBoolean("experimental",true)?"新版(Beta)":"旧版(兼容)",()->confirm("切换浏览器模式","此设置在服务重启后生效。",()->mutation("POST",path(name)+"/config",Json.obj("config",Json.obj("experimental",!cfg.optBoolean("experimental",true))))));
             if(tool.optBoolean("requires_config")||name.equals("web_search")||Json.array(tool.opt("config_fields")).length()>0)action(c,"配置",()->configure(tool,""));
@@ -65,7 +73,7 @@ public final class ToolsActivity extends ManagementActivity {
                 fields.put(key,control);schemas.put(key,f);if(!f.isNull("help")&&!f.optString("help").isBlank())text(body,f.optString("help"));
             }
         }
-        action(body,"保存配置",this::saveConfig);action(body,"返回工具列表",()->leave(this::load));
+        primaryAction(body,"保存配置",this::saveConfig);action(body,"返回工具列表",()->leave(this::load));
     }
     private void secret(EditText field){field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);field.setTransformationMethod(PasswordTransformationMethod.getInstance());field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);field.setSaveEnabled(false);}
     private JSONObject payload(boolean validate){

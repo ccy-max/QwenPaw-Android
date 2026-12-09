@@ -86,7 +86,12 @@ abstract class ManagementActivity extends AppCompatActivity {
     }
     protected Spinner select(LinearLayout parent,String label,List<String> options,int index){text(parent,label);Spinner s=new Spinner(this);s.setContentDescription(label);ArrayAdapter<String> a=ui.menuAdapter(options);s.setAdapter(a);s.setPopupBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.WHITE));s.setSelection(Math.max(0,index));parent.addView(s,new LinearLayout.LayoutParams(-1,ui.dp(48)));return s;}
     protected CheckBox check(LinearLayout parent,String label,boolean value){CheckBox b=new CheckBox(this);b.setText(label);b.setTextColor(Ui.INK);b.setChecked(value);parent.addView(b);return b;}
-    protected void action(LinearLayout parent,String label,Runnable click){parent.addView(ui.button(label,null,false,v->{if(!busy)click.run();}),new LinearLayout.LayoutParams(-1,-2));}
+    /** The one emphasised action on a screen, e.g. saving an editor. */
+    protected void primaryAction(LinearLayout parent,String label,Runnable click){
+        parent.addView(ui.button(label,null,true,v->{if(!busy)click.run();}),new LinearLayout.LayoutParams(-1,-2));
+    }
+    /** Secondary action in a list card. Outlined so the page's one filled button keeps its weight. */
+    protected void action(LinearLayout parent,String label,Runnable click){parent.addView(ui.outlineButton(label,null,v->{if(!busy)click.run();}),new LinearLayout.LayoutParams(-1,-2));}
     /**
      * Irreversible actions (uninstall, delete) get their own weight. As neutral pills they looked
      * identical to "disable", and the two sit side by side, so a mis-tap could not be undone.
