@@ -240,7 +240,7 @@ public final class PluginsActivity extends ManagementActivity {
     private void showEntries(String title, JSONArray entries) {
         body.removeAllViews();
         LinearLayout nav = ui.row();
-        nav.addView(ui.iconButton("返回插件列表", "back", v -> showList()));
+        nav.addView(ui.backButton("返回插件列表", v -> showList()));
         nav.addView(ui.heading(title, 20), new LinearLayout.LayoutParams(0, -2, 1));
         body.addView(nav);
         ui.gap(body, 4);

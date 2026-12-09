@@ -1,12 +1,10 @@
 package cn.qwenpaw.android;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.app.AppCompatDelegate;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.switchmaterial.SwitchMaterial;
@@ -22,6 +20,8 @@ public final class AppSettingsActivity extends AppCompatActivity {
     private PawApplication app;
     private AppPrefs prefs;
     private LinearLayout body;
+    /** True for the row currently being filled, so only interior rows get a hairline. */
+    private boolean cardHasRows;
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -30,16 +30,23 @@ public final class AppSettingsActivity extends AppCompatActivity {
         // tokens here too, otherwise Ui.ACCENT keeps the previous accent until full process death.
         prefs.reload();Ui.applyTheme();
         LinearLayout root=ui.column();root.setBackgroundColor(Ui.BG);
-        root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());return insets;});
+        root.setPadding(ui.dp(16),0,ui.dp(16),ui.dp(8));
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            v.setPadding(ui.dp(16),insets.getSystemWindowInsetTop(),ui.dp(16),Math.max(ui.dp(8),insets.getSystemWindowInsetBottom()));
+            return insets;
+        });
         root.requestApplyInsets();
-        LinearLayout head=ui.row();head.setPadding(ui.dp(12),ui.dp(6),ui.dp(12),ui.dp(6));
-        head.addView(ui.iconButton("返回","back",v->finish()));
-        LinearLayout words=ui.column();words.setPadding(ui.dp(8),0,0,0);
+        // Header mirrors the conversation screen exactly: 48dp circular back button, 20sp title
+        // with an 11sp muted caption underneath, and the same 58dp bar height.
+        LinearLayout head=ui.row();head.setPadding(0,ui.dp(4),0,ui.dp(2));
+        head.addView(ui.backButton("返回",v->finish()));
+        LinearLayout words=ui.column();words.setGravity(Gravity.CENTER_VERTICAL);words.setPadding(ui.dp(12),0,ui.dp(8),0);
         words.addView(ui.heading("应用设置",20));
         words.addView(ui.text("仅影响本机，与服务端无关",11,Ui.MUTED));
-        head.addView(words,new LinearLayout.LayoutParams(0,-2,1));root.addView(head);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
-        body=ui.column();body.setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(24));scroll.addView(body);
+        head.addView(words,new LinearLayout.LayoutParams(0,ui.dp(52),1));
+        root.addView(head,new LinearLayout.LayoutParams(-1,ui.dp(58)));
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
+        body=ui.column();body.setPadding(0,ui.dp(4),0,ui.dp(24));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         render();
@@ -47,31 +54,31 @@ public final class AppSettingsActivity extends AppCompatActivity {
 
     private void render(){
         body.removeAllViews();
-        section("外观",() -> {
-            choice("主题模式",new String[]{"跟随系统","浅色","深色"},prefs.theme(),v->{
+        section("外观",()->{
+            choice("主题模式","界面配色来源",new String[]{"跟随系统","浅色","深色"},prefs.theme(),v->{
                 prefs.theme(v);app.applyThemeMode();restart();
             });
-            choice("字体大小",AppPrefs.FONT_LABELS,prefs.fontIndex(),v->{prefs.fontIndex(v);restart();});
-            hint("示例文字：QwenPaw 会话列表 · 最终回复",13);
-            choice("强调色",AppPrefs.ACCENT_LABELS,prefs.accentIndex(),v->{
+            choice("字体大小",null,AppPrefs.FONT_LABELS,prefs.fontIndex(),v->{prefs.fontIndex(v);restart();});
+            sample("示例文字：QwenPaw 会话列表 · 最终回复");
+            choice("强调色",null,AppPrefs.ACCENT_LABELS,prefs.accentIndex(),v->{
                 prefs.accentIndex(v);Ui.applyTheme();restart();
             });
-            choice("界面密度",new String[]{"紧凑","标准"},prefs.density(),v->{prefs.density(v);restart();});
+            choice("界面密度",null,new String[]{"紧凑","标准"},prefs.density(),v->{prefs.density(v);restart();});
         });
-        section("交互",() -> {
+        section("交互",()->{
             toggle("自动跟随最新消息","运行时自动滚动到最新回复",prefs.autoFollow(),prefs::autoFollow);
             toggle("发送前确认","避免误触，发送时先弹确认",prefs.sendConfirm(),prefs::sendConfirm);
             toggle("回车发送消息","关闭后回车换行、点按钮发送",prefs.enterSend(),prefs::enterSend);
             toggle("显示回到底部按钮","关闭后仅靠手动滚动查看历史",prefs.followButton(),v->{prefs.followButton(v);restart();});
         });
-        section("数据与隐私",() -> {
+        section("数据与隐私",()->{
             long bytes=cacheSize();
-            action("清除预览缓存",bytes<=0?"当前没有缓存":String.format("占用 %.1f MB",bytes/1048576f),v->{
+            action("清除预览缓存",bytes<=0?"当前没有缓存":String.format("占用 %.1f MB",bytes/1048576f),false,v->{
                 deleteContents(new File(getCacheDir(),"previews"));
                 new MaterialAlertDialogBuilder(this).setTitle("已清除").setMessage("预览缓存已清理。").setPositiveButton("好",null).show();
                 render();
             });
-            action("清除图片与临时文件","清理工具图与上传过程中的临时副本",v->{
+            action("清除图片与临时文件","清理工具图与上传过程中的临时副本",false,v->{
                 deleteContents(new File(getCacheDir(),"tools"));
                 File cache=getCacheDir();File[] temp=cache.listFiles();
                 if(temp!=null)for(File f:temp)if(f.isFile()&&f.getName().startsWith("upload-"))f.delete();
@@ -89,63 +96,114 @@ public final class AppSettingsActivity extends AppCompatActivity {
                     startActivity(intent);finish();
                 }).show());
         });
-        section("关于",() -> {
+        section("关于",()->{
             String version="";try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
             info("版本","QwenPaw Android · v"+version);
             info("服务器",app.chat==null?"—":Accounts.host(app.chat.base));
-            info("开源项目","https://github.com/ccy-max/QwenPaw-Android");
+            info("开源项目","github.com/ccy-max/QwenPaw-Android");
         });
     }
 
     private LinearLayout card;
     private void section(String title,Runnable fill){
-        TextView label=ui.heading(title,16);label.setPadding(0,ui.dp(12),0,ui.dp(6));body.addView(label);
+        TextView label=ui.heading(title,16);
+        label.setPadding(ui.dp(2),ui.dp(18),0,ui.dp(8));body.addView(label);
         card=ui.column();card.setBackground(ui.shape(Ui.SURFACE,16,Ui.LINE));
+        cardHasRows=false;
         body.addView(card);
         fill.run();
     }
 
-    private void choice(String label,String[] names,int selected,java.util.function.IntConsumer onPick){
-        LinearLayout row=ui.row();row.setPadding(ui.dp(14),ui.dp(10),ui.dp(14),ui.dp(10));
-        TextView name=ui.text(label,13,Ui.INK);row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        MaterialButton pick=ui.button(names[selected],"chevronDown",false,v->{
-            new MaterialAlertDialogBuilder(this).setTitle(label).setSingleChoiceItems(names,selected,(d,which)->{
-                onPick.accept(which);d.dismiss();
-            }).setNegativeButton("取消",null).show();
-        });
-        pick.setPadding(ui.dp(10),0,ui.dp(10),0);pick.setMinimumHeight(ui.dp(40));
-        row.addView(pick);card.addView(row);
+    /** Interior hairline: keeps rows apart without the floating look of separate cards. */
+    private void nextRow(){
+        if(cardHasRows){
+            View line=new View(this);line.setBackgroundColor(Ui.LINE);
+            LinearLayout holder=ui.column();holder.setPadding(ui.dp(14),0,0,0);
+            holder.addView(line,new LinearLayout.LayoutParams(-1,Math.max(1,ui.dp(0.7f))));
+            card.addView(holder);
+        }
+        cardHasRows=true;
+    }
+
+    private LinearLayout rowBox(int vertical){
+        LinearLayout row=ui.row();row.setPadding(ui.dp(14),ui.dp(vertical),ui.dp(14),ui.dp(vertical));return row;
+    }
+
+    private void choice(String label,String sub,String[] names,int selected,java.util.function.IntConsumer onPick){
+        nextRow();
+        LinearLayout row=rowBox(sub==null?12:10);
+        LinearLayout words=ui.column();
+        words.addView(ui.text(label,13,Ui.INK));
+        if(sub!=null)words.addView(ui.text(sub,11,Ui.MUTED));
+        row.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(picker(names[selected],v->new MaterialAlertDialogBuilder(this).setTitle(label)
+            .setSingleChoiceItems(names,selected,(d,which)->{d.dismiss();onPick.accept(which);})
+            .setNegativeButton("取消",null).show()));
+        card.addView(row);
+    }
+
+    /** Compact value chip: 12sp label plus a chevron, 34dp tall instead of the 56dp stock button. */
+    private MaterialButton picker(String value,View.OnClickListener click){
+        MaterialButton b=ui.button(value,"chevronDown",false,click);
+        b.setTextSize(12);b.setMinHeight(ui.dp(34));b.setMinimumHeight(ui.dp(34));
+        b.setInsetTop(0);b.setInsetBottom(0);b.setCornerRadius(ui.dp(14));b.setPadding(ui.dp(12),0,ui.dp(10),0);
+        b.setIconSize(ui.dp(16));b.setIconPadding(ui.dp(4));
+        ui.tone(b,Ui.SOFT,Ui.INK);
+        return b;
     }
 
     private void toggle(String label,String sub,boolean on,java.util.function.Consumer<Boolean> setter){
-        LinearLayout row=ui.row();row.setPadding(ui.dp(14),ui.dp(10),ui.dp(14),ui.dp(10));
-        LinearLayout words=ui.column();words.addView(ui.text(label,13,Ui.INK));
+        nextRow();
+        LinearLayout row=rowBox(11);
+        LinearLayout words=ui.column();
+        words.addView(ui.text(label,13,Ui.INK));
         if(!sub.isEmpty())words.addView(ui.text(sub,11,Ui.MUTED));
         row.addView(words,new LinearLayout.LayoutParams(0,-2,1));
-        SwitchMaterial sw=new SwitchMaterial(this);sw.setChecked(on);
-        sw.setOnCheckedChangeListener((v,b)->setter.accept(b));row.addView(sw);
+        SwitchMaterial sw=new SwitchMaterial(this);
+        // Stock M3 tinting left a dark thumb over a pale track; pin both to our tokens so the
+        // control reads as one piece in light and dark mode.
+        // Checked: white thumb on the accent track. Unchecked: a muted thumb on the hairline
+        // track, otherwise a white thumb on a near-white track is invisible.
+        sw.setThumbTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+            new int[]{0xffffffff,Ui.MUTED}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+            new int[]{Ui.ACCENT,Ui.LINE}));
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener((v,b)->setter.accept(b));
+        row.addView(sw);
         card.addView(row);
     }
 
     private void action(String label,String sub,boolean danger,View.OnClickListener click){
-        LinearLayout row=ui.row();row.setPadding(ui.dp(14),ui.dp(10),ui.dp(14),ui.dp(10));
-        LinearLayout words=ui.column();words.addView(ui.text(label,13,danger?Ui.DANGER:Ui.INK));
+        nextRow();
+        LinearLayout row=rowBox(12);
+        LinearLayout words=ui.column();
+        words.addView(ui.text(label,13,danger?Ui.DANGER:Ui.INK));
         if(!sub.isEmpty())words.addView(ui.text(sub,11,Ui.MUTED));
         row.addView(words,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(ui.icon("right",danger?Ui.DANGER:Ui.MUTED,16));
         row.setOnClickListener(click);row.setBackground(ui.ripple(Ui.SURFACE,12));
         card.addView(row);
     }
-    private void action(String label,String sub,View.OnClickListener click){action(label,sub,false,click);}
 
     private void info(String label,String value){
-        LinearLayout row=ui.row();row.setPadding(ui.dp(14),ui.dp(10),ui.dp(14),ui.dp(10));
-        row.addView(ui.text(label,13,Ui.MUTED));
-        TextView v=ui.text(value,12,Ui.INK);v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        row.addView(v,new LinearLayout.LayoutParams(0,-2,1));
+        nextRow();
+        LinearLayout row=rowBox(12);
+        row.addView(ui.text(label,12,Ui.MUTED));
+        TextView v=ui.text(value,12,Ui.INK);
+        v.setGravity(Gravity.END);v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.leftMargin=ui.dp(12);
+        row.addView(v,params);
         card.addView(row);
     }
-    private void hint(String text,int size){TextView t=ui.text(text,size,Ui.MUTED);t.setPadding(ui.dp(14),ui.dp(6),ui.dp(14),ui.dp(2));card.addView(t);}
+
+    private void sample(String text){
+        nextRow();
+        LinearLayout row=rowBox(10);
+        TextView t=ui.text(text,13,Ui.MUTED);
+        row.addView(t,new LinearLayout.LayoutParams(-1,-2));
+        card.addView(row);
+    }
 
     /**
      * Appearance changes must repaint screens already on the back stack. Clearing the task and

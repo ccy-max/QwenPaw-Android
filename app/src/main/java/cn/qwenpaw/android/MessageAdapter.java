@@ -30,6 +30,10 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         this.activity=activity;c=controller;
         markdown=ChatMarkdown.create(activity);
     }
+    /** The list we are bound to, so update() can patch a live row without rebinding it. */
+    private RecyclerView attached;
+    @Override public void onAttachedToRecyclerView(RecyclerView view){attached=view;}
+    @Override public void onDetachedFromRecyclerView(RecyclerView view){if(attached==view)attached=null;}
     public void update(List<Transcript.Row> source) {
         List<Transcript.Row> next=ProcessGroups.project(source,c.running,c.expanded);
         next.add(new Transcript.Row("list:tail","tail","system"));
@@ -50,7 +54,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             }
             rows=next;
             if(followChanged)notifyDataSetChanged();
-            else for(int index:changed)notifyItemChanged(index);
+            else for(int index:changed){Transcript.Row now=next.get(index);if(!patchBound(index,now))notifyItemChanged(index);}
             if(next.size()>previous.size())notifyItemRangeInserted(previous.size(),next.size()-previous.size());
             else if(next.size()<previous.size())notifyItemRangeRemoved(next.size(),previous.size()-next.size());
             return;
@@ -66,12 +70,12 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(newMiddle>0)notifyItemRangeInserted(common,newMiddle);
         for(int i=0;i<common;i++){
             if(followChanged&&ProcessGroups.process(next.get(i)))continue;
-            if(!sameContent(previous.get(i),next.get(i)))notifyItemChanged(i);
+            if(!sameContent(previous.get(i),next.get(i))&&!patchBound(i,next.get(i)))notifyItemChanged(i);
         }
         for(int j=0;j<suffix;j++){
             int before=previous.size()-suffix+j,now=next.size()-suffix+j;
             if(followChanged&&ProcessGroups.process(next.get(now)))continue;
-            if(!sameContent(previous.get(before),next.get(now)))notifyItemChanged(now);
+            if(!sameContent(previous.get(before),next.get(now))&&!patchBound(now,next.get(now)))notifyItemChanged(now);
         }
     }
 
@@ -107,9 +111,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // message on each tick, which is what made the text arrive in visible lumps. When the row is
         // still the same plain paragraph, only the text is replaced.
         if(h.streamId.equals(r.id)&&h.streamText!=null&&streamCanUpdateInPlace(h,r)){
-            h.streamSource=r.text;
-            Spanned parsed=markdown.toMarkdown(r.text);
-            markdown.setParsedMarkdown(h.streamText,parsed);
+            patchStream(h,r);
             return;
         }
         destroyDiagrams(h.box);h.box.removeAllViews();
@@ -232,6 +234,27 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** True when the bound view can absorb one more delta without being torn down. */
     private boolean streamCanUpdateInPlace(Holder h,Transcript.Row r){
         return StreamedText.canPatch(r.kind,r.role,r.done,r.interrupted,r.failed,h.streamSource,r.text);
+    }
+    /** Swaps only the prose inside a bound live row. */
+    private void patchStream(Holder h,Transcript.Row r){
+        h.streamSource=r.text;
+        Spanned parsed=markdown.toMarkdown(r.text);
+        markdown.setParsedMarkdown(h.streamText,parsed);
+    }
+    /**
+     * Patches the bound view for {@code position} instead of rebinding it. Streaming used to go
+     * through notifyItemChanged, which tore down every child of the row and laid the markdown out
+     * again on each delta - the intermediate-output blocks visibly blinked as they grew. Updating
+     * the existing TextView keeps the layout stable and the text flowing.
+     */
+    private boolean patchBound(int position,Transcript.Row r){
+        if(attached==null)return false;
+        RecyclerView.ViewHolder holder=attached.findViewHolderForAdapterPosition(position);
+        if(!(holder instanceof Holder h))return false;
+        if(!h.streamId.equals(r.id)||h.streamText==null)return false;
+        if(!streamCanUpdateInPlace(h,r))return false;
+        patchStream(h,r);
+        return true;
     }
     /**
      * An attachment row: a picture becomes a tappable thumbnail, anything else a file card.

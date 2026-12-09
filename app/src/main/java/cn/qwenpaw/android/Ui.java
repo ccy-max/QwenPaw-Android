@@ -220,6 +220,11 @@ final class Ui {
         if(accent)tone(b,ACCENT,onAccent());else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
         b.setContentDescription(label);return b;
     }
+    /** The one back button every secondary screen uses, matching the conversation header. */
+    MaterialButton backButton(String label,View.OnClickListener click){
+        return circleButton(label,"back",false,click);
+    }
+
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
     MaterialButton pill(String label,String icon,boolean selected,View.OnClickListener click){
         MaterialButton b=button(label,icon,selected,click);b.setTextSize(12);b.setSingleLine(true);

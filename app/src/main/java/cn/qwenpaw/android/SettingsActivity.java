@@ -106,8 +106,8 @@ public final class SettingsActivity extends AppCompatActivity {
         // requestApplyInsets() is required: without it this listener never fires and the header slides under the status bar.
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(ui.dp(16),i.getSystemWindowInsetTop(),ui.dp(16),Math.max(ui.dp(8),i.getSystemWindowInsetBottom()));return i;});
         LinearLayout head=ui.row();head.setMinimumHeight(ui.dp(56));head.setPadding(0,ui.dp(2),0,ui.dp(2));
-        MaterialButton back=ui.circleButton("返回对话","back",false,v->onBackPressed());
-        head.addView(back,new LinearLayout.LayoutParams(ui.dp(44),ui.dp(44)));
+        MaterialButton back=ui.backButton("返回对话",v->onBackPressed());
+        head.addView(back);
         LinearLayout titles=ui.column();titles.setGravity(Gravity.CENTER_VERTICAL);titles.setPadding(ui.dp(12),0,0,0);
         titles.addView(ui.heading(new String[]{"运行配置","环境变量","Token 消耗分析"}[page],20));
         titles.addView(ui.text(page==0?"当前智能体 · "+api.agent:page==1?"当前账户的运行环境":"当前账户 · 所有智能体",11,Ui.MUTED));

@@ -39,7 +39,7 @@ public final class AccountActivity extends AppCompatActivity {
     private void render(){
         LinearLayout root=ui.column();root.setBackgroundColor(Ui.BG);root.setPadding(ui.dp(16),0,ui.dp(16),ui.dp(12));setContentView(root);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(ui.dp(16)+i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),ui.dp(16)+i.getSystemWindowInsetRight(),ui.dp(12)+i.getSystemWindowInsetBottom());return i;});root.requestApplyInsets();
-        LinearLayout header=ui.row();back=ui.iconButton("返回对话","close",v->onBackPressed());header.addView(back);header.addView(ui.heading("个人中心",22));root.addView(header);
+        LinearLayout header=ui.row();back=ui.backButton("返回对话",v->onBackPressed());header.addView(back);LinearLayout words=ui.column();words.setGravity(Gravity.CENTER_VERTICAL);words.setPadding(ui.dp(12),0,0,0);words.addView(ui.heading("个人中心",20));header.addView(words,new LinearLayout.LayoutParams(0,-2,1));root.addView(header);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);body=ui.column();ui.padding(body,4,16);scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         documentEntry();detail("服务器",api.base);message=ui.text("正在读取账号资料…",13,Ui.MUTED);body.addView(message);
     }

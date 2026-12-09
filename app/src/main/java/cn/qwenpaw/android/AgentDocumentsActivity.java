@@ -52,7 +52,7 @@ public final class AgentDocumentsActivity extends AppCompatActivity {
     private void createScreen(){
         LinearLayout root=ui.column();root.setBackgroundColor(Ui.BG);root.setPadding(ui.dp(16),0,ui.dp(16),ui.dp(12));setContentView(root);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(ui.dp(16)+i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),ui.dp(16)+i.getSystemWindowInsetRight(),ui.dp(12)+i.getSystemWindowInsetBottom());return i;});root.requestApplyInsets();
-        LinearLayout head=ui.row();head.addView(ui.iconButton("返回个人中心或档案列表","close",v->onBackPressed()));head.addView(ui.heading("智能体档案",21),new LinearLayout.LayoutParams(0,-2,1));refresh=ui.iconButton("刷新智能体档案","loop",v->load());head.addView(refresh);root.addView(head);
+        LinearLayout head=ui.row();head.addView(ui.backButton("返回个人中心或档案列表",v->onBackPressed()));head.addView(ui.heading("智能体档案",20),new LinearLayout.LayoutParams(0,-2,1));refresh=ui.iconButton("刷新智能体档案","loop",v->load());head.addView(refresh);root.addView(head);
         LinearLayout switcher=ui.row();ui.padding(switcher,12,6);switcher.setBackground(ui.shape(Ui.WHITE,14,Ui.LINE));switcher.addView(ui.text("查看智能体",12,Ui.MUTED));
         ArrayList<String> ids=new ArrayList<>(),names=new ArrayList<>();
         for(int i=0;i<chat.agents.length();i++){JSONObject item=chat.agents.optJSONObject(i);if(item==null||item.optString("id").isBlank())continue;String id=item.optString("id");ids.add(id);names.add(item.optString("name",id)+" · "+id);}

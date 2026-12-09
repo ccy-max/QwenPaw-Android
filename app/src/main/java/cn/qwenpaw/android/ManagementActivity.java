@@ -38,7 +38,7 @@ abstract class ManagementActivity extends AppCompatActivity {
     protected void screen(String title,boolean agentScoped,Runnable refresh){
         root=ui.column();root.setBackgroundColor(Ui.BG);root.setPadding(ui.dp(16),0,ui.dp(16),ui.dp(12));setContentView(root);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(ui.dp(16)+i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),ui.dp(16)+i.getSystemWindowInsetRight(),ui.dp(12)+i.getSystemWindowInsetBottom());return i;});root.requestApplyInsets();
-        LinearLayout head=ui.row();head.addView(ui.iconButton("返回","close",v->onBackPressed()));head.addView(ui.heading(title,22),new LinearLayout.LayoutParams(0,-2,1));head.addView(ui.iconButton("刷新列表","loop",v->{if(!busy)refresh.run();}));root.addView(head);
+        LinearLayout head=ui.row();head.addView(ui.backButton("返回",v->onBackPressed()));head.addView(ui.heading(title,20),new LinearLayout.LayoutParams(0,-2,1));head.addView(ui.iconButton("刷新列表","loop",v->{if(!busy)refresh.run();}));root.addView(head);
         if(agentScoped){
             ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
             for(int i=0;i<chat.agents.length();i++){JSONObject a=chat.agents.optJSONObject(i);if(a==null||a.optString("id").isBlank())continue;ids.add(a.optString("id"));labels.add(a.optString("name",a.optString("id"))+" · "+a.optString("id"));}
