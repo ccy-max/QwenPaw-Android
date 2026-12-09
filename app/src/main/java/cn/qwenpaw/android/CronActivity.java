@@ -2,17 +2,11 @@ package cn.qwenpaw.android;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
@@ -152,22 +146,7 @@ public final class CronActivity extends ManagementActivity {
         return b.toString();
     }
 
-    /** ISO timestamp to local wall clock; falls back to the raw string when unparseable. */
-    static String when(String iso){
-        if(iso==null||iso.isBlank()) return "—";
-        ZonedDateTime at=null;
-        try{ at=OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()); }
-        catch(Exception ignored){
-            try{ at=Instant.parse(iso).atZone(ZoneId.systemDefault()); }catch(Exception alsoIgnored){}
-        }
-        if(at==null) return iso;
-        ZonedDateTime now=ZonedDateTime.now();
-        String clock=at.format(DateTimeFormatter.ofPattern("HH:mm"));
-        if(at.toLocalDate().equals(now.toLocalDate())) return "今天 "+clock;
-        if(at.toLocalDate().equals(now.toLocalDate().plusDays(1))) return "明天 "+clock;
-        if(at.getYear()==now.getYear()) return at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+clock;
-        return at.getYear()+"年"+at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+clock;
-    }
+    static String when(String iso){ return ChatHistory.moment(iso); }
 
     private void setEnabled(String id,boolean enable){
         task(enable?"正在恢复…":"正在暂停…",

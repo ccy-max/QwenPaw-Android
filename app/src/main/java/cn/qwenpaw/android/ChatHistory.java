@@ -177,6 +177,25 @@ final class ChatHistory {
         try{return LocalDate.parse(value).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli();}catch(Exception ignored){}
         return null;
     }
+    /**
+     * ISO-8601 timestamp to local wall clock: 今天 09:05 / 明天 00:30 / 12月6日 00:32.
+     * Unparseable values fall through as-is so a bad field never hides a row.
+     */
+    static String moment(String iso){
+        if(iso==null||iso.isBlank()) return "—";
+        java.time.ZonedDateTime at=null;
+        try{ at=java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault()); }
+        catch(Exception ignored){
+            try{ at=java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault()); }catch(Exception alsoIgnored){}
+        }
+        if(at==null) return iso;
+        java.time.ZonedDateTime now=java.time.ZonedDateTime.now();
+        String clock=at.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+        if(at.toLocalDate().equals(now.toLocalDate())) return "今天 "+clock;
+        if(at.toLocalDate().equals(now.toLocalDate().plusDays(1))) return "明天 "+clock;
+        if(at.getYear()==now.getYear()) return at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+clock;
+        return at.getYear()+"年"+at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+clock;
+    }
     /** Compact relative time for list rows: 刚刚 / 12:30 / 昨天 12:30 / 11月5日 / 2025年11月5日. */
     static String displayTime(JSONObject chat) {
         Long millis=time(chat);if(millis==null||millis==Long.MIN_VALUE)return "";
