@@ -221,6 +221,7 @@ final class Ui {
             case "down"->"M12,5V19 M6,13L12,19L18,13";
             // Tool group glyphs, mirroring the console's per-tool icon table.
             case "tool"->"M14,4L18,8L9,17L5,19L6,15Z M13,5L17,9";
+            case "history"->"M11,6H20 M11,12H20 M11,18H20 M4,8L8,11L4,14Z";
             case "archive"->"M3,7H21V11H3Z M5,11V20H19V11 M9,14H15";
             case "filePlus"->"M13,3H5V21H19V9Z M13,3V9H19 M9,15H15 M12,12V18";
             case "desktop"->"M3,5H21V16H3Z M9,20H15 M12,16V20";

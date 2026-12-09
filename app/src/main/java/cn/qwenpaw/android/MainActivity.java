@@ -184,6 +184,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         panel.addView(sideItem("定时任务","clock",false,()->openPage("cron",new Intent(this,CronActivity.class))));
         panel.addView(sideItem("备份","archive",false,()->openPage("backups",new Intent(this,BackupsActivity.class))));
         panel.addView(sideItem("MCP","link",false,()->openPage("mcp",new Intent(this,McpActivity.class))));
+        panel.addView(sideItem("检查点","history",false,()->openPage("checkpoints",new Intent(this,CheckpointsActivity.class))));
         panel.addView(sideItem("设置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
         panel.addView(sideItem("账户","server",false,this::accounts));
         View spacer=new View(this);panel.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
@@ -1173,6 +1174,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         items.add(new MoreItem("定时任务","clock",true,false,()->openPage("cron",new Intent(this,CronActivity.class))));
         items.add(new MoreItem("备份","archive",true,false,()->openPage("backups",new Intent(this,BackupsActivity.class))));
         items.add(new MoreItem("MCP 服务器","link",true,false,()->openPage("mcp",new Intent(this,McpActivity.class))));
+        items.add(new MoreItem("检查点","history",true,false,()->openPage("checkpoints",new Intent(this,CheckpointsActivity.class))));
         items.add(new MoreItem("账号与连接"));
         items.add(new MoreItem("个人中心","paw",true,false,()->openPage("account",new Intent(this,AccountActivity.class))));
         items.add(new MoreItem("切换账户","server",true,false,this::accounts));
