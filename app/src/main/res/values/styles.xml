@@ -45,6 +45,47 @@
     <style name="AppTheme" parent="AppTheme.Base">
         <item name="materialAlertDialogTheme">@style/PawDialog</item>
     </style>
+    <!-- Dark counterpart. Every container tone is pinned to the same cool slate so Material 3
+         cannot fall back to lavender or white; Ui.applyTheme() mirrors these in code-drawn views. -->
+    <style name="AppTheme.Dark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="colorPrimary">#5B8CFF</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#16263C</item>
+        <item name="colorOnPrimaryContainer">#9CBCFF</item>
+        <item name="colorSecondary">#9AA5B5</item>
+        <item name="colorSurface">#1A2029</item>
+        <item name="colorOnSurface">#E6E9EF</item>
+        <item name="colorSurfaceVariant">#222A34</item>
+        <item name="colorSurfaceContainerLowest">#11151A</item>
+        <item name="colorSurfaceContainerLow">#151B22</item>
+        <item name="colorSurfaceContainer">#1A2029</item>
+        <item name="colorSurfaceContainerHigh">#1A2029</item>
+        <item name="colorSurfaceContainerHighest">#222A34</item>
+        <item name="colorSurfaceBright">#222A34</item>
+        <item name="colorSurfaceDim">#11151A</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="colorOnSurfaceVariant">#9AA5B5</item>
+        <item name="colorOutline">#2B333E</item>
+        <item name="android:colorAccent">#5B8CFF</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#11151A</item>
+        <item name="android:statusBarColor">#11151A</item>
+        <item name="android:navigationBarColor">#11151A</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="shapeAppearanceLargeComponent">@style/PawShape.Large</item>
+        <item name="shapeAppearanceMediumComponent">@style/PawShape.Medium</item>
+        <item name="materialAlertDialogTheme">@style/PawDialog.Dark</item>
+    </style>
+    <style name="PawDialog.Dark" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">#1A2029</item>
+        <item name="colorSurfaceContainerHigh">#1A2029</item>
+        <item name="colorSurfaceContainerHighest">#222A34</item>
+        <item name="android:colorBackground">#1A2029</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
+
     <style name="PawDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <!-- The dialog's own background drawable (m3_alert_dialog_background) is tinted by
              colorSurfaceContainerHigh; pinning the tones is enough to kill the pink, and keeping

@@ -48,7 +48,7 @@ final class QuestionnaireView {
 
     /** The card itself; the caller adds it to the transcript. */
     View build() {
-        root.setBackground(activity.design.shape(Color.WHITE, 16, Ui.LINE));
+        root.setBackground(activity.design.shape(Ui.SURFACE, 16, Ui.LINE));
         root.setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(12));
         // Seed from the tool arguments so the card is readable before the HTTP lookup returns.
         QuestionCard.Survey local = QuestionCard.parse(Json.object(Json.parse(row.params)));

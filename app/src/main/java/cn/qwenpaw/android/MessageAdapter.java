@@ -181,7 +181,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         if(r.kind.equals("process")){
             h.box.setPadding(0,activity.dp(2),0,activity.dp(2));boolean open=Boolean.parseBoolean(r.params);
-            LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Color.WHITE,18,Ui.LINE));
+            LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));
             int stateColor=r.failed?Ui.DANGER:r.interrupted?Ui.MUTED:Ui.ACCENT;
             if(!r.done){
                 pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));
@@ -209,7 +209,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         while(matcher.find()) {
             markdown(h.box,r.text.substring(end,matcher.start()),intermediate,r.done);String source=matcher.group(1);
             if(r.done && source.length()<=50000) {
-                LinearLayout diagramCard=ui.column();diagramCard.setBackground(ui.shape(Color.WHITE,18,Ui.LINE));diagramCard.setClipToOutline(true);ui.gap(diagramCard,6);DiagramView diagram=new DiagramView(activity,source);diagramCard.addView(diagram,new LinearLayout.LayoutParams(-1,activity.dp(250)));
+                LinearLayout diagramCard=ui.column();diagramCard.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));diagramCard.setClipToOutline(true);ui.gap(diagramCard,6);DiagramView diagram=new DiagramView(activity,source);diagramCard.addView(diagram,new LinearLayout.LayoutParams(-1,activity.dp(250)));
                 MaterialButton zoom=ui.button("放大图表 / 查看源码","search",false,v->activity.diagram(source));ui.tone(zoom,Color.TRANSPARENT,Ui.ACCENT);diagramCard.addView(zoom);h.box.addView(diagramCard);ui.gap(h.box,8);
             } else markdown(h.box,"```mermaid\n"+source+"\n```",intermediate,r.done);
             end=matcher.end();
@@ -268,7 +268,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             return;
         }
         h.box.setPadding(activity.dp(12),activity.dp(10),activity.dp(8),activity.dp(10));
-        h.box.setBackground(ui.shape(Color.WHITE,20,Ui.LINE));
+        h.box.setBackground(ui.shape(Ui.SURFACE,20,Ui.LINE));
         LinearLayout row=ui.row();ImageView file=ui.icon("file",Ui.ACCENT,44);file.setPadding(activity.dp(10),activity.dp(10),activity.dp(10),activity.dp(10));file.setBackground(ui.shape(Ui.TINT,12,0));row.addView(file);
         String name=r.title==null||r.title.isBlank()?"文件":r.title;
         LinearLayout copy=ui.column();TextView title=ui.heading(name,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,6);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
@@ -454,7 +454,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         ImageView image=new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setAdjustViewBounds(true);
-        image.setBackground(ui.shape(Color.WHITE,10,Ui.LINE));
+        image.setBackground(ui.shape(Ui.SURFACE,10,Ui.LINE));
         image.setContentDescription("工具读取的图片，点按放大："+path);
         // Tapping the picture is the obvious gesture; a separate "全屏查看" button was one step too many.
         image.setOnClickListener(v->activity.previewToolImage(c.api(),path));
@@ -523,7 +523,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         for(MessageActions.Action action:actions){
             MaterialButton button=ui.iconButton(action.label,action.icon,view->action.handler.run(activity,row));
             // Copy affordances are quiet by design: small and light grey, never competing with the text.
-            button.setIconSize(activity.dp(15));button.setLayoutParams(new LinearLayout.LayoutParams(activity.dp(30),activity.dp(30)));ui.tone(button,Color.TRANSPARENT,0xff9ca3af);
+            button.setIconSize(activity.dp(15));button.setLayoutParams(new LinearLayout.LayoutParams(activity.dp(30),activity.dp(30)));ui.tone(button,Color.TRANSPARENT,Ui.MUTED);
             bar.addView(button);
         }
         return bar;

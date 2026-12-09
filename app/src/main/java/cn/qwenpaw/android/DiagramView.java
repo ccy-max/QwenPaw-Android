@@ -22,8 +22,13 @@ public final class DiagramView extends WebView {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
             @Override public void onPageFinished(WebView view,String url){
-                if(url.equals("https://appassets.androidplatform.net/assets/diagram.html"))
+                if(url.equals("https://appassets.androidplatform.net/assets/diagram.html")){
+                    // The asset ships light colours; repaint it from the live tokens so diagrams
+                    // never show a white page inside the dark theme.
+                    String bg=String.format("#%06X",0xFFFFFF&Ui.BG),fg=String.format("#%06X",0xFFFFFF&Ui.INK);
+                    evaluateJavascript("document.body.style.background='"+bg+"';document.body.style.color='"+fg+"';",null);
                     evaluateJavascript("renderDiagram("+JSONObject.quote(source).replace("\u2028","\\u2028").replace("\u2029","\\u2029")+")",null);
+                }
             }
         });
         loadUrl("https://appassets.androidplatform.net/assets/diagram.html");

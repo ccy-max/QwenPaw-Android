@@ -88,7 +88,7 @@ public final class AccountActivity extends AppCompatActivity {
         ui.gap(body,16);body.addView(ui.text(label,12,Ui.MUTED));ui.gap(body,6);
         EditText field=new androidx.appcompat.widget.AppCompatEditText(this);field.setHint(label);field.setSingleLine(true);field.setTextSize(15);field.setTextColor(Ui.INK);field.setHintTextColor(Ui.MUTED);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);field.setTransformationMethod(PasswordTransformationMethod.getInstance());
-        field.setSaveEnabled(false);field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);ui.padding(field,14,14);field.setBackground(ui.shape(Color.WHITE,14,Ui.LINE));body.addView(field,new LinearLayout.LayoutParams(-1,ui.dp(56)));return field;
+        field.setSaveEnabled(false);field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);ui.padding(field,14,14);field.setBackground(ui.shape(Ui.SURFACE,14,Ui.LINE));body.addView(field,new LinearLayout.LayoutParams(-1,ui.dp(56)));return field;
     }
     private void clearPasswords(){for(EditText field:new EditText[]{currentPassword,newPassword,confirmation})if(field!=null)field.setText("");}
     private void savePassword(){

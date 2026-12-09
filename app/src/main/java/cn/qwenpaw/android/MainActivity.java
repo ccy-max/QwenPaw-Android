@@ -145,7 +145,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     public TextView text(String value,int size,int color){return design.text(value,size,color);}
     public Button button(String label,View.OnClickListener action){return design.button(label,null,false,action);}
     /** Shared field factory: the survey card needs a text box styled like the composer. */
-    public EditText field(String hint,String value){EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setHint(hint);e.setText(value);e.setTextSize(14);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setSingleLine(true);e.setPadding(dp(16),dp(14),dp(16),dp(14));e.setBackground(design.shape(Color.WHITE,14,Ui.LINE));e.setMinHeight(dp(52));return e;}
+    public EditText field(String hint,String value){EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setHint(hint);e.setText(value);e.setTextSize(14);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setSingleLine(true);e.setPadding(dp(16),dp(14),dp(16),dp(14));e.setBackground(design.shape(Ui.SURFACE,14,Ui.LINE));e.setMinHeight(dp(52));return e;}
     private void label(LinearLayout parent,String label){TextView t=text(label,11,MUTED);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(2),dp(10),0,dp(6));parent.addView(t,p);}
     private void setRoot(LinearLayout content){
         root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
@@ -172,16 +172,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         });drawerPanel.requestApplyInsets();
     }
     private LinearLayout sidePanel(){
-        LinearLayout panel=column();panel.setBackgroundColor(Color.WHITE);
+        LinearLayout panel=column();panel.setBackgroundColor(Ui.SURFACE);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout content=column();content.setBackgroundColor(Color.WHITE);scroll.addView(content);
-        panel.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
+        LinearLayout content=column();content.setBackgroundColor(Ui.SURFACE);scroll.addView(content);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout brand=row();brand.setPadding(0,dp(4),0,dp(14));brand.addView(design.icon("paw",ACCENT,28));TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);content.addView(brand);
-        String accountLabel=c.accountLabel();
-        TextView account=design.heading(accountLabel.isBlank()?"未登录":accountLabel,14);account.setMaxLines(1);account.setEllipsize(TextUtils.TruncateAt.END);content.addView(account);
-        if(accountLabel.isBlank()){design.gap(panel,4);TextView host=text(Accounts.host(c.base),11,MUTED);host.setMaxLines(1);host.setEllipsize(TextUtils.TruncateAt.END);content.addView(host);}
-        design.gap(panel,16);
-        MaterialButton create=design.button("新建对话","plus",true,v->{closeDrawer();confirmNewChat();});content.addView(create,new LinearLayout.LayoutParams(-1,dp(50)));design.gap(panel,14);
+        design.gap(content,16);
+        MaterialButton create=design.button("新建对话","plus",true,v->{closeDrawer();confirmNewChat();});content.addView(create,new LinearLayout.LayoutParams(-1,dp(50)));design.gap(content,14);
         content.addView(sideItem("对话","chat",true,()->showHome()));
         content.addView(sideItem("智能体","agent",false,this::agents));
         content.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
@@ -193,10 +190,39 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         content.addView(sideItem("检查点","history",false,()->openPage("checkpoints",new Intent(this,CheckpointsActivity.class))));
         content.addView(sideItem("Git","branch",false,()->openPage("git",new Intent(this,GitActivity.class))));
         content.addView(sideItem("运行配置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
-        content.addView(sideItem("账户","server",false,this::accounts));
-        
-        TextView version=text("QwenPaw Android · v"+updater.version(),11,MUTED);version.setPadding(dp(8),dp(8),0,dp(4));content.addView(version);
+        design.gap(content,8);
+
+        // Fixed account footer: avatar + name/version badge on the left, app-settings gear on
+        // the right. Kept outside the ScrollView so it stays put however long the nav list is.
+        panel.addView(accountFooter());
         return panel;
+    }
+    /** The pinned bottom block of the drawer, modelled on the desktop account switcher. */
+    private View accountFooter(){
+        LinearLayout foot=row();foot.setPadding(dp(8),dp(12),dp(8),dp(12));
+        foot.setBackground(design.shape(Ui.SURFACE_ALT,18,0));
+        String label=c.accountLabel();boolean blank=label.isBlank();String shown=blank?"未登录":label;
+        TextView avatar=text(blank?"?":shown.substring(0,1).toUpperCase(Locale.ROOT),20,INK);
+        avatar.setGravity(Gravity.CENTER);avatar.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        avatar.setBackground(design.shape(Ui.LINE,24,0));
+        avatar.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));foot.addView(avatar);
+
+        LinearLayout words=column();words.setPadding(dp(12),0,0,0);
+        TextView name=design.heading(shown,14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);words.addView(name);
+        TextView badge=text("体验版 · v"+updater.version(),11,MUTED);
+        badge.setBackground(design.shape(Ui.SOFT,8,0));badge.setPadding(dp(7),dp(2),dp(7),dp(2));
+        words.addView(badge,new LinearLayout.LayoutParams(-2,-2));
+        foot.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+
+        MaterialButton gear=design.iconButton("应用设置","gear",v->{closeDrawer();openPage("app-settings",new Intent(this,AppSettingsActivity.class));});
+        gear.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.WHITE));
+        gear.setIconTint(android.content.res.ColorStateList.valueOf(INK));
+        gear.setStrokeWidth(dp(1));gear.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));
+        foot.addView(gear);
+
+        View body=foot;body.setOnClickListener(v->{closeDrawer();accounts();});
+        body.setContentDescription("当前账户："+shown+"，点击切换账户");
+        return body;
     }
     private View sideItem(String label,String icon,boolean active,Runnable action){
         LinearLayout item=row();item.setPadding(dp(10),0,dp(10),0);item.setBackground(design.ripple(active?Ui.TINT:Color.TRANSPARENT,14));item.setMinimumHeight(dp(48));
@@ -204,6 +230,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
         item.setOnClickListener(v->{closeDrawer();action.run();});item.setContentDescription(label);return item;
     }
+    private AppPrefs appPrefs(){return ((PawApplication)getApplication()).appPrefs;}
+
     private void openDrawer(){if(drawer!=null)drawer.openDrawer(drawerPanel);}
     private void closeDrawer(){if(drawer!=null&&drawerPanel!=null)drawer.closeDrawer(drawerPanel);}
     private Spinner spinner(String[] values,int selected){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values){
@@ -221,12 +249,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         form.addView(design.heading("连接你的智能体",27));design.gap(form,10);TextView subtitle=text(account!=null?"账户 · "+Accounts.label(account):c.accounts.length()>0?"添加新账户，已保存的账户不受影响。":"想法、问题和灵感，都从这里开始。",13,MUTED);subtitle.setLineSpacing(dp(3),1);form.addView(subtitle);design.gap(form,10);
         String server=account!=null?Json.str(account,"base"):c.accounts.length()==0?c.base:BuildConfig.DEFAULT_SERVER;
         okhttp3.HttpUrl current=null;try{current=okhttp3.HttpUrl.get(server);}catch(Exception ignored){}
-        label(form,"服务器地址");LinearLayout address=row();address.setBackground(design.shape(Color.WHITE,14,Ui.LINE));
+        label(form,"服务器地址");LinearLayout address=row();address.setBackground(design.shape(Ui.SURFACE,14,Ui.LINE));
         Spinner protocol=spinner(new String[]{"https","http"},current!=null && current.scheme().equals("http")?1:0);address.addView(protocol,new LinearLayout.LayoutParams(dp(96),dp(54)));
         View divider=new View(this);divider.setBackgroundColor(Ui.LINE);address.addView(divider,new LinearLayout.LayoutParams(dp(1),dp(22)));
         EditText host=field("IP 或域名",current==null?"":current.host());host.setBackgroundColor(Color.TRANSPARENT);host.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.addView(host,new LinearLayout.LayoutParams(0,dp(54),1));form.addView(address);
         label(form,"账号");EditText user=field("用户名",account==null || account.optBoolean("anonymous")?"":Json.str(account,"username"));form.addView(user);
-        label(form,"密码");LinearLayout passwordRow=row();passwordRow.setBackground(design.shape(Color.WHITE,14,Ui.LINE));EditText password=field("密码","");password.setBackgroundColor(Color.TRANSPARENT);password.setInputType(129);password.setTransformationMethod(PasswordTransformationMethod.getInstance());passwordRow.addView(password,new LinearLayout.LayoutParams(0,dp(54),1));
+        label(form,"密码");LinearLayout passwordRow=row();passwordRow.setBackground(design.shape(Ui.SURFACE,14,Ui.LINE));EditText password=field("密码","");password.setBackgroundColor(Color.TRANSPARENT);password.setInputType(129);password.setTransformationMethod(PasswordTransformationMethod.getInstance());passwordRow.addView(password,new LinearLayout.LayoutParams(0,dp(54),1));
         MaterialButton reveal=design.iconButton("显示密码","eye",v->{boolean hidden=password.getTransformationMethod()!=null;password.setTransformationMethod(hidden?null:PasswordTransformationMethod.getInstance());password.setSelection(password.length());v.setContentDescription(hidden?"隐藏密码":"显示密码");});passwordRow.addView(reveal);form.addView(passwordRow);
         com.google.android.material.checkbox.MaterialCheckBox remember=new com.google.android.material.checkbox.MaterialCheckBox(this);remember.setText("记住密码，登录过期后自动重新登录");remember.setTextSize(12);remember.setTextColor(INK);remember.setMinHeight(dp(48));remember.setChecked(account!=null && account.optBoolean("remember"));form.addView(remember);
         label(form,"账户名称（可选）");EditText name=field("例如：公司、家里、测试环境",account==null?"":Json.str(account,"name"));form.addView(name);
@@ -298,7 +326,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // Scrolling to the newest message must not touch the process disclosures: clearing expanded
         // collapsed every step the user had opened, which read as the button "closing things".
         follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
-        design.tone((MaterialButton)follow,Color.WHITE,MUTED);
+        design.tone((MaterialButton)follow,Ui.SURFACE,MUTED);
         ((MaterialButton)follow).setStrokeWidth(dp(1));((MaterialButton)follow).setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));follow.setElevation(dp(3));
         // Floating over the transcript, centered just above the composer like the reference app.
         // 44dp is what the circle should look like; 48dp is what a finger needs. The wrapper takes
@@ -341,9 +369,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         approvalBox=column();ScrollView approvalScroll=new ScrollView(this);approvalScroll.addView(approvalBox);page.addView(approvalScroll,new LinearLayout.LayoutParams(-1,-2));
         approvalScroll.setOnHierarchyChangeListener(null);
         attachmentBox=column();page.addView(attachmentBox);
-        LinearLayout composer=column();composer.setPadding(dp(8),dp(4),dp(8),dp(6));composer.setBackground(design.shape(Color.WHITE,26,Ui.LINE));
+        LinearLayout composer=column();composer.setPadding(dp(8),dp(4),dp(8),dp(6));composer.setBackground(design.shape(Ui.SURFACE,26,Ui.LINE));
         input=field("发送消息…",c.draft);input.setSingleLine(false);input.setMinLines(1);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setBackgroundColor(Color.TRANSPARENT);input.setTextSize(14);input.setPadding(dp(12),dp(10),dp(12),dp(6));composer.addView(input);
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int n,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!syncing){c.draft=s.toString();updateSend();}}public void afterTextChanged(Editable e){}});
+        input.setOnKeyListener((v,keyCode,event)->{
+            if(keyCode==android.view.KeyEvent.KEYCODE_ENTER && event.getAction()==android.view.KeyEvent.ACTION_DOWN && !event.isShiftPressed()){
+                // "Enter sends" intercepts a bare Enter; shift+Enter always inserts a newline.
+                if(appPrefs().enterSend()){if(!c.running)c.send();return true;}
+            }
+            return false;
+        });
         LinearLayout modes=row();
         HorizontalScrollView modeScroll=new HorizontalScrollView(this);modeScroll.setHorizontalScrollBarEnabled(false);modeScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout modeRow=row();modeScroll.addView(modeRow);
@@ -359,7 +394,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
         // No "导航" entry here: the composer stays to + / 命令 / send.
         tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        send=design.iconButton("发送","arrow",v->{if(c.running)c.stop();else c.send();});design.tone((MaterialButton)send,ACCENT,Color.WHITE);tools.addView(send);composer.addView(tools);page.addView(composer);changed();
+        send=design.iconButton("发送","arrow",v->{
+            if(c.running){c.stop();return;}
+            if(appPrefs().sendConfirm() && !c.draft.trim().isEmpty())
+                confirm("发送消息？","确认后发送给当前智能体。","发送",()->c.send());
+            else c.send();
+        });design.tone((MaterialButton)send,ACCENT,Color.WHITE);tools.addView(send);composer.addView(tools);page.addView(composer);changed();
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
     private void showHome(){
@@ -451,7 +491,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void stylePill(MaterialButton button,boolean selected){
         if(button==null)return;
         if(selected){design.tone(button,Ui.TINT,ACCENT);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
-        else{design.tone(button,Color.WHITE,INK);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
+        else{design.tone(button,Ui.SURFACE,INK);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
     }
     private void setHomeArchived(boolean archived){
         if(c.archived==archived){updateHomeHeader();return;}
@@ -669,7 +709,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      */
     public void followChanged(){
         if(follow==null||list==null)return;
-        boolean show=list.canScrollVertically(1)&&!c.autoFollow;
+        boolean show=list.canScrollVertically(1)&&!c.autoFollow&&appPrefs().followButton();
         // onScrolled fires for every pixel; rewriting visibility each time forced a full relayout of
         // the list container, and that pause was visible while the floating button appeared.
         if(followShown!=show){followShown=show;followHolder.setVisibility(show?View.VISIBLE:View.GONE);}
@@ -791,7 +831,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 JSONObject m=row.model;String id=Json.str(m,"id");
                 boolean active=row.provider.equals(currentProvider)&&id.equals(currentModel);
                 LinearLayout item=row();item.setPadding(dp(12),dp(11),dp(12),dp(11));
-                item.setBackground(design.shape(active?Ui.TINT:Color.WHITE,14,0));
+                item.setBackground(design.shape(active?Ui.TINT:Ui.SURFACE,14,0));
                 TextView name=design.heading(Json.str(m,"name",id),13);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);
                 if(active)name.setTextColor(ACCENT);
                 item.addView(name,new LinearLayout.LayoutParams(0,-2,1));
@@ -944,7 +984,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ListView choices=panelList();BaseAdapter base=choiceAdapter(labels);
         choices.setAdapter(new BaseAdapter(){public int getCount(){return values.size();}public Object getItem(int p){return values.get(p);}public long getItemId(int p){return p;}public View getView(int p,View convert,ViewGroup parent){
             JSONObject mode=values.get(p);boolean builtin=mode.optString("source","builtin").equals("builtin"),selected=mode.optString("id").equals(c.selectedLoop.optString("id","default"));
-            LinearLayout item=(LinearLayout)base.getView(p,convert,parent);item.setBackground(design.shape(selected?Ui.TINT:Color.WHITE,16,0));item.setSelected(selected);
+            LinearLayout item=(LinearLayout)base.getView(p,convert,parent);item.setBackground(design.shape(selected?Ui.TINT:Ui.SURFACE,16,0));item.setSelected(selected);
             ImageView icon=design.icon(builtin?loopGlyph(mode):"command",selected?ACCENT:MUTED,22);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(22),dp(22));ip.rightMargin=dp(12);item.addView(icon,0,ip);
 
             LinearLayout wrapper=column();boolean start=p==0||builtin!=values.get(p-1).optString("source","builtin").equals("builtin");if(start){TextView group=text(builtin?"内置模式":"扩展模式",11,MUTED);group.setPadding(dp(8),dp(8),0,dp(8));wrapper.addView(group);}wrapper.addView(item);return wrapper;
@@ -960,7 +1000,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private int levelAccent(String level){return switch(level){case "STRICT"->Ui.DANGER;case "SMART"->Ui.WARNING;case "OFF"->MUTED;default->Ui.ACCENT;};}
     private int levelInk(String level){return INK;}
-    private int levelBackground(String level){return Color.WHITE;}
+    private int levelBackground(String level){return Ui.SURFACE;}
     /** Chip label: "Loop" for the default mode, otherwise the mode's own name. */
     private String loopShortName(JSONObject mode){
         String id=Json.str(mode,"id","default");
@@ -1131,7 +1171,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ListView view=panelList();view.setVerticalScrollBarEnabled(true);view.setContentDescription("命令列表");box.addView(view,new LinearLayout.LayoutParams(-1,0,1));
         ArrayList<CommandCatalog.Entry> shown=new ArrayList<>();
         BaseAdapter ad=new BaseAdapter(){public int getCount(){return shown.size();}public Object getItem(int p){return shown.get(p);}public long getItemId(int p){return p;}
-            public View getView(int p,View reuse,ViewGroup parent){CommandCatalog.Entry entry=shown.get(p);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(14),dp(14));item.setBackground(design.ripple(Color.WHITE,16));item.addView(design.icon(entry.category().equals("技能")?"spark":entry.category().equals("常用")?"command":"loop",ACCENT,22));LinearLayout words=column();words.setPadding(dp(12),0,dp(6),0);TextView heading=design.heading(entry.title(),13);words.addView(heading);design.gap(words,5);TextView code=text(entry.command()+" · "+entry.category(),11,ACCENT);words.addView(code);if(!entry.description().isEmpty()){design.gap(words,5);TextView description=text(entry.description(),11,MUTED);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);words.addView(description);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}};
+            public View getView(int p,View reuse,ViewGroup parent){CommandCatalog.Entry entry=shown.get(p);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(14),dp(14));item.setBackground(design.ripple(Ui.SURFACE,16));item.addView(design.icon(entry.category().equals("技能")?"spark":entry.category().equals("常用")?"command":"loop",ACCENT,22));LinearLayout words=column();words.setPadding(dp(12),0,dp(6),0);TextView heading=design.heading(entry.title(),13);words.addView(heading);design.gap(words,5);TextView code=text(entry.command()+" · "+entry.category(),11,ACCENT);words.addView(code);if(!entry.description().isEmpty()){design.gap(words,5);TextView description=text(entry.description(),11,MUTED);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);words.addView(description);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}};
         view.setAdapter(ad);
         Runnable populate=()->{shown.clear();List<CommandCatalog.Entry> all=CommandCatalog.build(c.loops,c.skills);for(CommandCatalog.Entry entry:all)if(entry.matches(search.getText().toString(),filter[0]))shown.add(entry);ad.notifyDataSetChanged();summary.setText(c.commandsLoading>0?"正在同步工作区命令…":!c.commandsError.isEmpty()?c.commandsError+"加载失败 · 点击此处重试":shown.isEmpty()?"没有匹配项 · 仅显示已启用且允许控制台使用的技能":"共 "+shown.size()+" 项 · 选择技能或模式后可补充任务内容");for(MaterialButton tab:tabButtons)design.tone(tab,tab.getText().toString().equals(filter[0])?Ui.TINT:Color.TRANSPARENT,tab.getText().toString().equals(filter[0])?ACCENT:MUTED);};
         for(String name:new String[]{"全部","常用","Loop / 插件","技能"}){MaterialButton tab=design.chip(name,null,v->{filter[0]=name;populate.run();view.setSelection(0);});tabButtons.add(tab);categories.addView(tab);}
@@ -1165,7 +1205,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void contextUsage(){
         hideKeyboard();LinearLayout content=column();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(content);
         Runnable populate=()->{content.removeAllViews();UsageSnapshot data=c.transcript.metrics;long limit=data==null?c.activeContextLimit:data.limit(c.activeContextLimit);boolean known=data!=null&&data.hasContext();double ratio=known?data.percent(c.activeContextLimit):0;
-            LinearLayout card=column();card.setPadding(dp(20),dp(20),dp(20),dp(20));card.setBackground(design.shape(Color.WHITE,20,Ui.LINE));LinearLayout headline=row();TextView big=design.heading(known&&limit>0?UsageSnapshot.ratio(ratio):"等待上报",30);headline.addView(big,new LinearLayout.LayoutParams(0,-2,1));ImageView ring=new ImageView(this);ring.setImageDrawable(new Ui.UsageRing(known&&limit>0?ratio:-1,ratio>=90?Ui.DANGER:ratio>=75?Ui.WARNING:ACCENT));headline.addView(ring,new LinearLayout.LayoutParams(dp(40),dp(40)));card.addView(headline);design.gap(card,10);
+            LinearLayout card=column();card.setPadding(dp(20),dp(20),dp(20),dp(20));card.setBackground(design.shape(Ui.SURFACE,20,Ui.LINE));LinearLayout headline=row();TextView big=design.heading(known&&limit>0?UsageSnapshot.ratio(ratio):"等待上报",30);headline.addView(big,new LinearLayout.LayoutParams(0,-2,1));ImageView ring=new ImageView(this);ring.setImageDrawable(new Ui.UsageRing(known&&limit>0?ratio:-1,ratio>=90?Ui.DANGER:ratio>=75?Ui.WARNING:ACCENT));headline.addView(ring,new LinearLayout.LayoutParams(dp(40),dp(40)));card.addView(headline);design.gap(card,10);
             card.addView(text((known?UsageSnapshot.count(data.tokens()):"—")+" / "+(limit>0?UsageSnapshot.count(limit):"—")+" Tokens",14,INK));design.gap(card,8);card.addView(text("当前上下文占用 · 服务端估算",11,MUTED));content.addView(card);design.gap(content,18);
             content.addView(design.heading("会话缓存命中率",13));design.gap(content,6);content.addView(text(data!=null&&data.hasCache()?UsageSnapshot.ratio(data.cachePercent())+"  ·  "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"session_cache_read_tokens"))+" / "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"session_cache_eligible_input_tokens"))+" Tokens":"模型未上报",14,MUTED));
             if(data!=null&&UsageSnapshot.number(data.usage,"total_tokens")>0){design.gap(content,14);content.addView(text("最近一轮"+(data.usage.optBoolean("estimated")?"（估算）":"")+" · 输入 "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"prompt_tokens"))+" / 输出 "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"completion_tokens")),12,MUTED));}
@@ -1183,7 +1223,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // Show what is about to be sent: a name-only chip gave no way to check the picture.
                 ImageView thumb=new ImageView(this);
                 thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                thumb.setBackground(design.shape(Color.WHITE,10,Ui.LINE));
+                thumb.setBackground(design.shape(Ui.SURFACE,10,Ui.LINE));
                 chip.addView(thumb,new LinearLayout.LayoutParams(dp(44),dp(44)));
                 loadToolImage(c.api(),item.optString("image_url"),thumb);
             }else chip.addView(design.icon("file",Ui.ACCENT,20));
@@ -1200,7 +1240,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ViewGroup.LayoutParams layout=approvalBox.getParent() instanceof View?((View)approvalBox.getParent()).getLayoutParams():null;
         if(layout!=null){layout.height=c.approvals.length()>0?dp(160):0;((View)approvalBox.getParent()).setLayoutParams(layout);}
         for(int i=0;i<c.approvals.length();i++){JSONObject a=c.approvals.optJSONObject(i);LinearLayout box=column();box.setBackground(design.shape(Ui.WARNING_BG,20,Ui.WARNING_LINE));box.setPadding(dp(16),dp(14),dp(16),dp(8));
-            LinearLayout heading=row();heading.addView(design.icon("shield",0xff94672b,20));TextView title=design.heading("需要你的确认",13);title.setPadding(dp(8),0,0,0);heading.addView(title);box.addView(heading);design.gap(box,8);
+            LinearLayout heading=row();heading.addView(design.icon("shield",Ui.WARNING,20));TextView title=design.heading("需要你的确认",13);title.setPadding(dp(8),0,0,0);heading.addView(title);box.addView(heading);design.gap(box,8);
             String summary=Json.text(a.opt("reasoning"));if(summary.isEmpty())summary=Json.text(a.opt("tool_params"));TextView brief=text(a.optString("tool_name")+" · "+summary,11,MUTED);brief.setMaxLines(2);brief.setEllipsize(TextUtils.TruncateAt.END);brief.setLineSpacing(dp(3),1);box.addView(brief);design.gap(box,6);
             LinearLayout actions=row();MaterialButton details=design.button("查看详情",null,false,v->approvalDetails(a));design.tone(details,Color.TRANSPARENT,MUTED);actions.addView(details);actions.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));actions.addView(button("拒绝",v->{EditText reason=field("拒绝原因（可选）","");new MaterialAlertDialogBuilder(this).setTitle("拒绝工具调用").setView(reason).setPositiveButton("拒绝",(d,n)->c.decide(a,false,reason.getText().toString(),"exact")).setNegativeButton("取消",null).show();}));MaterialButton allow=design.button("批准","check",true,v->c.decide(a,true,"","exact"));LinearLayout.LayoutParams allowParams=new LinearLayout.LayoutParams(-2,dp(48));allowParams.leftMargin=dp(8);actions.addView(allow,allowParams);box.addView(actions);approvalBox.addView(box);}
     }
@@ -1276,7 +1316,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         view.setAdapter(new BaseAdapter(){public int getCount(){return items.size();}public Object getItem(int p){return items.get(p);}public long getItemId(int p){return p;}
             public View getView(int p,View convert,ViewGroup parent){
                 JSONObject a=items.get(p);boolean current=Json.str(a,"id").equals(c.accountId);
-                LinearLayout item=row();item.setPadding(dp(14),dp(12),dp(10),dp(12));item.setBackground(design.shape(current?Ui.TINT:Color.WHITE,16,0));
+                LinearLayout item=row();item.setPadding(dp(14),dp(12),dp(10),dp(12));item.setBackground(design.shape(current?Ui.TINT:Ui.SURFACE,16,0));
                 ImageView icon=design.icon("server",current?ACCENT:MUTED,22);LinearLayout.LayoutParams iconParams=new LinearLayout.LayoutParams(dp(22),dp(22));iconParams.rightMargin=dp(12);item.addView(icon,iconParams);
                 LinearLayout words=column();TextView name=design.heading(Accounts.label(a),13);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);words.addView(name);design.gap(words,4);
                 String user=Json.str(a,"username"),host=Accounts.host(Json.str(a,"base")),state=a.optBoolean("anonymous")?"免登录":c.signedIn(a)?"已登录":"未登录";
@@ -1338,7 +1378,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private ListView panelList(){ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(4));list.setSelector(design.ripple(Ui.SOFT,16));list.setVerticalScrollBarEnabled(false);return list;}
     private BaseAdapter choiceAdapter(List<String> labels){return new BaseAdapter(){
         public int getCount(){return labels.size();}public Object getItem(int p){return labels.get(p);}public long getItemId(int p){return p;}
-        public View getView(int position,View convert,ViewGroup parent){String[] parts=labels.get(position).split("\n",2);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(10),dp(14));item.setBackground(design.shape(Color.WHITE,16,0));LinearLayout words=column();TextView label=design.heading(parts[0],13);label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);words.addView(label);if(parts.length>1){design.gap(words,5);TextView sub=text(parts[1],11,MUTED);sub.setLineSpacing(dp(3),1);words.addView(sub);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}
+        public View getView(int position,View convert,ViewGroup parent){String[] parts=labels.get(position).split("\n",2);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(10),dp(14));item.setBackground(design.shape(Ui.SURFACE,16,0));LinearLayout words=column();TextView label=design.heading(parts[0],13);label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);words.addView(label);if(parts.length>1){design.gap(words,5);TextView sub=text(parts[1],11,MUTED);sub.setLineSpacing(dp(3),1);words.addView(sub);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}
     };}
     private void showChoices(String title,String subtitle,List<String> labels,java.util.function.IntConsumer selected){
         ListView choices=panelList();choices.setAdapter(choiceAdapter(labels));BottomSheetDialog dialog=sheet(title,subtitle,choices);choices.setOnItemClickListener((p,v,index,id)->{dialog.dismiss();selected.accept(index);});
@@ -1381,7 +1421,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         choices.setAdapter(new BaseAdapter(){
             public int getCount(){return questions.size();}public Object getItem(int p){return questions.get(p);}public long getItemId(int p){return p;}
             public View getView(int p,View reuse,ViewGroup parent){
-                QuestionNavigator.Question question=questions.get(p);LinearLayout item=row();item.setPadding(dp(12),dp(12),dp(4),dp(12));item.setBackground(design.ripple(Color.WHITE,16));
+                QuestionNavigator.Question question=questions.get(p);LinearLayout item=row();item.setPadding(dp(12),dp(12),dp(4),dp(12));item.setBackground(design.ripple(Ui.SURFACE,16));
                 TextView number=text(String.valueOf(p+1),12,ACCENT);number.setGravity(Gravity.CENTER);item.addView(number,new LinearLayout.LayoutParams(dp(28),-2));
                 TextView summary=text(question.text(),14,INK);summary.setMaxLines(3);summary.setEllipsize(TextUtils.TruncateAt.END);summary.setLineSpacing(dp(3),1);summary.setPadding(dp(8),0,dp(8),0);item.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
                 MaterialButton details=design.button("全文",null,false,v->{

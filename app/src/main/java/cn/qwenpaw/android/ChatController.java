@@ -81,6 +81,8 @@ public final class ChatController {
     private final Random promptRandom=new Random();
     public ChatController(Context context) {
         this.context=context; prefs=context.getSharedPreferences("connection",0); vault=new TokenVault(context);
+        PawApplication app=(PawApplication)context.getApplicationContext();
+        if(app!=null&&app.appPrefs!=null)autoFollow=app.appPrefs.autoFollow();
         accounts=Accounts.parse(prefs.getString("accounts","[]"));
         if(accounts.length()==0)migrateLegacy();
         JSONObject current=Accounts.find(accounts,prefs.getString("currentAccount",""));

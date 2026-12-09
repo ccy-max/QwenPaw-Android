@@ -1,0 +1,68 @@
+package cn.qwenpaw.android;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * App-wide settings. Unlike {@code Accounts.settingPrefix} these keys never follow an account:
+ * changing theme or type size stays put when the user switches accounts or servers.
+ *
+ * <p>Values are read often (every text view, every drawable) and written rarely, so a small
+ * in-memory cache fronts the SharedPreferences file. {@link #reload()} is called once at process
+ * start and after any settings write.
+ */
+final class AppPrefs {
+    static final String FILE="app-settings";
+    static final String THEME="app.theme", FONT="app.fontScale", ACCENT="app.accent",
+        DENSITY="app.density", AUTO_FOLLOW="app.autoFollow", SEND_CONFIRM="app.sendConfirm",
+        ENTER_SEND="app.enterSend", FOLLOW_BUTTON="app.followButton";
+
+    /** Theme modes match AppCompatDelegate values plus FOLLOW=0 used as "follow system". */
+    static final int THEME_FOLLOW=0, THEME_LIGHT=1, THEME_DARK=2;
+    static final String[] FONT_LABELS={"跟随系统","小","标准","大","特大"};
+    static final float[] FONT_SCALES={1f,0.9f,1f,1.1f,1.2f};
+    static final String[] ACCENT_LABELS={"蓝","青","紫","橙"};
+    static final int[] ACCENT_COLORS={0xff2563eb,0xff0891b2,0xff7c3aed,0xffea580c};
+
+    private final SharedPreferences prefs;
+    private int theme,fontIndex,accentIndex,density;
+    private boolean autoFollow=true,sendConfirm,enterSend,followButton=true;
+
+    AppPrefs(Context context){
+        prefs=context.getSharedPreferences(FILE,Context.MODE_PRIVATE);
+        reload();
+    }
+
+    void reload(){
+        theme=prefs.getInt(THEME,THEME_FOLLOW);
+        fontIndex=clamp(prefs.getInt(FONT,2),0,FONT_LABELS.length-1);
+        accentIndex=clamp(prefs.getInt(ACCENT,0),0,ACCENT_COLORS.length-1);
+        density=clamp(prefs.getInt(DENSITY,1),0,1);
+        autoFollow=prefs.getBoolean(AUTO_FOLLOW,true);
+        sendConfirm=prefs.getBoolean(SEND_CONFIRM,false);
+        enterSend=prefs.getBoolean(ENTER_SEND,true);
+        followButton=prefs.getBoolean(FOLLOW_BUTTON,true);
+    }
+    private static int clamp(int value,int lo,int hi){return value<lo?lo:value>hi?hi:value;}
+
+    int theme(){return theme;}
+    int fontIndex(){return fontIndex;}
+    float fontScale(){return FONT_SCALES[fontIndex];}
+    int accentIndex(){return accentIndex;}
+    int accentColor(){return ACCENT_COLORS[accentIndex];}
+    int density(){return density;}
+    boolean dense(){return density==0;}
+    boolean autoFollow(){return autoFollow;}
+    boolean sendConfirm(){return sendConfirm;}
+    boolean enterSend(){return enterSend;}
+    boolean followButton(){return followButton;}
+
+    void theme(int value){theme=clamp(value,0,2);prefs.edit().putInt(THEME,theme).apply();}
+    void fontIndex(int value){fontIndex=clamp(value,0,FONT_LABELS.length-1);prefs.edit().putInt(FONT,fontIndex).apply();}
+    void accentIndex(int value){accentIndex=clamp(value,0,ACCENT_COLORS.length-1);prefs.edit().putInt(ACCENT,accentIndex).apply();}
+    void density(int value){density=clamp(value,0,1);prefs.edit().putInt(DENSITY,density).apply();}
+    void autoFollow(boolean value){autoFollow=value;prefs.edit().putBoolean(AUTO_FOLLOW,value).apply();}
+    void sendConfirm(boolean value){sendConfirm=value;prefs.edit().putBoolean(SEND_CONFIRM,value).apply();}
+    void enterSend(boolean value){enterSend=value;prefs.edit().putBoolean(ENTER_SEND,value).apply();}
+    void followButton(boolean value){followButton=value;prefs.edit().putBoolean(FOLLOW_BUTTON,value).apply();}
+}

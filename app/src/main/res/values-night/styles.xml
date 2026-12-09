@@ -1,0 +1,5 @@
+<resources>
+    <!-- AppCompatDelegate switches to night resources for MODE_NIGHT_YES and when the system is
+         dark in FOLLOW mode. AppTheme then inherits the pinned dark palette. -->
+    <style name="AppTheme" parent="AppTheme.Dark" />
+</resources>

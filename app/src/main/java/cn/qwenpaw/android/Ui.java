@@ -12,14 +12,53 @@ import com.google.android.material.button.MaterialButton;
 /** Shared visual tokens and small native components. All dimensions below are dp. */
 final class Ui {
     // Cool neutral surfaces with a single blue brand accent (buttons, icons, links).
-    static final int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfffafbfc,
+    // These are mutable so a theme switch can repaint the whole app in one call: every screen
+    // references Ui.INK / Ui.BG etc., so updating the tokens here reaches hundreds of call sites
+    // without touching each one. Do NOT treat them as compile-time constants.
+    static int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfffafbfc,
         LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940;
     // Status colours exist only here. Every screen draws from these, so one state cannot end up
     // rendered in two different reds the way it did when the literals were copied between files.
-    static final int WARNING=0xffb45309, SUCCESS=0xff1f7a52,
+    static int WARNING=0xffb45309, SUCCESS=0xff1f7a52,
         DANGER_BG=0xfffbeeed, DANGER_LINE=0xfff0cfcc,
         WARNING_BG=0xfffdf3e3, WARNING_LINE=0xffebe1c9,
         SUCCESS_BG=0xffe6f2ec;
+    /** Surface used as a card/panel background: white in light, elevated slate in dark. */
+    static int SURFACE=Color.WHITE, SURFACE_ALT=0xfff7f8fa;
+    private static boolean dark;
+    private static AppPrefs prefs;
+
+    /** Binds the app-wide preferences once; themes and fonts read from here on every render. */
+    static void bind(AppPrefs value){prefs=value;applyTheme();}
+    static boolean dark(){return dark;}
+    static AppPrefs prefs(){return prefs;}
+
+    /**
+     * Repaints the token palette for the current theme. Kept deliberately explicit: the dark
+     * values are hand-picked cool neutrals, not an automatic inversion, so contrast stays legible.
+     */
+    static void applyTheme(){
+        dark=prefs!=null && prefs.theme()==AppPrefs.THEME_DARK;
+        if(prefs!=null) ACCENT=prefs.accentColor();
+        if(dark){
+            INK=0xffe6e9ef; MUTED=0xff9aa5b5; BG=0xff11151a;
+            LINE=0xff2b333e; SOFT=0xff1b222b; TINT=0xff16263c;
+            WHITE=0xff1a2029; SURFACE=0xff1a2029; SURFACE_ALT=0xff222a34;
+            DANGER=0xffef8a82; WARNING=0xffe0a458; SUCCESS=0xff5fbf92;
+            DANGER_BG=0xff2a1b1c; DANGER_LINE=0xff59312f;
+            WARNING_BG=0xff2a2419; WARNING_LINE=0xff594a2c;
+            SUCCESS_BG=0xff172a22;
+        }else{
+            INK=0xff1b1f24; MUTED=0xff6b7280; BG=0xfffafbfc;
+            LINE=0xffe5e7eb; SOFT=0xfff3f4f6; TINT=0xffeaf1fe;
+            WHITE=Color.WHITE; SURFACE=Color.WHITE; SURFACE_ALT=0xfff7f8fa;
+            DANGER=0xffb14940; WARNING=0xffb45309; SUCCESS=0xff1f7a52;
+            DANGER_BG=0xfffbeeed; DANGER_LINE=0xfff0cfcc;
+            WARNING_BG=0xfffdf3e3; WARNING_LINE=0xffebe1c9;
+            SUCCESS_BG=0xffe6f2ec;
+        }
+    }
+
     final Context context;
     Ui(Context context){this.context=context;}
     int dp(float value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
@@ -38,13 +77,20 @@ final class Ui {
      * feel survives while the numbers on screen finally match the numbers in code.
      */
     static float ramp(int size){
-        if(size<=11) return 11f;
-        if(size<=13) return 12f;
-        if(size<=15) return 14f;
-        if(size<=18) return 16f;
-        if(size<=22) return 20f;
-        if(size<=27) return 24f;
-        return 28f;
+        float base;
+        if(size<=11) base=11f;
+        else if(size<=13) base=12f;
+        else if(size<=15) base=14f;
+        else if(size<=18) base=16f;
+        else if(size<=22) base=20f;
+        else if(size<=27) base=24f;
+        else base=28f;
+        float scale=prefs==null?1f:prefs.fontScale();
+        // "Follow system" reads the system font scale so the app matches the OS setting.
+        if(prefs!=null&&prefs.fontIndex()==0){
+            scale=Math.max(0.85f,Math.min(1.3f,android.content.res.Resources.getSystem().getConfiguration().fontScale));
+        }
+        return Math.round(base*scale*10)/10f;
     }
 
     TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(ramp(size));t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
@@ -85,7 +131,7 @@ final class Ui {
      */
     MaterialButton outlineButton(String label,String icon,View.OnClickListener click){
         MaterialButton b=button(label,icon,false,click);
-        b.setBackgroundTintList(ColorStateList.valueOf(WHITE));
+        b.setBackgroundTintList(ColorStateList.valueOf(SURFACE));
         b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));
         b.setTextColor(INK);return b;
     }
@@ -140,7 +186,7 @@ final class Ui {
         MaterialButton b=button("",icon,accent,click);
         b.setPadding(0,0,0,0);b.setIconSize(dp(20));b.setIconPadding(0);b.setCornerRadius(dp(24));
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
-        if(accent)tone(b,ACCENT,WHITE);else{tone(b,WHITE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
+        if(accent)tone(b,ACCENT,WHITE);else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
         b.setContentDescription(label);return b;
     }
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
@@ -149,10 +195,10 @@ final class Ui {
         b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(23));b.setPadding(dp(14),0,dp(14),0);
         b.setIconSize(dp(16));b.setIconPadding(dp(6));
         if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
-        else{tone(b,WHITE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
+        else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
         b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(46)));return b;
     }
-    Drawable ripple(int color,int radius){return new RippleDrawable(ColorStateList.valueOf(0x15216653),shape(color,radius,0),shape(WHITE,radius,0));}
+    Drawable ripple(int color,int radius){return new RippleDrawable(ColorStateList.valueOf(0x15216653),shape(color,radius,0),shape(SURFACE,radius,0));}
 
     static final class UsageRing extends Drawable {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);private final double percent;private final int color;
@@ -208,7 +254,7 @@ final class Ui {
             float left=d(8)+d(11),right=getWidth()-d(8)-d(11);
             float fraction=count<=1?0f:index/(float)(count-1);
             float handleX=left+(right-left)*fraction;
-            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffe8eaed);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(dark?0xff2b333e:0xffe8eaed);
             canvas.drawRoundRect(left-d(4),midY-radius,right+d(4),midY+radius,radius,radius,paint);
             paint.setColor(ACCENT);
             if(handleX>left)canvas.drawRoundRect(left-d(4),midY-radius,handleX,midY+radius,radius,radius,paint);
@@ -216,13 +262,13 @@ final class Ui {
             for(int i=0;i<count;i++){
                 float x=stopX(i);
                 if(x>handleX-d(2)&&x<handleX+d(2))continue;
-                paint.setColor(x<handleX?0x8cffffff:0xffb7bec7);
+                paint.setColor(x<handleX?(dark?0x99ffffff:0x8cffffff):(dark?0xff5a6472:0xffb7bec7));
                 canvas.drawCircle(x,midY,d(2f),paint);
             }
             // Handle: white disc with a hairline ring so it reads against both the filled and empty track.
-            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffffffff);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(dark?0xffe6e9ef:0xffffffff);
             canvas.drawCircle(handleX,midY,d(11),paint);
-            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(d(1.5f));paint.setColor(0xffe3e6ea);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(d(1.5f));paint.setColor(dark?0xff11151a:0xffe3e6ea);
             canvas.drawCircle(handleX,midY,d(11),paint);
         }
     }
@@ -237,16 +283,16 @@ final class Ui {
         private final float radius,elevation,inset;
         CardBackground(float radius,float elevation,float inset){
             this.radius=radius;this.elevation=elevation;this.inset=inset;
-            fill.setStyle(Paint.Style.FILL);fill.setColor(0xffffffff);
-            stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeWidth(Math.max(1f,inset*0.07f));stroke.setColor(0xffd9dee6);
+            fill.setStyle(Paint.Style.FILL);fill.setColor(SURFACE);
+            stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeWidth(Math.max(1f,inset*0.07f));stroke.setColor(LINE);
         }
         @Override public void draw(Canvas canvas){
             Rect b=getBounds();
             RectF rect=new RectF(b.left+inset,b.top+inset,b.right-inset,b.bottom-inset);
             // Two passes: a tight dark edge for definition, then a wide soft halo for lift.
-            fill.setShadowLayer(elevation*0.55f,0,elevation*0.18f,0x33101828);
+            fill.setShadowLayer(elevation*0.55f,0,elevation*0.18f,dark?0x00000000:0x33101828);
             canvas.drawRoundRect(rect,radius,radius,fill);
-            fill.setShadowLayer(elevation*1.7f,0,elevation*0.6f,0x1f101828);
+            fill.setShadowLayer(elevation*1.7f,0,elevation*0.6f,dark?0x00000000:0x1f101828);
             canvas.drawRoundRect(rect,radius,radius,fill);
             fill.clearShadowLayer();
             canvas.drawRoundRect(rect,radius,radius,stroke);
@@ -322,6 +368,7 @@ final class Ui {
             case "clock"->"M12,3a9,9 0,1 0,0.01,0 M12,7V12L16,14";
             case "server"->"M4,3H20V10H4Z M4,14H20V21H4Z M7,6.5H7.1 M7,17.5H7.1 M15,6.5H17 M15,17.5H17";
             case "settings"->"M4,6H20 M4,12H20 M4,18H20 M8,3V9 M16,9V15 M10,15V21";
+            case "gear"->"M12,8a4,4 0,1 0,0.01,0 M19.4,15a1.6,1.6 0,0 0,0.3 1.8l0.1,0.1l-2.2,2.2l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,-0.3l-0.1,0.1a1.6,1.6 0,0 0,-1 1.5V21h-3.1v-0.2a1.6,1.6 0,0 0,-1,-1.5l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,0.3l-0.1,0.1L4.2,17l0.1,-0.1a1.6,1.6 0,0 0,0.3,-1.8l-0.1,-0.1a1.6,1.6 0,0 0,-1.5,-1H3v-3.1h0.2a1.6,1.6 0,0 0,1.5,-1l0.1,-0.1a1.6,1.6 0,0 0,-0.3,-1.8L4.2,7l2.2,-2.2l0.1,0.1a1.6,1.6 0,0 0,1.8,0.3l0.1,-0.1a1.6,1.6 0,0 0,1,-1.5V3h3.1v0.2a1.6,1.6 0,0 0,1,1.5l0.1,0.1a1.6,1.6 0,0 0,1.8,-0.3L19.8,7l-0.1,0.1a1.6,1.6 0,0 0,-0.3,1.8l0.1,0.1a1.6,1.6 0,0 0,1.5,1H21v3.1h-0.2a1.6,1.6 0,0 0,-1.4,1Z";
             default->"M12,3L21,12L12,21L3,12Z";
         });paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.65f);}
         @Override public void draw(Canvas canvas){canvas.save();Rect b=getBounds();canvas.translate(b.left,b.top);canvas.scale(b.width()/24f,b.height()/24f);paint.setColor(color);canvas.drawPath(path,paint);canvas.restore();}
