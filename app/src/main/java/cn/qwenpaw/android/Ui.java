@@ -25,7 +25,12 @@ final class Ui {
     int dp(float value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
     LinearLayout column(){LinearLayout v=new LinearLayout(context);v.setOrientation(LinearLayout.VERTICAL);return v;}
     LinearLayout row(){LinearLayout v=new LinearLayout(context);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
-    TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(size*0.9f);t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
+    /** Captions and timestamps were rendering at 9.9sp, below the 11sp floor for readable text. */
+    /** Motion tokens: screens swap in place, so they must share one duration and one curve. */
+    static final int DUR_PAGE=190;
+    static final float EASE_PAGE_DECEL=1.6f;
+    private static final float MIN_TEXT_SP=11f;
+    TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(Math.max(MIN_TEXT_SP,size*0.9f));t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
     TextView heading(String s,int size){TextView t=text(s,size,INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
     GradientDrawable shape(int color,int radius,int border){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(border!=0)d.setStroke(dp(1),border);return d;}
     /** Rounded on top only: for panels that sit flush against the bottom edge of the screen. */

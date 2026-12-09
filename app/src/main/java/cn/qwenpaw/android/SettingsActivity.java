@@ -126,7 +126,7 @@ public final class SettingsActivity extends AppCompatActivity {
     /** Segmented page switch: neutral fill when selected, never a large saturated block. */
     private MaterialButton segment(String label,boolean selected){
         MaterialButton b=ui.button(label,null,false,v->{});
-        b.setTextSize(12.5f);b.setCornerRadius(ui.dp(14));
+        b.setTextSize(12);b.setCornerRadius(ui.dp(14));
         if(selected){ui.tone(b,Ui.TINT,Ui.ACCENT);b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
         else{ui.tone(b,Ui.WHITE,Ui.MUTED);b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
         return b;
@@ -144,7 +144,8 @@ public final class SettingsActivity extends AppCompatActivity {
     private void change(String path,String v){String original=RuntimeConfig.display(RuntimeConfig.get(config,path));if(original.equals(v))edits.remove(path);else edits.put(path,v);}
 
     private void runtime(){
-        HorizontalScrollView tabs=new HorizontalScrollView(this);tabs.setHorizontalScrollBarEnabled(false);tabs.setClipToPadding(false);tabs.setPadding(0,0,ui.dp(14),0);LinearLayout row=ui.row();String[] names={"ReAct 智能体","LLM 自动重试","上下文管理","工具审批模式"};for(int i=0;i<names.length;i++){final int selected=i;MaterialButton tab=segment(names[i],section==i);tab.setOnClickListener(v->{section=selected;render();});LinearLayout.LayoutParams tabParams=new LinearLayout.LayoutParams(-2,ui.dp(42));if(i>0)tabParams.leftMargin=ui.dp(8);row.addView(tab,tabParams);}tabs.addView(row);body.addView(tabs);tabs.post(()->tabs.scrollTo(Math.max(0,row.getChildAt(section).getLeft()-ui.dp(30)),0));
+        // Four tabs never fit at once; without an edge fade the last one looks chopped off.
+        HorizontalScrollView tabs=new FadeScrollView(this,Ui.BG,ui.dp(30));tabs.setClipToPadding(false);tabs.setPadding(0,0,ui.dp(14),0);LinearLayout row=ui.row();String[] names={"ReAct 智能体","LLM 自动重试","上下文管理","工具审批模式"};for(int i=0;i<names.length;i++){final int selected=i;MaterialButton tab=segment(names[i],section==i);tab.setOnClickListener(v->{section=selected;render();});LinearLayout.LayoutParams tabParams=new LinearLayout.LayoutParams(-2,ui.dp(42));if(i>0)tabParams.leftMargin=ui.dp(8);row.addView(tab,tabParams);}tabs.addView(row);body.addView(tabs);tabs.post(()->tabs.scrollTo(Math.max(0,row.getChildAt(section).getLeft()-ui.dp(30)),0));
         LinearLayout box=card(body,names[section]);
         if(section==0){reactExtras(box);fields(box,0,4);note(box,ac("memoryManagerBackendRestartWarning"),false);}
         if(section==1){fields(box,4,8);}

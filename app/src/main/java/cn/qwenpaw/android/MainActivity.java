@@ -157,8 +157,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(nextTransition!=0){
             int offset=nextTransition*dp(26);nextTransition=0;
             drawer.setAlpha(0f);drawer.setTranslationX(offset);
-            drawer.animate().alpha(1f).translationX(0f).setDuration(190)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+            drawer.animate().alpha(1f).translationX(0f).setDuration(Ui.DUR_PAGE)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(Ui.EASE_PAGE_DECEL)).start();
         }
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int left=insets.getSystemWindowInsetLeft(),right=insets.getSystemWindowInsetRight();
@@ -361,7 +361,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         top.addView(design.circleButton("搜索对话","search",false,v->toggleHomeSearch()));
         LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(48),dp(48));plusParams.leftMargin=dp(8);
         top.addView(design.circleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
-        HorizontalScrollView pills=new HorizontalScrollView(this);pills.setHorizontalScrollBarEnabled(false);pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeWorkspacePill=design.pill("智能体 · "+agentName(),"folder",false,v->agents());selectors.addView(homeWorkspacePill);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));LinearLayout.LayoutParams allParams=new LinearLayout.LayoutParams(-2,dp(48));allParams.leftMargin=dp(8);selectors.addView(homeAllPill,allParams);
@@ -1059,7 +1059,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void commands(){
         hideKeyboard();LinearLayout box=column();box.setFocusableInTouchMode(true);
         EditText search=field("搜索命令、技能或说明","");box.addView(search);design.gap(box,8);
-        HorizontalScrollView tabs=new HorizontalScrollView(this);tabs.setHorizontalScrollBarEnabled(false);LinearLayout categories=row();tabs.addView(categories);box.addView(tabs);
+        HorizontalScrollView tabs=new FadeScrollView(this,Ui.BG,dp(30));LinearLayout categories=row();tabs.addView(categories);box.addView(tabs);
         String[] filter={"全部"};ArrayList<MaterialButton> tabButtons=new ArrayList<>();
         TextView summary=text("",11,MUTED);summary.setPadding(dp(4),dp(8),0,dp(8));box.addView(summary);
         ListView view=panelList();view.setVerticalScrollBarEnabled(true);view.setContentDescription("命令列表");box.addView(view,new LinearLayout.LayoutParams(-1,0,1));
