@@ -42,9 +42,11 @@ public final class ModelPoolActivity extends ManagementActivity {
     @Override protected void onAgentChanged(){show();load(0);}
 
     private void load(int offset){
+        // 池子可能有几百个模型，本地只拿到一页；搜索必须交给服务端，否则搜不到后面的模型。
         String base="/models/"+ApiClient.enc(provider)+"/pool";
+        String search=query.isEmpty()?"":"&search="+ApiClient.enc(query);
         task(offset==0?"正在读取模型池…":"正在加载更多…",api->{
-            JSONObject page=object(api.call("GET",base+"?tab=all&limit="+PAGE+"&offset="+offset,null));
+            JSONObject page=object(api.call("GET",base+"?tab=all&limit="+PAGE+"&offset="+offset+search,null));
             // The paged cards carry no selection flag, and the server caps limit at 100,
             // so the enabled set is collected page by page.
             JSONArray enabled=new JSONArray();
@@ -103,8 +105,16 @@ public final class ModelPoolActivity extends ManagementActivity {
             "当前选中的 "+selected.size()+" 个模型都会从可用池移除。",()->selectAll(false))));
         card.addView(bulk);
 
-        searchField(body,"搜索模型名称或 ID",query).addTextChangedListener(new android.text.TextWatcher(){
-            public void onTextChanged(CharSequence s,int a,int b,int c){query=s.toString().trim();render();}
+        android.widget.EditText search=searchField(body,"搜索模型名称或 ID",query);
+        android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable[] pending={null};
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void onTextChanged(CharSequence s,int a,int b,int c){
+                query=s.toString().trim();
+                if(pending[0]!=null) handler.removeCallbacks(pending[0]);
+                pending[0]=()->{if(!busy)load(0);};
+                handler.postDelayed(pending[0],350);
+            }
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void afterTextChanged(android.text.Editable s){}
         });
@@ -121,15 +131,12 @@ public final class ModelPoolActivity extends ManagementActivity {
     private void render(){
         if(list==null) return;
         list.removeAllViews();
-        String q=query.toLowerCase(java.util.Locale.ROOT);
         int shown=0;
-        for(int i=0;i<models.length();i++){
-            JSONObject m=Json.object(models.opt(i));
-            if(!q.isEmpty()&&!(Json.str(m,"name")+" "+Json.str(m,"id")).toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
-            row(m);shown++;
-        }
+        for(int i=0;i<models.length();i++){row(Json.object(models.opt(i)));shown++;}
         if(shown==0){
-            TextView empty=ui.text(models.length()==0?"这个服务商还没有模型，先「发现模型」同步一次。":"没有匹配的模型。",13,Ui.MUTED);
+            TextView empty=ui.text(models.length()==0
+                ?(query.isEmpty()?"这个服务商还没有模型，先「发现模型」同步一次。":"没有匹配的模型。")
+                :"没有匹配的模型。",13,Ui.MUTED);
             ui.padding(empty,8,20);list.addView(empty);
         }
     }
@@ -181,6 +188,8 @@ public final class ModelPoolActivity extends ManagementActivity {
         return switch(status==null?"":status){
             case "unavailable"->"不可用";case "degraded"->"不稳定";
             case "available","verified"->"可用";case "unverified"->"未验证";
+            case "permission_denied"->"无权限";case "not_found"->"不存在";
+            case "unknown"->"未知";
             default->status;
         };
     }
@@ -188,10 +197,13 @@ public final class ModelPoolActivity extends ManagementActivity {
     private void more(JSONObject m,boolean on){
         String id=Json.str(m,"id");
         LinearLayout box=ui.column();ui.padding(box,20,8);
+        androidx.appcompat.app.AlertDialog sheet=new MaterialAlertDialogBuilder(this)
+            .setTitle("模型操作").setView(box).setNegativeButton("关闭",null).create();
+
         TextView name=ui.text(Json.str(m,"name",id),14,Ui.INK);name.setTypeface(Typeface.MONOSPACE);
         box.addView(name);ui.gap(box,10);
         boolean active=id.equals(activeModel)&&provider.equals(activeProvider);
-        box.addView(ui.outlineButton(active?"当前默认模型":"设为默认模型",null,v->useAsCurrent(id)),
+        box.addView(ui.outlineButton(active?"当前默认模型":"设为默认模型",null,v->{sheet.dismiss();useAsCurrent(id);}),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
         box.addView(ui.outlineButton("测试这个模型",null,v->testModel(id)),
@@ -203,23 +215,15 @@ public final class ModelPoolActivity extends ManagementActivity {
         box.addView(ui.outlineButton("探测多模态能力",null,v->probe(id)),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
-        box.addView(ui.outlineButton("隐藏（从列表移除，稍后可恢复）",null,v->setHidden(id,true)),
+        box.addView(ui.outlineButton("隐藏（从列表移除，稍后可恢复）",null,v->{sheet.dismiss();setHidden(id,true);}),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
-        box.addView(ui.outlineButton("删除这个模型部署",null,v->confirm("删除模型部署？",
-            "「"+id+"」会从该服务商移除，可用池也会同步更新。",()->remove(id))),
+        box.addView(ui.outlineButton("删除这个模型部署",null,v->{sheet.dismiss();confirm("删除模型部署？",
+            "「"+id+"」会从该服务商移除，可用池也会同步更新。",()->remove(id));}),
             new LinearLayout.LayoutParams(-1,-2));
-        new MaterialAlertDialogBuilder(this)
-            .setTitle("模型操作")
-            .setView(box)
-            .setNegativeButton("关闭",null)
-            .show();
+        sheet.show();
     }
 
-    /**
-     * Per-model overrides. The server treats every field as optional, so this sends only what the
-     * user can set here and leaves thinking control / generate kwargs to the desktop console.
-     */
     /** Writes the agent-scoped selection the chat composer reads, so both entry points agree. */
     private void useAsCurrent(String modelId){
         JSONObject body=Json.obj("provider_id",provider,"model",modelId,"model_type","chat",
@@ -234,11 +238,15 @@ public final class ModelPoolActivity extends ManagementActivity {
             r->notice("模型测试",ModelsActivity.describeTest(r)));
     }
 
+    /**
+     * Per-model overrides. Every field is optional server-side, so this sends only what this screen
+     * can set and leaves thinking control / generate kwargs to the desktop console.
+     */
     private void editConfig(JSONObject m){
         String id=Json.str(m,"id");
         LinearLayout form=ui.column();ui.padding(form,20,8);
 
-        TextView label=ui.text("上下文上限（tokens，留空表示自动）",12,Ui.MUTED);form.addView(label);ui.gap(form,6);
+        form.addView(ui.text("上下文上限（tokens，留空表示自动）",12,Ui.MUTED));ui.gap(form,6);
         android.widget.EditText limit=new android.widget.EditText(this);
         limit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         int configured=m.optInt("max_input_length_configured",0);
@@ -254,7 +262,6 @@ public final class ModelPoolActivity extends ManagementActivity {
             android.widget.CheckBox c=new android.widget.CheckBox(this);
             c.setText(names[i]);c.setTextSize(13);c.setTextColor(Ui.INK);
             c.setChecked(m.optBoolean(keys[i],false));
-            // null means "not declared"; the checkbox writes an explicit value either way.
             boxes[i]=c;form.addView(c);
         }
 

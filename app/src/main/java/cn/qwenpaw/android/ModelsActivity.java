@@ -280,8 +280,17 @@ public final class ModelsActivity extends ManagementActivity {
     }
 
     private void discover(String id){
-        task("正在发现模型…",api->api.call("POST","/models/"+ApiClient.enc(id)+"/discover?save=true",null),
-            r->{toast("已同步模型列表");load();});
+        task("正在发现模型…",api->object(api.call("POST","/models/"+ApiClient.enc(id)+"/discover?save=true",null)),
+            r->{
+                // 服务端即使连不上上游也返回 200，只有 success=false 才代表这次没同步到东西。
+                if(!r.optBoolean("success",false)){
+                    notice("发现模型失败",Json.str(r,"message","服务端没有说明原因。"));
+                    return;
+                }
+                String done="已同步 "+r.optInt("discovered_count",0)+" 个模型";
+                if(r.optBoolean("used_static_fallback",false)) done+="（用的是内置兜底清单）";
+                toast(done);load();
+            });
     }
 
     private void remove(String id){
