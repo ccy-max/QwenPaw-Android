@@ -192,7 +192,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         content.addView(sideItem("MCP","link",false,()->openPage("mcp",new Intent(this,McpActivity.class))));
         content.addView(sideItem("检查点","history",false,()->openPage("checkpoints",new Intent(this,CheckpointsActivity.class))));
         content.addView(sideItem("Git","branch",false,()->openPage("git",new Intent(this,GitActivity.class))));
-        content.addView(sideItem("设置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
+        content.addView(sideItem("运行配置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
         content.addView(sideItem("账户","server",false,this::accounts));
         
         TextView version=text("QwenPaw Android · v"+updater.version(),11,MUTED);version.setPadding(dp(8),dp(8),0,dp(4));content.addView(version);
