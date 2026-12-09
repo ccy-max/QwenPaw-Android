@@ -181,6 +181,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         panel.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
         panel.addView(sideItem("工具","tool",false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
         panel.addView(sideItem("插件管理","plug",false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));
+        panel.addView(sideItem("定时任务","clock",false,()->openPage("cron",new Intent(this,CronActivity.class))));
         panel.addView(sideItem("设置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
         panel.addView(sideItem("账户","server",false,this::accounts));
         View spacer=new View(this);panel.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
@@ -197,7 +198,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void closeDrawer(){if(drawer!=null&&drawerPanel!=null)drawer.closeDrawer(drawerPanel);}
     private Spinner spinner(String[] values,int selected){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values){
         @Override public View getView(int position,View convert,ViewGroup parent){TextView t=design.heading(getItem(position),14);t.setPadding(dp(10),0,0,0);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
-    };a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setSelection(selected);return s;}
+    };a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setPopupBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.WHITE));s.setSelection(selected);return s;}
     private String loginStatus(){return !c.loginStatus.isEmpty()?c.loginStatus:c.loggedIn?"":c.status;}
     /** target is the saved account to sign in again or edit; empty adds a new account. */
     private void showLogin(String target){
@@ -1167,6 +1168,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         items.add(new MoreItem("工具","tool",true,false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
         items.add(new MoreItem("技能池管理","folder",true,false,()->openPage("skill-pool",new Intent(this,SkillsActivity.class).putExtra("pool",true))));
         items.add(new MoreItem("插件管理","plug",true,false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));
+        items.add(new MoreItem("定时任务","clock",true,false,()->openPage("cron",new Intent(this,CronActivity.class))));
         items.add(new MoreItem("账号与连接"));
         items.add(new MoreItem("个人中心","paw",true,false,()->openPage("account",new Intent(this,AccountActivity.class))));
         items.add(new MoreItem("切换账户","server",true,false,this::accounts));

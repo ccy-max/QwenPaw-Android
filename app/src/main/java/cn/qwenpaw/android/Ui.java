@@ -31,6 +31,19 @@ final class Ui {
     static final float EASE_PAGE_DECEL=1.6f;
     private static final float MIN_TEXT_SP=11f;
     TextView text(String s,int size,int color){TextView t=new TextView(context);t.setText(s);t.setTextSize(Math.max(MIN_TEXT_SP,size*0.9f));t.setTextColor(color);t.setIncludeFontPadding(false);t.setFontFeatureSettings("kern");return t;}
+    /**
+     * Dropdown rows for a Spinner. The platform item is 16sp with tall insets, which reads as a
+     * different app next to our 11-14sp text; the closed field still uses the caller's getView.
+     */
+    ArrayAdapter<String> menuAdapter(java.util.List<String> items){
+        return new ArrayAdapter<String>(context,android.R.layout.simple_spinner_item,items){
+            @Override public View getDropDownView(int position,View convert,ViewGroup parent){
+                TextView t=new TextView(getContext());t.setText(getItem(position));t.setTextSize(14);
+                t.setTextColor(INK);t.setIncludeFontPadding(false);
+                t.setPadding(dp(16),dp(13),dp(16),dp(13));return t;
+            }
+        };
+    }
     TextView heading(String s,int size){TextView t=text(s,size,INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
     GradientDrawable shape(int color,int radius,int border){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(border!=0)d.setStroke(dp(1),border);return d;}
     /** Rounded on top only: for panels that sit flush against the bottom edge of the screen. */

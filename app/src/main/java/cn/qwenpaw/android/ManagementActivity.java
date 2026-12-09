@@ -84,7 +84,7 @@ abstract class ManagementActivity extends AppCompatActivity {
         ui.padding(e,12,12);e.setBackground(ui.shape(Ui.WHITE,12,Ui.LINE));
         parent.addView(e,new LinearLayout.LayoutParams(-1,-2));ui.gap(parent,12);return e;
     }
-    protected Spinner select(LinearLayout parent,String label,List<String> options,int index){text(parent,label);Spinner s=new Spinner(this);s.setContentDescription(label);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,options);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setSelection(Math.max(0,index));parent.addView(s,new LinearLayout.LayoutParams(-1,ui.dp(48)));return s;}
+    protected Spinner select(LinearLayout parent,String label,List<String> options,int index){text(parent,label);Spinner s=new Spinner(this);s.setContentDescription(label);ArrayAdapter<String> a=ui.menuAdapter(options);s.setAdapter(a);s.setPopupBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.WHITE));s.setSelection(Math.max(0,index));parent.addView(s,new LinearLayout.LayoutParams(-1,ui.dp(48)));return s;}
     protected CheckBox check(LinearLayout parent,String label,boolean value){CheckBox b=new CheckBox(this);b.setText(label);b.setTextColor(Ui.INK);b.setChecked(value);parent.addView(b);return b;}
     protected void action(LinearLayout parent,String label,Runnable click){parent.addView(ui.button(label,null,false,v->{if(!busy)click.run();}),new LinearLayout.LayoutParams(-1,-2));}
     /**
