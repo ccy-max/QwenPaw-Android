@@ -57,6 +57,8 @@ final class Ui {
             WARNING_BG=0xfffdf3e3; WARNING_LINE=0xffebe1c9;
             SUCCESS_BG=0xffe6f2ec;
         }
+        // MainActivity's short aliases are used in 120+ places and by other views; keep them live.
+        MainActivity.syncTokens();
     }
 
     final Context context;
@@ -111,8 +113,13 @@ final class Ui {
     GradientDrawable shape(int color,int radius,int border){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(border!=0)d.setStroke(dp(1),border);return d;}
     /** Rounded on top only: for panels that sit flush against the bottom edge of the screen. */
     GradientDrawable shapeTop(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);float r=dp(radius);d.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});return d;}
-    void gap(LinearLayout parent,int height){parent.addView(new View(context),new LinearLayout.LayoutParams(1,dp(height)));}
-    void padding(View v,int h,int vertical){v.setPadding(dp(h),dp(vertical),dp(h),dp(vertical));}
+    /**
+     * Spacing scale, separate from dp() on purpose: "compact" tightens gutters and card padding
+     * but must never shrink 44/48dp touch targets or icon sizes.
+     */
+    float spacing(float value){return prefs!=null&&prefs.dense()?value*0.75f:value;}
+    void gap(LinearLayout parent,int height){parent.addView(new View(context),new LinearLayout.LayoutParams(1,dp(spacing(height))));}
+    void padding(View v,int h,int vertical){v.setPadding(dp(spacing(h)),dp(spacing(vertical)),dp(spacing(h)),dp(spacing(vertical)));}
     ImageView icon(String name,int color,int size){ImageView v=new ImageView(context);v.setImageDrawable(new Glyph(name,color));v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);v.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size)));return v;}
     /**
      * Compact pill for a row header: 34dp painted inside a 48dp touch target, same trick as the

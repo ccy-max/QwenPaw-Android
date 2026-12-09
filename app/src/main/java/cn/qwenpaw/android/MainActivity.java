@@ -32,7 +32,10 @@ import java.util.function.Consumer;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity implements ChatController.Listener {
-    public static final int INK=Ui.INK,MUTED=Ui.MUTED,ACCENT=Ui.ACCENT,BG=Ui.BG;
+    // Mirrors of Ui tokens kept for readability at call sites. NOT final: a theme/accent switch
+    // refreshes them through syncTokens(), otherwise javac would inline the light values forever.
+    public static int INK=Ui.INK,MUTED=Ui.MUTED,ACCENT=Ui.ACCENT,BG=Ui.BG;
+    static void syncTokens(){INK=Ui.INK;MUTED=Ui.MUTED;ACCENT=Ui.ACCENT;BG=Ui.BG;}
     Ui design;
     private static final int PICK=10,SAVE=11;
     private ChatController c;
@@ -225,7 +228,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         return body;
     }
     private View sideItem(String label,String icon,boolean active,Runnable action){
-        LinearLayout item=row();item.setPadding(dp(10),0,dp(10),0);item.setBackground(design.ripple(active?Ui.TINT:Color.TRANSPARENT,14));item.setMinimumHeight(dp(48));
+        LinearLayout item=row();int hpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);item.setPadding(hpad,0,hpad,0);item.setBackground(design.ripple(active?Ui.TINT:Color.TRANSPARENT,14));item.setMinimumHeight(dp(48));
         item.addView(design.icon(icon,active?ACCENT:MUTED,19));TextView text=design.heading(label,14);text.setTextColor(active?ACCENT:INK);text.setPadding(dp(12),0,0,0);item.addView(text,new LinearLayout.LayoutParams(0,-2,1));
 
         item.setOnClickListener(v->{closeDrawer();action.run();});item.setContentDescription(label);return item;
@@ -620,7 +623,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(entry.isHint()){TextView empty=text(entry.hint,11,MUTED);empty.setPadding(dp(30),dp(2),dp(4),dp(10));return empty;}
             JSONObject chat=entry.chat;boolean running=Json.str(chat,"status").equals("running");
             boolean current=c.chat!=null&&Json.str(c.chat,"id").equals(Json.str(chat,"id"));
-            LinearLayout item=row();item.setPadding(dp(4),dp(10),dp(4),dp(10));item.setBackground(design.ripple(BG,12));
+            LinearLayout item=row();int vpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);item.setPadding(dp(4),vpad,dp(4),vpad);item.setBackground(design.ripple(BG,12));
             LinearLayout words=column();LinearLayout first=row();
             TextView name=design.heading(Json.str(chat,"name","New Chat"),14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
             if(chat.optBoolean("pinned")){

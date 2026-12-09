@@ -30,3 +30,6 @@ AGENTS.md
 
 # 本地设计稿：记录了内网地址与调试过程，不随代码发布。
 docs/UI-*-PLAN*.md
+
+# 视觉审查记录：含内网调试地址，不随代码发布
+docs/VISUAL-REVIEW-*.md

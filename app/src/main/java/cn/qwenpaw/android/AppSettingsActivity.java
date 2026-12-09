@@ -26,6 +26,9 @@ public final class AppSettingsActivity extends AppCompatActivity {
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
         ui=new Ui(this);app=(PawApplication)getApplication();prefs=app.appPrefs;
+        // restart() recreates this Activity after a preference change; refresh the in-memory
+        // tokens here too, otherwise Ui.ACCENT keeps the previous accent until full process death.
+        prefs.reload();Ui.applyTheme();
         LinearLayout root=ui.column();root.setBackgroundColor(Ui.BG);
         root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());return insets;});
         root.requestApplyInsets();
@@ -136,7 +139,21 @@ public final class AppSettingsActivity extends AppCompatActivity {
     }
     private void hint(String text,int size){TextView t=ui.text(text,size,Ui.MUTED);t.setPadding(ui.dp(14),ui.dp(6),ui.dp(14),ui.dp(2));card.addView(t);}
 
-    private void restart(){Intent intent=new Intent(this,AppSettingsActivity.class);intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(intent);overridePendingTransition(android.R.anim.fade_in,android.R.anim.fade_out);finish();}
+    /**
+     * Appearance changes must repaint screens already on the back stack. Clearing the task and
+     * relaunching MainActivity rebuilds its views with the fresh Ui tokens, then re-enters here.
+     */
+    private void restart(){
+        app.applyThemeMode();Ui.applyTheme();
+        Intent intent=new Intent(this,MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(intent);
+        Intent again=new Intent(this,AppSettingsActivity.class);
+        again.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(again);
+        overridePendingTransition(android.R.anim.fade_in,android.R.anim.fade_out);
+        finish();
+    }
 
     private long cacheSize(){long total=0;for(File dir:new File[]{new File(getCacheDir(),"previews"),new File(getCacheDir(),"attachments")})total+=size(dir);return total;}
     private static long size(File f){if(f==null||!f.exists())return 0;if(f.isFile())return f.length();long sum=0;File[] kids=f.listFiles();if(kids!=null)for(File k:kids)sum+=size(k);return sum;}

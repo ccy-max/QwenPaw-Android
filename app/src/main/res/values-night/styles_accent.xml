@@ -1,0 +1,30 @@
+<resources>
+    <!-- Dark accent overlays: keep the dark surfaces from AppTheme.Dark, swap only primary. -->
+    <style name="AppTheme.AccentCyan" parent="AppTheme">
+        <item name="colorPrimary">#22D3EE</item>
+        <item name="colorPrimaryContainer">#164E63</item><item name="colorOnPrimaryContainer">#A5F3FC</item>
+        <item name="android:colorAccent">#22D3EE</item>
+        <item name="materialAlertDialogTheme">@style/PawDialog.AccentCyan</item>
+    </style>
+    <style name="AppTheme.AccentPurple" parent="AppTheme">
+        <item name="colorPrimary">#A78BFA</item>
+        <item name="colorPrimaryContainer">#4C1D95</item><item name="colorOnPrimaryContainer">#DDD6FE</item>
+        <item name="android:colorAccent">#A78BFA</item>
+        <item name="materialAlertDialogTheme">@style/PawDialog.AccentPurple</item>
+    </style>
+    <style name="AppTheme.AccentOrange" parent="AppTheme">
+        <item name="colorPrimary">#FB923C</item>
+        <item name="colorPrimaryContainer">#7C2D12</item><item name="colorOnPrimaryContainer">#FED7AA</item>
+        <item name="android:colorAccent">#FB923C</item>
+        <item name="materialAlertDialogTheme">@style/PawDialog.AccentOrange</item>
+    </style>
+    <style name="PawDialog.AccentCyan" parent="PawDialog.Dark">
+        <item name="colorPrimary">#22D3EE</item><item name="android:colorAccent">#22D3EE</item>
+    </style>
+    <style name="PawDialog.AccentPurple" parent="PawDialog.Dark">
+        <item name="colorPrimary">#A78BFA</item><item name="android:colorAccent">#A78BFA</item>
+    </style>
+    <style name="PawDialog.AccentOrange" parent="PawDialog.Dark">
+        <item name="colorPrimary">#FB923C</item><item name="android:colorAccent">#FB923C</item>
+    </style>
+</resources>

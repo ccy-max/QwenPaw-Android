@@ -1,5 +1,7 @@
 package cn.qwenpaw.android;
 import android.app.Application;
+import android.app.Activity;
+import android.os.Bundle;
 import androidx.appcompat.app.AppCompatDelegate;
 import java.io.File;
 import java.io.IOException;
@@ -23,6 +25,22 @@ public final class PawApplication extends Application {
         appPrefs=new AppPrefs(this);
         Ui.bind(appPrefs);
         applyThemeMode();
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks(){
+            public void onActivityCreated(Activity activity,Bundle state){
+                // Manifest fixes @style/AppTheme before onCreate; override with the accent-flavoured
+                // theme here so switches, dialogs and Material buttons follow the chosen colour.
+                int accent=appPrefs.accentIndex();
+                int theme=accent==1?R.style.AppTheme_AccentCyan:accent==2?R.style.AppTheme_AccentPurple
+                    :accent==3?R.style.AppTheme_AccentOrange:0;
+                if(theme!=0)activity.setTheme(theme);
+            }
+            public void onActivityStarted(Activity a){}
+            public void onActivityResumed(Activity a){}
+            public void onActivityPaused(Activity a){}
+            public void onActivityStopped(Activity a){}
+            public void onActivitySaveInstanceState(Activity a,Bundle b){}
+            public void onActivityDestroyed(Activity a){}
+        });
         Thread.UncaughtExceptionHandler previous=Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread,error)->{
             if(chat!=null)try{markCrash();}catch(Throwable ignored){}
