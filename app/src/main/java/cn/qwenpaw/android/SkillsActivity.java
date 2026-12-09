@@ -36,7 +36,7 @@ public final class SkillsActivity extends ManagementActivity {
     private void showList(){
         editing=false;if(agentSelector!=null)agentSelector.setEnabled(true);body.removeAllViews();
         LinearLayout intro=card(body);intro.addView(ui.heading(pool?"集中管理，按需分发":"让智能体掌握更多能力",20));ui.gap(intro,8);text(intro,pool?"维护当前账号的技能池，选择智能体分发；支持配置、更新和自动同步，技能正文只读预览。":"技能仅作用于当前选中的智能体。启用后可在对话中使用，技能正文只读预览。");
-        EditText search=field(body,"搜索技能名称或描述",query,false);
+        EditText search=searchField(body,"搜索技能名称或描述",query);
         LinearLayout filters=ui.row();Spinner state=compactSpinner(filters,pool?List.of("全部","内置","自定义","外部","自动同步"):List.of("全部","已启用","未启用","预加载"),filter);
         TreeSet<String> tags=new TreeSet<>();for(int i=0;i<skills.length();i++){JSONArray a=Json.array(Json.object(skills.opt(i)).opt("tags"));for(int j=0;j<a.length();j++)tags.add(a.optString(j));}ArrayList<String> tagOptions=new ArrayList<>(List.of("全部标签"));tagOptions.addAll(tags);if(!tagOptions.contains(tag))tag="全部标签";Spinner tagSelect=compactSpinner(filters,tagOptions,tag);body.addView(filters);
         state.setContentDescription("技能状态筛选");tagSelect.setContentDescription("技能标签筛选");

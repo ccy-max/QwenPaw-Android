@@ -25,7 +25,7 @@ public final class ToolsActivity extends ManagementActivity {
     private void load(){task("正在读取工具…",api->array(api.call("GET","/tools",null)),data->{tools=data;showList();});}
     private void showList(){
         editing=false;fields.clear();schemas.clear();initial=null;if(agentSelector!=null)agentSelector.setEnabled(true);body.removeAllViews();LinearLayout intro=card(body);intro.addView(ui.heading("选择智能体可使用的工具",20));ui.gap(intro,8);text(intro,"启用工具、配置服务以及调整执行方式。配置会保存到所选智能体。");
-        EditText search=field(body,"搜索工具名称或描述",query,false);LinearLayout actions=ui.row();actions.addView(ui.button("全部启用",null,false,v->batch(true)),new LinearLayout.LayoutParams(0,-2,1));actions.addView(ui.button("全部禁用",null,false,v->confirm("全部禁用？","将禁用当前智能体的全部工具。",()->batch(false))),new LinearLayout.LayoutParams(0,-2,1));body.addView(actions);list=ui.column();body.addView(list);renderList();
+        EditText search=searchField(body,"搜索工具名称或描述",query);LinearLayout actions=ui.row();actions.addView(ui.button("全部启用",null,false,v->batch(true)),new LinearLayout.LayoutParams(0,-2,1));actions.addView(ui.button("全部禁用",null,false,v->confirm("全部禁用？","将禁用当前智能体的全部工具。",()->batch(false))),new LinearLayout.LayoutParams(0,-2,1));body.addView(actions);list=ui.column();body.addView(list);renderList();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
     }
     private void renderList(){if(editing||list==null)return;list.removeAllViews();String q=query.trim().toLowerCase(Locale.ROOT);int count=0;
