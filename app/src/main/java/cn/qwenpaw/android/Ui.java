@@ -162,6 +162,19 @@ final class Ui {
         if(icon!=null){b.setIcon(new Glyph(icon,filled?WHITE:INK));b.setIconSize(dp(18));b.setIconPadding(dp(6));b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);}
         b.setOnClickListener(click);return b;
     }
+    /** Pick black or white text on the accent so the label stays WCAG AA legible. */
+    static int onAccent(){
+        return relativeLuminance(ACCENT)>0.22 ? 0xff11151a : 0xffffffff;
+    }
+    private static double relativeLuminance(int color){
+        double[] v=new double[3];
+        for(int i=0;i<3;i++){
+            double c=((color>>(16-8*i))&255)/255.0;
+            v[i]=c<=0.03928?c/12.92:Math.pow((c+0.055)/1.055,2.4);
+        }
+        return 0.2126*v[0]+0.7152*v[1]+0.0722*v[2];
+    }
+
     void tone(MaterialButton b,int background,int foreground){
         b.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{SOFT,background}));
         ColorStateList fg=new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffa6afa8,foreground});
@@ -204,7 +217,7 @@ final class Ui {
         MaterialButton b=button("",icon,accent,click);
         b.setPadding(0,0,0,0);b.setIconSize(dp(20));b.setIconPadding(0);b.setCornerRadius(dp(24));
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
-        if(accent)tone(b,ACCENT,WHITE);else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
+        if(accent)tone(b,ACCENT,onAccent());else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
         b.setContentDescription(label);return b;
     }
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
