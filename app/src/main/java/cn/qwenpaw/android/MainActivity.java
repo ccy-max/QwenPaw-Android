@@ -52,6 +52,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private View empty;
     private EditText input;
     private Button send,follow;
+    private View followHolder;
     private MaterialButton modelButton,loopButton,levelButton;
     private ImageView usageBadge;
     private Runnable panelRefresh;
@@ -294,9 +295,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         design.tone((MaterialButton)follow,Color.WHITE,MUTED);
         ((MaterialButton)follow).setStrokeWidth(dp(1));((MaterialButton)follow).setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));follow.setElevation(dp(3));
         // Floating over the transcript, centered just above the composer like the reference app.
-        FrameLayout.LayoutParams followParams=new FrameLayout.LayoutParams(dp(44),dp(44));
+        // 44dp is what the circle should look like; 48dp is what a finger needs. The wrapper takes
+        // the extra 2dp ring and forwards taps, so the button is unchanged visually.
+        FrameLayout holder=new FrameLayout(this);
+        holder.addView(follow,new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER));
+        holder.setContentDescription("回到最新");
+        holder.setOnClickListener(v->follow.performClick());
+        followHolder=holder;
+        FrameLayout.LayoutParams followParams=new FrameLayout.LayoutParams(dp(48),dp(48));
         followParams.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;followParams.bottomMargin=dp(14);
-        center.addView(follow,followParams);
+        center.addView(holder,followParams);
         // Soft fade behind the floating button so the transcript never shows through around it.
         View followFade=new View(this);
         final android.graphics.drawable.GradientDrawable fade=new android.graphics.drawable.GradientDrawable(
@@ -611,7 +619,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         boolean show=list.canScrollVertically(1)&&!c.autoFollow;
         // onScrolled fires for every pixel; rewriting visibility each time forced a full relayout of
         // the list container, and that pause was visible while the floating button appeared.
-        if(followShown!=show){followShown=show;follow.setVisibility(show?View.VISIBLE:View.GONE);}
+        if(followShown!=show){followShown=show;followHolder.setVisibility(show?View.VISIBLE:View.GONE);}
         if(c.autoFollow&&adapter!=null)adapter.followProcessDetails(list);
     }
     private void scrollBottom(){
