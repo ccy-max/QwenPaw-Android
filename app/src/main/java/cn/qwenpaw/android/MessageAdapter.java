@@ -102,7 +102,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     @Override public void onViewRecycled(Holder holder){
         destroyDiagrams(holder.box);holder.box.removeAllViews();
         // The prose view died with the children; a stale reference would be written to off-screen.
-        holder.streamId="";holder.streamSource="";holder.streamText=null;
+        holder.streamId="";holder.streamSource="";holder.streamPhase="";holder.streamText=null;
     }
     private void destroyDiagrams(ViewGroup group){for(int i=0;i<group.getChildCount();i++){View v=group.getChildAt(i);if(v instanceof DiagramView d)d.destroy();else if(v instanceof ViewGroup g)destroyDiagrams(g);}}
     @Override public void onBindViewHolder(Holder h,int position) {
@@ -115,7 +115,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             return;
         }
         destroyDiagrams(h.box);h.box.removeAllViews();
-        h.streamId="";h.streamText=null;h.streamSource="";proseCreated=null;
+        h.streamId="";h.streamText=null;h.streamSource="";h.streamPhase="";proseCreated=null;
         // Holders are recycled across every row kind, and the tail row pins height to 1px.
         // Without resetting here a file row could inherit that and collapse to a sliver.
         h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));
@@ -228,7 +228,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // is taken from the markdown builder instead of guessed from the child index: an author line
         // followed by a gap spacer meant the prose never sat at position 1.
         if(!user&&!r.done&&!r.interrupted&&!r.failed){
-            h.streamId=r.id;h.streamSource=r.text;h.streamText=proseCreated;
+            h.streamId=r.id;h.streamSource=r.text;h.streamPhase=r.outputPhase;h.streamText=proseCreated;
         }
     }
     /** True when the bound view can absorb one more delta without being torn down. */
@@ -252,6 +252,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         RecyclerView.ViewHolder holder=attached.findViewHolderForAdapterPosition(position);
         if(!(holder instanceof Holder h))return false;
         if(!h.streamId.equals(r.id)||h.streamText==null)return false;
+        // A phase change swaps the row header ("中间输出" label -> "正在回复"/"最终回复" badge),
+        // which no text-only patch can reproduce. Force a rebuild so the header stays correct.
+        if(!java.util.Objects.equals(h.streamPhase,r.outputPhase))return false;
         if(!streamCanUpdateInPlace(h,r))return false;
         patchStream(h,r);
         return true;
@@ -534,7 +537,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     static final class Holder extends RecyclerView.ViewHolder {
         final LinearLayout box;
         /** Streaming reuse slots: which row is bound and the prose view that can be updated in place. */
-        String streamId="";String streamSource="";TextView streamText;
+        String streamId="";String streamSource="";String streamPhase="";TextView streamText;
         Holder(LinearLayout box){super(box);this.box=box;}
     }
 

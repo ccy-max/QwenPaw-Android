@@ -58,4 +58,14 @@ public class StreamedTextTest {
     @Test public void tableAtStartIsDetected(){
         assertTrue(StreamedText.hasBlockStructure("| a | b |"));
     }
+
+    @Test public void intermediateOutputStaysPatchableAcrossTicks(){
+        // An intermediate (non-final) assistant text keeps its phase stable while it grows;
+        // every delta must be patchable in place, otherwise the block visibly blinks.
+        String prior="开关显示";
+        for(String delta:new String[]{"开关显示 checked","开关显示 checked=false","开关显示 checked=false，说明","开关显示 checked=false，说明实际情况"}){
+            assertTrue(StreamedText.canPatch("text","assistant",false,false,false,prior,delta));
+            prior=delta;
+        }
+    }
 }
