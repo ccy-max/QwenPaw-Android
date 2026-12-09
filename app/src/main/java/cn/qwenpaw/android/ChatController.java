@@ -18,6 +18,7 @@ public final class ChatController {
     private final Context context;
     private final android.content.SharedPreferences prefs;
     private final TokenVault vault;
+    private volatile AppPrefs appPrefs;
     private Listener listener;
     private Call stream;
     private final ChatTurn turn=new ChatTurn();
@@ -82,7 +83,8 @@ public final class ChatController {
     public ChatController(Context context) {
         this.context=context; prefs=context.getSharedPreferences("connection",0); vault=new TokenVault(context);
         PawApplication app=(PawApplication)context.getApplicationContext();
-        if(app!=null&&app.appPrefs!=null)autoFollow=app.appPrefs.autoFollow();
+        appPrefs=app==null?null:app.appPrefs;
+        autoFollow=followPrefEnabled();
         accounts=Accounts.parse(prefs.getString("accounts","[]"));
         if(accounts.length()==0)migrateLegacy();
         JSONObject current=Accounts.find(accounts,prefs.getString("currentAccount",""));
@@ -122,7 +124,7 @@ public final class ChatController {
     }
     private void resetWorkspace() {
         chat=null;draft="";attachments.clear();approvals=new JSONArray();transcript.clear();expanded.clear();agents=new JSONArray();chats=new JSONArray();chatsVersion++;groupsVersion++;
-        loops=new JSONArray();skills=new JSONArray();providers=new JSONArray();chatGroups=new JSONArray();chatGroupsLoading=false;selectedLoop=new JSONObject();loopActive=false;archived=false;autoFollow=true;
+        loops=new JSONArray();skills=new JSONArray();providers=new JSONArray();chatGroups=new JSONArray();chatGroupsLoading=false;selectedLoop=new JSONObject();loopActive=false;archived=false;autoFollow=followPrefEnabled();
     }
     public String accountLabel() {return Accounts.label(Accounts.find(accounts,accountId));}
     public boolean signedIn(JSONObject account) {return account.optBoolean("anonymous") || vault.hasToken(Json.str(account,"id"));}
@@ -263,7 +265,7 @@ public final class ChatController {
     }
     public void selectAgent(String id,boolean restore) {
         saveDraft();invalidate();agent=id;remember("agent",id);chat=null;draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
-        thinking=new JSONObject();selectedLoop=new JSONObject();loopActive=false;autoFollow=true;skills=new JSONArray();loops=new JSONArray();providers=new JSONArray();chats=new JSONArray();chatGroups=new JSONArray();chatsVersion++;groupsVersion++;
+        thinking=new JSONObject();selectedLoop=new JSONObject();loopActive=false;autoFollow=followPrefEnabled();skills=new JSONArray();loops=new JSONArray();providers=new JSONArray();chats=new JSONArray();chatGroups=new JSONArray();chatsVersion++;groupsVersion++;
         refreshCatalog();refreshChats(restore);refreshChatGroups();emit();
     }
     public void refreshChats(boolean restore) {
@@ -348,11 +350,11 @@ public final class ChatController {
     private void clearPending() {if(chat!=null)prefs.edit().remove(settingKey("pending")).apply();}
     public void newChat() {
         refreshWelcomePrompts();
-        saveDraft();invalidate();chat=null;transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=true;loopActive=false;selectedLoop=new JSONObject();
+        saveDraft();invalidate();chat=null;transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
         draft=setting("draft","");remember("lastChat","");statusError=false;status="新建任务";refreshCatalog();emit();
     }
     public void open(JSONObject spec) {
-        saveDraft();invalidate();chat=Json.copy(spec);transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=true;loopActive=false;selectedLoop=new JSONObject();
+        saveDraft();invalidate();chat=Json.copy(spec);transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
         draft=setting("draft","");remember("lastChat",chat.optString("id"));busy=true;statusError=false;status="正在读取对话…";emit();
         String path=ChatHistory.detailPath(chat.optString("id"));
         task(a->Json.object(a.call("GET",path,null)),r->{
@@ -435,7 +437,7 @@ public final class ChatController {
         String id=UUID.randomUUID().toString();pendingReceipt=id;JSONObject body=identity();JSONArray content=Json.arr(Json.obj("type","text","text",command));
         Json.put(body,"input",Json.arr(Json.obj("role","user","type","message","content",content,"metadata",Json.obj("qwenpaw_client_message_id",id))));
         Json.put(body,"request_context",Json.obj("approval_level",approvalLevel));
-        transcript.beginTurn();transcript.addUser(id,content,Transcript.Delivery.PENDING);savePending(id,content);autoFollow=true;expanded.clear();recovery.reset();compacting=command.equals("/compact");startStream(body,false);
+        transcript.beginTurn();transcript.addUser(id,content,Transcript.Delivery.PENDING);savePending(id,content);autoFollow=followPrefEnabled();expanded.clear();recovery.reset();compacting=command.equals("/compact");startStream(body,false);
     }
     /** Resends a message whose delivery failed, reusing its stored content and client receipt id. */
     public void retry(String messageId) {
@@ -447,7 +449,7 @@ public final class ChatController {
         pendingReceipt=messageId;JSONObject body=identity();
         Json.put(body,"input",Json.arr(Json.obj("role","user","type","message","content",content,"metadata",Json.obj("qwenpaw_client_message_id",messageId))));
         Json.put(body,"request_context",Json.obj("approval_level",approvalLevel));
-        savePending(messageId,content);autoFollow=true;expanded.clear();recovery.reset();emit();
+        savePending(messageId,content);autoFollow=followPrefEnabled();expanded.clear();recovery.reset();emit();
         startStream(body,false);
     }
     private void sendExisting() {
@@ -458,7 +460,7 @@ public final class ChatController {
         String id=UUID.randomUUID().toString();pendingReceipt=id;JSONObject body=identity();
         Json.put(body,"input",Json.arr(Json.obj("role","user","type","message","content",content,"metadata",Json.obj("qwenpaw_client_message_id",id))));
         Json.put(body,"request_context",Json.obj("approval_level",approvalLevel));
-        transcript.beginTurn();transcript.addUser(id,content,Transcript.Delivery.PENDING);savePending(id,content);draft="";saveDraft();attachments.clear();autoFollow=true;expanded.clear();recovery.reset();
+        transcript.beginTurn();transcript.addUser(id,content,Transcript.Delivery.PENDING);savePending(id,content);draft="";saveDraft();attachments.clear();autoFollow=followPrefEnabled();expanded.clear();recovery.reset();
         startStream(body,false);refreshChats(false);
     }
     private void startStream(JSONObject body,boolean reconnecting) {
@@ -669,6 +671,9 @@ public final class ChatController {
     public List<String> slashCommands() {
         ArrayList<String> result=new ArrayList<>();for(CommandCatalog.Entry item:CommandCatalog.build(loops,skills))result.add(item.command());return result;
     }
+
+    /** Whether the user allows automatic scrolling to the newest message. */
+    private boolean followPrefEnabled(){return appPrefs==null||appPrefs.autoFollow();}
 
     public void pauseFollow() {
         if(autoFollow)ProcessGroups.freeze(transcript.rows(),running,expanded);

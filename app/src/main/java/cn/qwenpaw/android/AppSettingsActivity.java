@@ -71,15 +71,23 @@ public final class AppSettingsActivity extends AppCompatActivity {
                 new MaterialAlertDialogBuilder(this).setTitle("已清除").setMessage("预览缓存已清理。").setPositiveButton("好",null).show();
                 render();
             });
-            action("清除图片与临时文件","清理会话中的临时图片和下载缓存",v->{
-                deleteContents(new File(getCacheDir(),"attachments"));
-                deleteContents(getExternalFilesDir(null));
+            action("清除图片与临时文件","清理工具图与上传过程中的临时副本",v->{
+                deleteContents(new File(getCacheDir(),"tools"));
+                File cache=getCacheDir();File[] temp=cache.listFiles();
+                if(temp!=null)for(File f:temp)if(f.isFile()&&f.getName().startsWith("upload-"))f.delete();
                 new MaterialAlertDialogBuilder(this).setTitle("已清除").setMessage("临时文件已清理。").setPositiveButton("好",null).show();
                 render();
             });
             action("退出登录","清除本机令牌，需要重新输入密码",true,v->new MaterialAlertDialogBuilder(this)
                 .setTitle("退出登录？").setMessage("将清除本机登录令牌，需要重新输入密码才能登录。")
-                .setNegativeButton("取消",null).setPositiveButton("退出登录",(d,w)->{app.chat.logout();finish();}).show());
+                .setNegativeButton("取消",null).setPositiveButton("退出登录",(d,w)->{
+                    app.chat.logout();
+                    // Rebuild the main screen: its onCreate routes to login when loggedIn=false.
+                    // Simply finishing here would leave a stale home screen with empty data.
+                    Intent intent=new Intent(this,MainActivity.class);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);finish();
+                }).show());
         });
         section("关于",() -> {
             String version="";try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
@@ -155,7 +163,12 @@ public final class AppSettingsActivity extends AppCompatActivity {
         finish();
     }
 
-    private long cacheSize(){long total=0;for(File dir:new File[]{new File(getCacheDir(),"previews"),new File(getCacheDir(),"attachments")})total+=size(dir);return total;}
+    private long cacheSize(){
+        long total=size(new File(getCacheDir(),"previews"));
+        File[] temp=getCacheDir().listFiles();
+        if(temp!=null)for(File f:temp)if(f.isFile()&&f.getName().startsWith("upload-"))total+=f.length();
+        return total;
+    }
     private static long size(File f){if(f==null||!f.exists())return 0;if(f.isFile())return f.length();long sum=0;File[] kids=f.listFiles();if(kids!=null)for(File k:kids)sum+=size(k);return sum;}
     private static void deleteContents(File dir){if(dir==null||!dir.exists())return;File[] kids=dir.listFiles();if(kids==null)return;for(File f:kids){if(f.isDirectory())deleteContents(f);else f.delete();f.delete();}}
 }
