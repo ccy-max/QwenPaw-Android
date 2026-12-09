@@ -171,26 +171,29 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private LinearLayout sidePanel(){
         LinearLayout panel=column();panel.setBackgroundColor(Color.WHITE);
-        LinearLayout brand=row();brand.setPadding(0,dp(4),0,dp(14));brand.addView(design.icon("paw",ACCENT,28));TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);panel.addView(brand);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content=column();content.setBackgroundColor(Color.WHITE);scroll.addView(content);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
+        LinearLayout brand=row();brand.setPadding(0,dp(4),0,dp(14));brand.addView(design.icon("paw",ACCENT,28));TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);content.addView(brand);
         String accountLabel=c.accountLabel();
-        TextView account=design.heading(accountLabel.isBlank()?"未登录":accountLabel,14);account.setMaxLines(1);account.setEllipsize(TextUtils.TruncateAt.END);panel.addView(account);
-        if(accountLabel.isBlank()){design.gap(panel,4);TextView host=text(Accounts.host(c.base),11,MUTED);host.setMaxLines(1);host.setEllipsize(TextUtils.TruncateAt.END);panel.addView(host);}
+        TextView account=design.heading(accountLabel.isBlank()?"未登录":accountLabel,14);account.setMaxLines(1);account.setEllipsize(TextUtils.TruncateAt.END);content.addView(account);
+        if(accountLabel.isBlank()){design.gap(panel,4);TextView host=text(Accounts.host(c.base),11,MUTED);host.setMaxLines(1);host.setEllipsize(TextUtils.TruncateAt.END);content.addView(host);}
         design.gap(panel,16);
-        MaterialButton create=design.button("新建对话","plus",true,v->{closeDrawer();confirmNewChat();});panel.addView(create,new LinearLayout.LayoutParams(-1,dp(50)));design.gap(panel,14);
-        panel.addView(sideItem("对话","chat",true,()->showHome()));
-        panel.addView(sideItem("智能体","agent",false,this::agents));
-        panel.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
-        panel.addView(sideItem("工具","tool",false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
-        panel.addView(sideItem("插件管理","plug",false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));
-        panel.addView(sideItem("定时任务","clock",false,()->openPage("cron",new Intent(this,CronActivity.class))));
-        panel.addView(sideItem("备份","archive",false,()->openPage("backups",new Intent(this,BackupsActivity.class))));
-        panel.addView(sideItem("MCP","link",false,()->openPage("mcp",new Intent(this,McpActivity.class))));
-        panel.addView(sideItem("检查点","history",false,()->openPage("checkpoints",new Intent(this,CheckpointsActivity.class))));
-        panel.addView(sideItem("Git","branch",false,()->openPage("git",new Intent(this,GitActivity.class))));
-        panel.addView(sideItem("设置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
-        panel.addView(sideItem("账户","server",false,this::accounts));
-        View spacer=new View(this);panel.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
-        TextView version=text("QwenPaw Android · v"+updater.version(),11,MUTED);version.setPadding(dp(8),dp(8),0,dp(4));panel.addView(version);
+        MaterialButton create=design.button("新建对话","plus",true,v->{closeDrawer();confirmNewChat();});content.addView(create,new LinearLayout.LayoutParams(-1,dp(50)));design.gap(panel,14);
+        content.addView(sideItem("对话","chat",true,()->showHome()));
+        content.addView(sideItem("智能体","agent",false,this::agents));
+        content.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
+        content.addView(sideItem("工具","tool",false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
+        content.addView(sideItem("插件管理","plug",false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));
+        content.addView(sideItem("定时任务","clock",false,()->openPage("cron",new Intent(this,CronActivity.class))));
+        content.addView(sideItem("备份","archive",false,()->openPage("backups",new Intent(this,BackupsActivity.class))));
+        content.addView(sideItem("MCP","link",false,()->openPage("mcp",new Intent(this,McpActivity.class))));
+        content.addView(sideItem("检查点","history",false,()->openPage("checkpoints",new Intent(this,CheckpointsActivity.class))));
+        content.addView(sideItem("Git","branch",false,()->openPage("git",new Intent(this,GitActivity.class))));
+        content.addView(sideItem("设置","settings",false,()->openPage("settings-1",new Intent(this,SettingsActivity.class).putExtra("page",0))));
+        content.addView(sideItem("账户","server",false,this::accounts));
+        
+        TextView version=text("QwenPaw Android · v"+updater.version(),11,MUTED);version.setPadding(dp(8),dp(8),0,dp(4));content.addView(version);
         return panel;
     }
     private View sideItem(String label,String icon,boolean active,Runnable action){

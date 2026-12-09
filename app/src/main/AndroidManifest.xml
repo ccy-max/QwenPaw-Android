@@ -21,6 +21,10 @@
         <activity android:name=".PluginsActivity" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ModelsActivity" android:exported="false"
+            android:label="@string/app_name"/>
+        <activity android:name=".ModelPoolActivity" android:exported="false"
+            android:label="@string/app_name"/>
         <activity android:name=".GitActivity" android:exported="false"
             android:label="@string/app_name"/>
         <activity android:name=".CheckpointsActivity" android:exported="false"

@@ -89,6 +89,15 @@ public final class SettingsActivity extends AppCompatActivity {
             });
         });
     }
+    /** Entry to the model configuration screen; the composer only picks from what is enabled here. */
+    private void modelsEntry(){
+        LinearLayout card=card(body,"模型服务");
+        card.addView(ui.text("管理服务商、API Key 和每个服务商的模型池。对话里的模型选择来自这里的启用列表。",12,Ui.MUTED));
+        ui.gap(card,10);
+        card.addView(ui.outlineButton("打开模型服务","right",v->startActivity(
+            new android.content.Intent(this,ModelsActivity.class))),new LinearLayout.LayoutParams(-1,-2));
+    }
+
     private void render(){
         if(!current())return;
         int scrollY=contentScroll!=null&&renderedPage==page&&renderedSection==section?contentScroll.getScrollY():0;
@@ -115,6 +124,7 @@ public final class SettingsActivity extends AppCompatActivity {
         footer=ui.column();root.addView(footer);
         if(loading){body.addView(ui.text("正在加载…",15,Ui.MUTED));return;}
         if(!error.isEmpty()){note(body,error,true);body.addView(ui.button("重新加载",null,false,v->{if(busy)return;if(page==0&&!edits.isEmpty())confirm("重新加载配置？","将保留当前未保存的字段修改。",this::load);else load();}));}
+        if(page==0)modelsEntry();
         if(page==0&&config!=null)runtime();else if(page==1&&envLoaded)environments();else if(page==2&&usageLoaded)usage();
         // The footer is pinned below the scroll area; keep the last field clear of it.
         View tail=new View(this);body.addView(tail,new LinearLayout.LayoutParams(1,ui.dp(72)));
