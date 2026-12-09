@@ -25,9 +25,16 @@ public final class DiagramView extends WebView {
                 if(url.equals("https://appassets.androidplatform.net/assets/diagram.html")){
                     // The asset ships light colours; repaint it from the live tokens so diagrams
                     // never show a white page inside the dark theme.
-                    String bg=String.format("#%06X",0xFFFFFF&Ui.BG),fg=String.format("#%06X",0xFFFFFF&Ui.INK);
+                    java.util.function.IntFunction<String> hex=v->String.format("#%06X",0xFFFFFF&v);
+                    String bg=hex.apply(Ui.BG),fg=hex.apply(Ui.INK);
                     evaluateJavascript("document.body.style.background='"+bg+"';document.body.style.color='"+fg+"';",null);
-                    evaluateJavascript("renderDiagram("+JSONObject.quote(source).replace("\u2028","\\u2028").replace("\u2029","\\u2029")+")",null);
+                    // Mermaid's palette is baked into the asset; pass the live tokens in so nodes
+                    // are legible in dark mode and text scales with the app font setting.
+                    int font=Math.round(Ui.ramp(14)*getResources().getDisplayMetrics().density*0.65f);
+                    String theme="{primary:'"+hex.apply(Ui.TINT)+"',text:'"+hex.apply(Ui.INK)+"',border:'"+hex.apply(Ui.LINE)
+                        +"',line:'"+hex.apply(Ui.MUTED)+"',secondary:'"+hex.apply(Ui.SOFT)+"',tertiary:'"+hex.apply(Ui.BG)
+                        +"',fontSize:"+Math.max(10,font)+"}";
+                    evaluateJavascript("renderDiagram("+JSONObject.quote(source).replace("\u2028","\\u2028").replace("\u2029","\\u2029")+","+theme+")",null);
                 }
             }
         });

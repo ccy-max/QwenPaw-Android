@@ -14,7 +14,15 @@ window.diagramErrors=[];window.addEventListener('error',function(e){window.diagr
 <script>
 mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:50000,maxEdges:500,theme:'base',themeVariables:{primaryColor:'#eaf1fe',primaryTextColor:'#1b1f24',primaryBorderColor:'#bfd3fb',lineColor:'#6b7280',secondaryColor:'#f3f4f6',tertiaryColor:'#fafbfc',fontFamily:'sans-serif'},flowchart:{htmlLabels:false},suppressErrorRendering:true});
 let revision=0;
-async function renderDiagram(source){
+async function renderDiagram(source,theme){
+  // theme is supplied by the host so Mermaid's node colours and font size follow the app.
+  if(theme){
+    mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:50000,maxEdges:500,theme:'base',
+      themeVariables:{primaryColor:theme.primary,primaryTextColor:theme.text,primaryBorderColor:theme.border,
+        lineColor:theme.line,secondaryColor:theme.secondary,tertiaryColor:theme.tertiary,
+        fontFamily:'sans-serif',fontSize:theme.fontSize+'px'},
+      flowchart:{htmlLabels:false},suppressErrorRendering:true});
+  }
   const current=++revision;
   try {const result=await mermaid.render('diagram-'+current,source);if(current===revision){document.getElementById('diagram').innerHTML=result.svg;document.getElementById('error').textContent='';}}
   catch(e){if(current===revision)document.getElementById('error').textContent='图表暂时无法渲染，请查看 Mermaid 源码。\n'+String(e.message||e);}
