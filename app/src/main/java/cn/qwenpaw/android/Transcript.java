@@ -200,6 +200,15 @@ public final class Transcript {
     private void extractFiles(Object raw,String key,List<Row> out,int depth) {
         extractFiles(raw,key,out,depth,"assistant");
     }
+    /** First non-blank string among {@code keys}; an empty value must not beat the fallback. */
+    private static String firstText(org.json.JSONObject block,String fallback,String... keys){
+        for(String k:keys){
+            String v=Json.str(block,k);
+            if(v!=null&&!v.isBlank()) return v;
+        }
+        return fallback.isBlank()?"文件":fallback;
+    }
+
     private void extractFiles(Object raw,String key,List<Row> out,int depth,String role) {
         if(depth>8 || raw==null) return;
         if(raw instanceof String s) { if(s.startsWith("[") || s.startsWith("{")) { Object p=Json.parse(s); if(!(p instanceof String)) extractFiles(p,key,out,depth+1,role); } return; }
@@ -220,7 +229,8 @@ public final class Transcript {
         if(!url.isEmpty()) {
             Row r=new Row(key+":file","file",role);r.url=url;
             String fallback=url.startsWith("data:")?"图片":url.substring(url.lastIndexOf('/')+1);
-            r.title=Json.str(b,"filename",Json.str(b,"file_name",Json.str(b,"name",fallback)));
+            // 服务端偶尔下发空字符串的 name，直接嵌套取值会把空串当成有效标题，卡片就成了空白。
+            r.title=firstText(b,fallback,"filename","file_name","name");
             r.text=Json.str(b,"type","file"); r.done=true;
             // The block type is the only reliable signal: an uploaded picture is type=image with an
             // image_url, and the avatar bubble needs to know to draw a thumbnail instead of a file row.

@@ -73,6 +73,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         destroyDiagrams(h.box);h.box.removeAllViews();
         h.streamId="";h.streamText=null;h.streamSource="";proseCreated=null;
+        // Holders are recycled across every row kind, and the tail row pins height to 1px.
+        // Without resetting here a file row could inherit that and collapse to a sliver.
+        h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));
         if(r.kind.equals("tail")){
             h.box.setPadding(0,0,0,0);h.box.setBackground(null);h.box.setOnLongClickListener(null);h.box.setOnClickListener(null);
             h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,1));return;
@@ -82,6 +85,10 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // no bubble can wrap them, which is why an uploaded picture showed up as a literal "image".
         if(r.kind.equals("file")){
             h.box.setPadding(activity.dp(user?48:4),activity.dp(4),activity.dp(user?0:4),activity.dp(8));
+            // Same leak as the layout params: gravity and listeners belong to whichever row last
+            // used this holder, so a file card could end up right-aligned or open a stale preview.
+            h.box.setGravity(user?Gravity.END:Gravity.NO_GRAVITY);
+            h.box.setClickable(false);h.box.setOnClickListener(null);h.box.setOnLongClickListener(null);
             renderFileRow(h,r,user,ui);
             return;
         }
@@ -202,10 +209,11 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         h.box.setPadding(activity.dp(12),activity.dp(10),activity.dp(8),activity.dp(10));
         h.box.setBackground(ui.shape(Color.WHITE,20,Ui.LINE));
         LinearLayout row=ui.row();ImageView file=ui.icon("file",Ui.ACCENT,44);file.setPadding(activity.dp(10),activity.dp(10),activity.dp(10),activity.dp(10));file.setBackground(ui.shape(Ui.TINT,12,0));row.addView(file);
-        LinearLayout copy=ui.column();TextView title=ui.heading(r.title,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,6);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
-        if(AttachmentPreview.kind(r.title)!=AttachmentPreview.Kind.UNSUPPORTED)
-            row.addView(ui.button("预览",null,false,v->activity.previewFile(r.url,r.title)));
-        row.addView(ui.iconButton("保存文件："+r.title,"download",v->activity.saveFile(r.url,r.title)));
+        String name=r.title==null||r.title.isBlank()?"文件":r.title;
+        LinearLayout copy=ui.column();TextView title=ui.heading(name,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,6);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
+        if(AttachmentPreview.kind(name)!=AttachmentPreview.Kind.UNSUPPORTED)
+            row.addView(ui.button("预览",null,false,v->activity.previewFile(r.url,name)));
+        row.addView(ui.iconButton("保存文件："+name,"download",v->activity.saveFile(r.url,name)));
         h.box.addView(row);
     }
 
