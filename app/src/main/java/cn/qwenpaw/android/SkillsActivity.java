@@ -2,6 +2,7 @@ package cn.qwenpaw.android;
 
 import android.os.Bundle;
 import android.text.*;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -51,7 +52,10 @@ public final class SkillsActivity extends ManagementActivity {
     private boolean matches(JSONObject s){String q=query.trim().toLowerCase(Locale.ROOT);if(!(s.optString("name")+" "+s.optString("description")).toLowerCase(Locale.ROOT).contains(q))return false;if(!tag.equals("全部标签")&&!arrayContains(Json.array(s.opt("tags")),tag))return false;return switch(filter){case "已启用"->s.optBoolean("enabled");case "未启用"->!s.optBoolean("enabled");case "预加载"->s.optBoolean("preload");case "内置"->SkillLogic.builtin(s);case "外部"->s.optBoolean("external");case "自定义"->!SkillLogic.builtin(s)&&!s.optBoolean("external");case "自动同步"->s.optBoolean("auto_sync");default->true;};}
     private void renderList(){
         if(list==null||editing)return;list.removeAllViews();int shown=0;
-        for(int i=0;i<skills.length();i++){JSONObject s=skills.optJSONObject(i);if(s==null||!matches(s))continue;shown++;String key=s.optString("name");LinearLayout c=card(list);LinearLayout head=ui.row();CheckBox choice=new CheckBox(this);choice.setChecked(selected.contains(key));choice.setContentDescription("选择技能 "+key);choice.setOnCheckedChangeListener((b,checked)->{if(checked)selected.add(key);else selected.remove(key);selection.setText("共 "+skills.length()+" 项 · 已选择 "+selected.size()+" 项");});head.addView(choice);TextView title=ui.heading(s.optString("emoji","")+" "+key,16);head.addView(title,new LinearLayout.LayoutParams(0,-2,1));c.addView(head);summary(c,s.optString("description","暂无描述"));text(c,(pool?sourceLabel(s)+" · "+syncLabel(s.optString("sync_status")):(s.optBoolean("enabled")?"已启用":"未启用")+(s.optBoolean("preload")?" · 预加载":""))+" · "+s.optString("version_text",""));
+        for(int i=0;i<skills.length();i++){JSONObject s=skills.optJSONObject(i);if(s==null||!matches(s))continue;shown++;String key=s.optString("name");LinearLayout c=card(list);LinearLayout head=ui.row();CheckBox choice=new CheckBox(this);choice.setChecked(selected.contains(key));choice.setContentDescription("选择技能 "+key);choice.setOnCheckedChangeListener((b,checked)->{if(checked)selected.add(key);else selected.remove(key);selection.setText("共 "+skills.length()+" 项 · 已选择 "+selected.size()+" 项");});head.addView(choice);head.addView(ui.icon("spark",Ui.ACCENT,16));
+            ui.gapRow(head,7);
+            TextView title=ui.heading(key,16);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(title,new LinearLayout.LayoutParams(0,-2,1));c.addView(head);summary(c,s.optString("description","暂无描述"));text(c,(pool?sourceLabel(s)+" · "+syncLabel(s.optString("sync_status")):(s.optBoolean("enabled")?"已启用":"未启用")+(s.optBoolean("preload")?" · 预加载":""))+" · "+s.optString("version_text",""));
             if(Json.array(s.opt("tags")).length()>0)text(c,"标签："+SkillLogic.join(Json.array(s.opt("tags"))));
             LinearLayout buttons=ui.row();buttons.addView(ui.button("查看 / 配置",null,false,v->open(key)),new LinearLayout.LayoutParams(0,-2,1));
             buttons.addView(ui.button(pool?"分发":s.optBoolean("enabled")?"禁用":"启用",null,false,v->{if(pool)broadcast(List.of(key));else mutate("POST",path(key)+(s.optBoolean("enabled")?"/disable":"/enable"),null,()->load(false));}),new LinearLayout.LayoutParams(0,-2,1));c.addView(buttons);

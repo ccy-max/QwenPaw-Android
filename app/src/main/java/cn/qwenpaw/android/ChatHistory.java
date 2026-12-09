@@ -123,7 +123,7 @@ final class ChatHistory {
             if(members.isEmpty()) {
                 if("custom".equals(Json.str(group,"kind"))) {
                     rows.add(new HomeRow(groupName(group),groupIcon(group)));
-                    rows.add(HomeRow.hint("暂无对话"));
+                    rows.add(HomeRow.hint("这个分组还没有对话"));
                 }
                 continue;
             }

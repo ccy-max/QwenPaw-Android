@@ -74,7 +74,7 @@ public class ChatHistoryHomeTest {
         List<ChatHistory.HomeRow> rows=rows(new JSONArray(),groups);
         assertEquals(2,rows.size());
         assertEquals("项目A",rows.get(0).header);
-        assertEquals("暂无对话",rows.get(1).hint);
+        assertEquals("这个分组还没有对话",rows.get(1).hint);
     }
 
     @Test public void mapsBuiltInGroupNames() {

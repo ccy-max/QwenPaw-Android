@@ -123,7 +123,7 @@ final class QuestionnaireView {
             return;
         }
         if (!loadError.isEmpty()) {
-            root.addView(activity.design.text(loadError, 12, 0xffb8323b));
+            root.addView(activity.design.text(loadError, 12, Ui.DANGER));
             ui_gap(6);
             MaterialButton retry = activity.design.button("重试", "rotate", false, v -> {
                 loading = true;
@@ -160,7 +160,7 @@ final class QuestionnaireView {
         name.setPadding(activity.dp(8), 0, 0, 0);
         head.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         TextView summary = activity.design.text(QuestionCard.summary(survey), 11,
-            survey.answered ? 0xff1f7a52 : Ui.MUTED);
+            survey.answered ? Ui.SUCCESS : Ui.MUTED);
         head.addView(summary);
         root.addView(head);
 
@@ -168,7 +168,7 @@ final class QuestionnaireView {
         if (row.done || survey.answered) {
             ui_gap(4);
             TextView state = activity.design.text(survey.answered ? "✓ 已回答" : "等待回答", 11,
-                survey.answered ? 0xff1f7a52 : 0xffb45309);
+                survey.answered ? Ui.SUCCESS : Ui.WARNING);
             root.addView(state);
         }
         ui_gap(10);
@@ -181,9 +181,9 @@ final class QuestionnaireView {
         TextView counter = activity.design.text((page + 1) + "/" + total, 11, Ui.MUTED);
         row.addView(counter);
         if (question.requiresHuman) {
-            TextView badge = activity.design.text("需人工", 10, 0xffb45309);
+            TextView badge = activity.design.text("需人工", 10, Ui.WARNING);
             badge.setPadding(activity.dp(6), activity.dp(1), activity.dp(6), activity.dp(1));
-            badge.setBackground(activity.design.shape(0xfffdf3e3, 6, 0));
+            badge.setBackground(activity.design.shape(Ui.WARNING_BG, 6, 0));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
             params.leftMargin = activity.dp(6);
             row.addView(badge, params);
@@ -242,9 +242,9 @@ final class QuestionnaireView {
         line.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
 
         if (recommended) {
-            TextView badge = activity.design.text("推荐", 10, 0xff1f7a52);
+            TextView badge = activity.design.text("推荐", 10, Ui.SUCCESS);
             badge.setPadding(activity.dp(5), activity.dp(1), activity.dp(5), activity.dp(1));
-            badge.setBackground(activity.design.shape(0xffe6f2ec, 6, 0));
+            badge.setBackground(activity.design.shape(Ui.SUCCESS_BG, 6, 0));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
             params.leftMargin = activity.dp(6);
             line.addView(badge, params);

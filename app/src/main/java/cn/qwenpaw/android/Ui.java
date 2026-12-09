@@ -14,6 +14,12 @@ final class Ui {
     // Cool neutral surfaces with a single blue brand accent (buttons, icons, links).
     static final int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfffafbfc,
         LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940;
+    // Status colours exist only here. Every screen draws from these, so one state cannot end up
+    // rendered in two different reds the way it did when the literals were copied between files.
+    static final int WARNING=0xffb45309, SUCCESS=0xff1f7a52,
+        DANGER_BG=0xfffbeeed, DANGER_LINE=0xfff0cfcc,
+        WARNING_BG=0xfffdf3e3, WARNING_LINE=0xffebe1c9,
+        SUCCESS_BG=0xffe6f2ec;
     final Context context;
     Ui(Context context){this.context=context;}
     int dp(float value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
@@ -46,9 +52,17 @@ final class Ui {
         b.setIconSize(dp(22));b.setIconPadding(0);b.setPadding(dp(12),0,dp(12),0);b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));return b;
     }
     MaterialButton chip(String label,String icon,View.OnClickListener click){MaterialButton b=button(label,icon,false,click);b.setTextSize(11);b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setPadding(dp(10),0,dp(10),0);return b;}
-    /** Mid-tone pill used by the mode row, so Loop / model / approval all look the same. */
+    /**
+     * Mid-tone pill used by the mode row, so Loop / model / approval all look the same.
+     *
+     * <p>The pill is painted 26dp tall inside a 48dp touch target. MaterialButton's insets shrink
+     * only the background, so 11dp above and below stays tappable while the row looks exactly as it
+     * did before. These three controls are pressed every turn and were the smallest targets in the
+     * app.
+     */
     MaterialButton modeChip(String label,String icon,View.OnClickListener click){
         MaterialButton b=chip(label,icon,click);b.setCornerRadius(dp(17));b.setPadding(dp(12),0,dp(12),0);
+        b.setInsetTop(dp(11));b.setInsetBottom(dp(11));
         b.setIconSize(dp(15));b.setIconPadding(dp(5));tone(b,SOFT,INK);return b;
     }
     void gapRow(LinearLayout parent,int width){parent.addView(new View(context),new LinearLayout.LayoutParams(dp(width),1));}
@@ -92,10 +106,10 @@ final class Ui {
             RectF arc=new RectF(b.left+stroke/2,b.top+stroke/2,b.left+side-stroke/2,b.top+side-stroke/2);
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(stroke);paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setColor(LINE);canvas.drawArc(arc,0,360,false,paint);
-            int tone=usage>=90?0xffb14940:usage>=75?0xff946200:0xff1f7a52;
+            int tone=usage>=90?DANGER:usage>=75?WARNING:SUCCESS;
             paint.setColor(tone);canvas.drawArc(arc,-90,(float)(Math.max(0,Math.min(100,usage))*3.6),false,paint);
             // Filled disc behind the number keeps it legible over the ring stroke.
-            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffe6f2ec);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(SUCCESS_BG);
             canvas.drawCircle(b.left+side/2,b.top+side/2,side*0.30f,paint);
             paint.setColor(tone);paint.setTextAlign(Paint.Align.CENTER);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
             paint.setTextSize(side*0.42f);

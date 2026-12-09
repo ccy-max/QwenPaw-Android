@@ -93,7 +93,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             // No "你" author line: the right-aligned bubble already makes the sender obvious.
             LinearLayout author=ui.row();author.setGravity(Gravity.END);
             if(pending||failed){
-                int mark=failed?0xffb8323b:Ui.MUTED;
+                int mark=failed?Ui.DANGER:Ui.MUTED;
                 LinearLayout state=ui.row();
                 // One spinner everywhere: the platform indeterminate drawable collapsed to a block
                 // at these sizes, and mixing two looks made the same state read differently.
@@ -102,14 +102,14 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
                 TextView label=ui.text(pending?"发送中…":"发送失败",11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);author.addView(state);
             }
             if(author.getChildCount()>0)h.box.addView(author,new LinearLayout.LayoutParams(-1,-2));
-            LinearLayout bubble=ui.column();bubble.setBackground(ui.shape(pending?Ui.SOFT:failed?0xfffbeeed:Ui.TINT,20,pending?Ui.LINE:failed?0xfff0cfcc:0));
+            LinearLayout bubble=ui.column();bubble.setBackground(ui.shape(pending?Ui.SOFT:failed?Ui.DANGER_BG:Ui.TINT,20,pending?Ui.LINE:failed?Ui.DANGER_LINE:0));
             bubble.setPadding(activity.dp(12),activity.dp(8),activity.dp(12),activity.dp(8));
             LinearLayout.LayoutParams bubbleParams=new LinearLayout.LayoutParams(-2,-2);bubbleParams.gravity=Gravity.END;h.box.addView(bubble,bubbleParams);
             markdown(bubble,r.text,false,r.done||pending||failed);
             if(failed){
                 LinearLayout retryRow=ui.row();retryRow.setGravity(Gravity.END);retryRow.setPadding(0,activity.dp(4),0,0);
                 MaterialButton retry=activity.design.chip("发送失败 · 点按重试","loop",v->activity.retrySend(r));
-                activity.design.tone(retry,Color.TRANSPARENT,0xffb8323b);retryRow.addView(retry);
+                activity.design.tone(retry,Color.TRANSPARENT,Ui.DANGER);retryRow.addView(retry);
                 h.box.addView(retryRow,new LinearLayout.LayoutParams(-1,-2));
             }
             LinearLayout userActions=actionBar(r,true);if(userActions!=null&&!pending&&!failed)h.box.addView(userActions);
@@ -128,11 +128,11 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(r.kind.equals("process")){
             h.box.setPadding(0,activity.dp(2),0,activity.dp(2));boolean open=Boolean.parseBoolean(r.params);
             LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Color.WHITE,18,Ui.LINE));
-            int stateColor=r.failed?0xffb8323b:r.interrupted?Ui.MUTED:Ui.ACCENT;
+            int stateColor=r.failed?Ui.DANGER:r.interrupted?Ui.MUTED:Ui.ACCENT;
             if(!r.done){
                 pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));
             }else pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,18));
-            TextView title=ui.text(r.title,13,r.failed?0xffb8323b:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
+            TextView title=ui.text(r.title,13,r.failed?Ui.DANGER:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
             pill.addView(ui.icon(open?"chevron":"right",Ui.MUTED,16));
             pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+(open?"，点击收起":"，点击展开"));
             pill.setOnClickListener(v->{c.pauseFollow();c.expanded.put(r.id,!open);update(c.transcript.rows());activity.followChanged();});
@@ -251,7 +251,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             return;
         }
 
-        int ink=r.failed?0xffb8323b:Ui.MUTED;
+        int ink=r.failed?Ui.DANGER:Ui.MUTED;
         LinearLayout header=ui.row();header.setMinimumHeight(activity.dp(38));
         ToolPresentation.Group group=r.kind.equals("thinking")?ToolPresentation.Group.OTHER:ToolPresentation.group(r.title);
         String icon=r.kind.equals("thinking")?"spark":r.kind.equals("plugin")?"plug":r.kind.equals("component")?"component":ToolPresentation.icon(r.title,group);
@@ -337,9 +337,10 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** One line of prose per step, mirroring the console's "已执行 / 执行 …" wording. */
     private static String processLabel(Transcript.Row r){
         String state=r.interrupted?"已中断":r.failed?"失败":!r.done?"进行中":"已完成";
-        // The console prints the bare word "Thinking" here and keeps the reasoning behind the caret,
+        // The console prints "Thinking" here; we use 思考 because every other label around it is
+        // Chinese and the mixed language read as a glitch. The reasoning stays behind the caret.
         // so the transcript stays scannable instead of turning into a wall of model narration.
-        if(r.kind.equals("thinking"))return r.failed?"Thinking · 失败":r.interrupted?"Thinking · 已中断":!r.done?"Thinking · 进行中":"Thinking";
+        if(r.kind.equals("thinking"))return r.failed?"思考 · 失败":r.interrupted?"思考 · 已中断":!r.done?"思考 · 进行中":"思考";
         // Interrupted rows say so on their own; appending the state again would read "已执行 … 已中断".
         String suffix=r.failed?" · 失败":r.interrupted?" · 已中断":!r.done?" · 处理中":"";
         return ToolCardClassifier.label(r)+suffix;
@@ -355,7 +356,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** Header for the view_image card: file name on the left, state and caret on the right. */
     private View mediaHeader(Transcript.Row r,boolean open,Runnable toggle){
         Ui ui=activity.design;
-        int ink=r.failed?0xffb8323b:Ui.ACCENT;
+        int ink=r.failed?Ui.DANGER:Ui.ACCENT;
         LinearLayout header=ui.row();header.setMinimumHeight(activity.dp(40));
         header.addView(ui.icon("image",ink,17));
         String path=ToolCardClassifier.field(r.params,"image_path","path","file_path");

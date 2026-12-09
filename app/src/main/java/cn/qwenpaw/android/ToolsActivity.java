@@ -29,7 +29,14 @@ public final class ToolsActivity extends ManagementActivity {
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
     }
     private void renderList(){if(editing||list==null)return;list.removeAllViews();String q=query.trim().toLowerCase(Locale.ROOT);int count=0;
-        for(boolean active:new boolean[]{true,false}){LinearLayout group=ui.column();int section=0;for(int i=0;i<tools.length();i++){JSONObject tool=Json.object(tools.opt(i));if(tool.optBoolean("enabled")!=active||!(tool.optString("name")+" "+tool.optString("description")).toLowerCase(Locale.ROOT).contains(q))continue;section++;count++;String name=tool.optString("name");LinearLayout c=card(group);c.addView(ui.heading(tool.optString("icon","")+" "+name,17));ui.gap(c,8);JSONObject cfg=Json.object(tool.opt("config_values"));
+        for(boolean active:new boolean[]{true,false}){LinearLayout group=ui.column();int section=0;for(int i=0;i<tools.length();i++){JSONObject tool=Json.object(tools.opt(i));if(tool.optBoolean("enabled")!=active||!(tool.optString("name")+" "+tool.optString("description")).toLowerCase(Locale.ROOT).contains(q))continue;section++;count++;String name=tool.optString("name");LinearLayout c=card(group);
+            // The server sends an emoji in its `icon` field; drawing our own glyph keeps this list
+            // in the same visual language as the sidebar and the transcript tool rows.
+            LinearLayout titleRow=ui.row();
+            titleRow.addView(ui.icon(ToolPresentation.icon(name,ToolPresentation.group(name)),Ui.MUTED,16));
+            ui.gapRow(titleRow,6);
+            titleRow.addView(ui.heading(name,17));
+            c.addView(titleRow);ui.gap(c,8);JSONObject cfg=Json.object(tool.opt("config_values"));
             if(name.equals("browser")){boolean effective=cfg.has("experimental_effective")?cfg.optBoolean("experimental_effective",true):cfg.optBoolean("experimental",true);text(c,effective?"使用新版统一浏览器能力。":"使用原有浏览器实现，适用于需要旧行为的场景。");if(cfg.has("experimental_effective")&&effective!=cfg.optBoolean("experimental",true))text(c,"重启服务后将切换为："+(cfg.optBoolean("experimental",true)?"统一浏览器（Beta）":"旧版兼容模式"));}
             else text(c,tool.optString("description"));
             if(tool.optBoolean("requires_config"))text(c,ToolLogic.configured(tool)?"已配置":"需要配置");

@@ -108,7 +108,12 @@ public final class PluginsActivity extends ManagementActivity {
         actions.addView(ui.button(enabled ? "禁用" : "启用", null, false, v -> toggle(id, !enabled)), new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(0, -2, 1);
         removeParams.leftMargin = ui.dp(8);
-        actions.addView(ui.button("卸载", null, false, v -> confirm("卸载插件", "将卸载并删除插件 " + name + "。", () -> uninstall(id))), removeParams);
+        com.google.android.material.button.MaterialButton remove=ui.button("卸载", null, false, v -> confirm("卸载插件", "将卸载并删除插件 " + name + "。", () -> uninstall(id)));
+        // Reads as the destructive choice next to the reversible "禁用".
+        ui.tone(remove, Ui.DANGER_BG, Ui.DANGER);
+        remove.setStrokeWidth(ui.dp(1));
+        remove.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
+        actions.addView(remove, removeParams);
         card.addView(actions);
         if (!Json.str(plugin, "frontend_entry").isBlank()) {
             card.addView(ui.button("打开插件 UI", "right", false, v -> openWeb(PluginWebHost.route(id))),

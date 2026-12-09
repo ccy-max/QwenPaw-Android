@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; frame-src 'none';">
-<style>body{margin:0;padding:12px;background:#fff;color:#202a26;font-family:sans-serif}#diagram{overflow:auto}svg{max-width:100%;height:auto}#error{white-space:pre-wrap;color:#a52c38;font-size:14px}</style>
+<style>body{margin:0;padding:12px;background:#fff;color:#1b1f24;font-family:sans-serif}#diagram{overflow:auto}svg{max-width:100%;height:auto}#error{white-space:pre-wrap;color:#b14940;font-size:14px}</style>
 <script>
 if(!Array.prototype.at)Array.prototype.at=function(i){i=Math.trunc(i)||0;return this[i<0?this.length+i:i];};
 if(!Object.hasOwn)Object.hasOwn=function(o,k){return Object.prototype.hasOwnProperty.call(o,k);};
@@ -12,7 +12,7 @@ if(!window.structuredClone)window.structuredClone=function(o){return JSON.parse(
 window.diagramErrors=[];window.addEventListener('error',function(e){window.diagramErrors.push(e.message);});
 </script><script src="mermaid.compat.js"></script></head><body><div id="diagram"></div><pre id="error"></pre>
 <script>
-mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:50000,maxEdges:500,theme:'base',themeVariables:{primaryColor:'#e6f0ea',primaryTextColor:'#202a26',primaryBorderColor:'#95b1a3',lineColor:'#727c76',secondaryColor:'#f0f3ee',tertiaryColor:'#fafbf8',fontFamily:'sans-serif'},flowchart:{htmlLabels:false},suppressErrorRendering:true});
+mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:50000,maxEdges:500,theme:'base',themeVariables:{primaryColor:'#eaf1fe',primaryTextColor:'#1b1f24',primaryBorderColor:'#bfd3fb',lineColor:'#6b7280',secondaryColor:'#f3f4f6',tertiaryColor:'#fafbfc',fontFamily:'sans-serif'},flowchart:{htmlLabels:false},suppressErrorRendering:true});
 let revision=0;
 async function renderDiagram(source){
   const current=++revision;

@@ -77,6 +77,17 @@ abstract class ManagementActivity extends AppCompatActivity {
     protected Spinner select(LinearLayout parent,String label,List<String> options,int index){text(parent,label);Spinner s=new Spinner(this);s.setContentDescription(label);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,options);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);s.setSelection(Math.max(0,index));parent.addView(s,new LinearLayout.LayoutParams(-1,ui.dp(48)));return s;}
     protected CheckBox check(LinearLayout parent,String label,boolean value){CheckBox b=new CheckBox(this);b.setText(label);b.setTextColor(Ui.INK);b.setChecked(value);parent.addView(b);return b;}
     protected void action(LinearLayout parent,String label,Runnable click){parent.addView(ui.button(label,null,false,v->{if(!busy)click.run();}),new LinearLayout.LayoutParams(-1,-2));}
+    /**
+     * Irreversible actions (uninstall, delete) get their own weight. As neutral pills they looked
+     * identical to "disable", and the two sit side by side, so a mis-tap could not be undone.
+     */
+    protected com.google.android.material.button.MaterialButton danger(LinearLayout parent,String label,Runnable click){
+        com.google.android.material.button.MaterialButton b=ui.button(label,null,false,v->{if(!busy)click.run();});
+        ui.tone(b,Ui.DANGER_BG,Ui.DANGER);
+        b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
+        parent.addView(b,new LinearLayout.LayoutParams(-1,-2));
+        return b;
+    }
     protected void multi(String title,List<String> labels,boolean[] checked,Consumer<boolean[]> done){new MaterialAlertDialogBuilder(this).setTitle(title).setMultiChoiceItems(labels.toArray(new String[0]),checked,(d,index,value)->checked[index]=value).setNegativeButton("取消",null).setPositiveButton("确认",(d,w)->done.accept(checked)).show();}
     @Override public void onBackPressed(){if(busy){toast("正在处理，请稍候");return;}super.onBackPressed();}
 }
