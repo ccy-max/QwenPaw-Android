@@ -23,6 +23,8 @@ public final class ModelPoolActivity extends ManagementActivity {
     private int selectedCount=0;
     /** Which model the agent is actually using; shown so the row can say "当前正在使用". */
     private String activeProvider="",activeModel="";
+    /** Deployment templates the provider publishes; empty when it has none. */
+    private JSONArray templates=new JSONArray();
     private boolean hasMore=false;
     private String query="";
     private LinearLayout list;
@@ -51,9 +53,16 @@ public final class ModelPoolActivity extends ManagementActivity {
                 append(enabled,Json.array(chosen.opt("models")));
                 if(Json.array(chosen.opt("models")).length()<PAGE) break;
             }
+            JSONArray all=array(api.call("GET","/models/model-templates",null));
+            JSONArray mine=new JSONArray();
+            for(int i=0;i<all.length();i++){
+                JSONObject t=Json.object(all.opt(i));
+                if(!provider.equals(Json.str(t,"provider_id"))) continue;
+                mine.put(t);
+            }
             JSONObject slot=object(api.call("GET","/models/active?scope=effective&agent_id="+ApiClient.enc(api.agent),null));
             JSONObject live=Json.object(slot.opt("active_llm"));
-            return Json.obj("page",page,"selected",enabled,"live",live);
+            return Json.obj("page",page,"selected",enabled,"live",live,"templates",mine);
         },data->{
             JSONObject page=Json.object(data.opt("page"));
             JSONArray rows=Json.array(page.opt("models"));
@@ -63,6 +72,7 @@ public final class ModelPoolActivity extends ManagementActivity {
             for(int i=0;i<chosen.length();i++){JSONObject m=Json.object(chosen.opt(i));selected.add(Json.str(m,"id"));}
             total=page.optInt("total",models.length());
             selectedCount=page.optInt("selected_count",selected.size());
+            templates=Json.array(data.opt("templates"));
             JSONObject live=Json.object(data.opt("live"));
             activeProvider=Json.str(live,"provider_id");activeModel=Json.str(live,"model");
             hasMore=models.length()<total;
@@ -264,6 +274,25 @@ public final class ModelPoolActivity extends ManagementActivity {
             .show();
     }
 
+    private interface TemplatePick{void accept(JSONObject template);}
+
+    private void pickTemplate(TemplatePick pick){
+        LinearLayout box=ui.column();ui.padding(box,20,8);
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+        LinearLayout rows=ui.column();scroll.addView(rows);
+        box.addView(scroll,new LinearLayout.LayoutParams(-1,ui.dp(320)));
+        androidx.appcompat.app.AlertDialog alert=new MaterialAlertDialogBuilder(this)
+            .setTitle("从模板选择").setView(box).setNegativeButton("关闭",null).create();
+        for(int i=0;i<templates.length();i++){
+            JSONObject t=Json.object(templates.opt(i));
+            String label=Json.str(t,"name",Json.str(t,"model_id"));
+            rows.addView(ui.outlineButton(label,Json.str(t,"model_id"),v->{pick.accept(t);alert.dismiss();}),
+                new LinearLayout.LayoutParams(-1,-2));
+            ui.gap(rows,6);
+        }
+        alert.show();
+    }
+
     private void probe(String id){
         task("正在探测多模态能力…",
             api->object(api.call("POST","/models/"+ApiClient.enc(provider)+"/models/"+ApiClient.enc(id)+"/probe-multimodal",null)),
@@ -281,6 +310,18 @@ public final class ModelPoolActivity extends ManagementActivity {
             e.setTextSize(14);ui.padding(e,12,10);e.setBackground(ui.shape(Ui.BG,10,Ui.LINE));
             e.setContentDescription(e.getHint());form.addView(e);ui.gap(form,10);
         }
+        JSONObject[] chosen={null};
+        TextView tpl=ui.text(templates.length()==0?"该服务商没有模板，直接填 ID":"可选模板 "+templates.length()+" 个",11,Ui.MUTED);
+        form.addView(tpl);
+        if(templates.length()>0){
+            form.addView(ui.link("从模板选择",Ui.ACCENT,v->pickTemplate(picked->{
+                chosen[0]=picked;
+                String mid=Json.str(picked,"model_id",Json.str(picked,"id"));
+                id.setText(mid);name.setText(Json.str(picked,"name",mid));
+                tpl.setText("模板："+Json.str(picked,"name",mid));
+            })));
+        }
+        ui.gap(form,10);
         android.widget.CheckBox free=new android.widget.CheckBox(this);
         free.setText("免费模型");free.setTextSize(13);free.setTextColor(Ui.INK);form.addView(free);
         android.widget.CheckBox image=new android.widget.CheckBox(this);
@@ -297,6 +338,7 @@ public final class ModelPoolActivity extends ManagementActivity {
                 JSONObject body=Json.obj("id",mid,"name",mname.isEmpty()?mid:mname,
                     "model_type","chat","is_free",free.isChecked(),
                     "supports_image",image.isChecked());
+                if(chosen[0]!=null) Json.put(body,"template_id",Json.str(chosen[0],"id"));
                 task("正在添加模型…",
                     api->api.call("POST","/models/"+ApiClient.enc(provider)+"/models",body),
                     r->{toast("已添加");load(0);});
