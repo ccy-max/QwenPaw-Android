@@ -278,7 +278,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         title=design.heading("QwenPaw",20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleBox.addView(title);
         titleBox.setContentDescription("对话标题，点击打开对话操作");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
         top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()));
-        LinearLayout.LayoutParams moreGap=new LinearLayout.LayoutParams(dp(52),dp(52));moreGap.leftMargin=dp(6);
+        // 与搜索按钮同为 48dp；原来用 52dp 覆盖会让这颗图标大一圈，且 24dp 圆角不成正圆。
+        LinearLayout.LayoutParams moreGap=new LinearLayout.LayoutParams(dp(48),dp(48));moreGap.leftMargin=dp(6);
         top.addView(design.circleButton("对话操作","menu",false,v->{if(c.chat==null)showHome();else chatActions(c.chat);}),moreGap);
         page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
         accountLine=null;
@@ -303,8 +304,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         FrameLayout holder=new FrameLayout(this);
         holder.addView(follow,new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER));
         holder.setContentDescription("回到最新");
+        holder.setVisibility(View.GONE);
         holder.setOnClickListener(v->follow.performClick());
-        followHolder=holder;
+        followHolder=holder;followShown=false;
         FrameLayout.LayoutParams followParams=new FrameLayout.LayoutParams(dp(48),dp(48));
         followParams.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;followParams.bottomMargin=dp(14);
         center.addView(holder,followParams);
@@ -350,7 +352,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         levelButton=design.modeChip("自动","shield",v->approvalModes());modeRow.addView(levelButton,new LinearLayout.LayoutParams(-2,dp(48)));
         modes.addView(modeScroll,new LinearLayout.LayoutParams(0,dp(48),1));
         usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));
-        LinearLayout badgeTap=row();badgeTap.setPadding(dp(9),0,dp(9),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(30),dp(30)));
+        LinearLayout badgeTap=row();badgeTap.setPadding(dp(7),0,dp(7),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(24),dp(24)));
         badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));page.addView(modes);
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
         // No "导航" entry here: the composer stays to + / 命令 / send.
