@@ -38,7 +38,15 @@ final class Ui {
      * values are hand-picked cool neutrals, not an automatic inversion, so contrast stays legible.
      */
     static void applyTheme(){
-        dark=prefs!=null && prefs.theme()==AppPrefs.THEME_DARK;
+        // In FOLLOW mode the framework picks light/dark from the system, so the code-drawn
+        // tokens must follow the resolved configuration too - otherwise XML is dark while our
+        // views stay light (or vice versa).
+        int explicit=prefs==null?AppPrefs.THEME_FOLLOW:prefs.theme();
+        if(explicit==AppPrefs.THEME_DARK) dark=true;
+        else if(explicit==AppPrefs.THEME_LIGHT) dark=false;
+        else dark=(contextRes()!=null && (contextRes().getConfiguration().uiMode
+            & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES);
         if(prefs!=null) ACCENT=prefs.accentColor();
         if(dark){
             INK=0xffe6e9ef; MUTED=0xff9aa5b5; BG=0xff11151a;
@@ -59,6 +67,10 @@ final class Ui {
         }
         // MainActivity's short aliases are used in 120+ places and by other views; keep them live.
         MainActivity.syncTokens();
+    }
+
+    private static android.content.res.Resources contextRes(){
+        return prefs==null||prefs.context()==null?null:prefs.context().getResources();
     }
 
     final Context context;

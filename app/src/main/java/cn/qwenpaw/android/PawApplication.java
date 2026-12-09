@@ -27,6 +27,9 @@ public final class PawApplication extends Application {
         applyThemeMode();
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks(){
             public void onActivityCreated(Activity activity,Bundle state){
+                // The framework may resolve FOLLOW mode to dark after a system theme change;
+                // refresh code-drawn tokens here so they match the XML resources on this screen.
+                Ui.applyTheme();
                 // Manifest fixes @style/AppTheme before onCreate; override with the accent-flavoured
                 // theme here so switches, dialogs and Material buttons follow the chosen colour.
                 int accent=appPrefs.accentIndex();

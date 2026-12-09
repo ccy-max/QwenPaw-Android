@@ -24,11 +24,13 @@ final class AppPrefs {
     static final String[] ACCENT_LABELS={"蓝","青","紫","橙"};
     static final int[] ACCENT_COLORS={0xff2563eb,0xff0891b2,0xff7c3aed,0xffea580c};
 
+    private final Context context;
     private final SharedPreferences prefs;
     private int theme,fontIndex,accentIndex,density;
     private boolean autoFollow=true,sendConfirm,enterSend,followButton=true;
 
     AppPrefs(Context context){
+        this.context=context.getApplicationContext();
         prefs=context.getSharedPreferences(FILE,Context.MODE_PRIVATE);
         reload();
     }
@@ -45,6 +47,7 @@ final class AppPrefs {
     }
     private static int clamp(int value,int lo,int hi){return value<lo?lo:value>hi?hi:value;}
 
+    Context context(){return context;}
     int theme(){return theme;}
     int fontIndex(){return fontIndex;}
     float fontScale(){return FONT_SCALES[fontIndex];}
