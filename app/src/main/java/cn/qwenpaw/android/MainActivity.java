@@ -377,9 +377,17 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int n,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!syncing){c.draft=s.toString();updateSend();}}public void afterTextChanged(Editable e){}});
         input.setOnKeyListener((v,keyCode,event)->{
             if(keyCode==android.view.KeyEvent.KEYCODE_ENTER && event.getAction()==android.view.KeyEvent.ACTION_DOWN && !event.isShiftPressed()){
-                // "Enter sends" intercepts a bare Enter; shift+Enter always inserts a newline.
+                // Hardware keyboards deliver a KeyEvent; soft keyboards usually do not.
                 if(appPrefs().enterSend()){if(!c.running)c.send();return true;}
             }
+            return false;
+        });
+        input.setOnEditorActionListener((v,actionId,event)->{
+            // Soft IMEs report the send/enter action here instead of through setOnKeyListener.
+            boolean action=actionId==android.view.KeyEvent.KEYCODE_ENTER
+                || actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                || actionId==android.view.inputmethod.EditorInfo.IME_ACTION_DONE;
+            if(action && appPrefs().enterSend()){if(!c.running)c.send();return true;}
             return false;
         });
         LinearLayout modes=row();
