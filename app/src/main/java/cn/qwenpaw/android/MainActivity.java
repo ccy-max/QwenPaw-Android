@@ -380,7 +380,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         input.setOnKeyListener((v,keyCode,event)->{
             if(keyCode==android.view.KeyEvent.KEYCODE_ENTER && event.getAction()==android.view.KeyEvent.ACTION_DOWN && !event.isShiftPressed()){
                 // Hardware keyboards deliver a KeyEvent; soft keyboards usually do not.
-                if(appPrefs().enterSend()){if(!c.running)c.send();return true;}
+                if(appPrefs().enterSend()){requestSend();return true;}
             }
             return false;
         });
@@ -389,7 +389,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             boolean action=actionId==android.view.KeyEvent.KEYCODE_ENTER
                 || actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEND
                 || actionId==android.view.inputmethod.EditorInfo.IME_ACTION_DONE;
-            if(action && appPrefs().enterSend()){if(!c.running)c.send();return true;}
+            if(action && appPrefs().enterSend()){requestSend();return true;}
             return false;
         });
         LinearLayout modes=row();
@@ -409,9 +409,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         send=design.iconButton("发送","arrow",v->{
             if(c.running){c.stop();return;}
-            if(appPrefs().sendConfirm() && !c.draft.trim().isEmpty())
-                confirm("发送消息？","确认后发送给当前智能体。","发送",()->c.send());
-            else c.send();
+            requestSend();
         });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());tools.addView(send);composer.addView(tools);page.addView(composer);changed();
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
@@ -705,6 +703,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         List<Transcript.Row> rows=c.transcript.rows();adapter.update(rows);empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
         renderPrompts();renderAttachments();renderApprovals();followChanged();if(c.autoFollow)scrollBottom();
     }
+    /** Single send entry point for button, hardware Enter and soft IME action. */
+    private void requestSend(){
+        if(c==null||c.running)return;
+        if(appPrefs().sendConfirm() && !c.draft.trim().isEmpty())
+            confirm("发送消息？","确认后发送给当前智能体。","发送",()->c.send());
+        else c.send();
+    }
+
     private void updateSend(){if(send==null)return;send.setContentDescription(c.stopping()?"正在停止":c.running?"停止":"发送");((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));}
     /** Retries a failed user message; the bubble flips back to "发送中" immediately. */
     public void retrySend(Transcript.Row row){
