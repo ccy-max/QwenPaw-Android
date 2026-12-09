@@ -283,6 +283,8 @@ final class Ui {
             case "question"->"M12,3a9,9 0,1 0,0.01,0 M9.5,9.5Q9.5,7 12,7Q14.5,7 14.5,9Q14.5,10.5 13,11.5Q12,12.2 12,13.5 M12,16.5H12.1";
             case "chevron"->"M8,10L12,14L16,10";
             case "chevronUp"->"M8,14L12,10L16,14";
+            case "chevronDown"->"M6,9L12,15L18,9";
+            case "pin"->"M9,3H15L14,9L18,13V15H6V13L10,9Z M12,15V21";
             case "back"->"M15,5L8,12L15,19";
             case "plug"->"M9,3v6M15,3v6M7,9h10v2a5,5 0 0 1-10 0zM12,16v5";
             case "right"->"M9,5L16,12L9,19";

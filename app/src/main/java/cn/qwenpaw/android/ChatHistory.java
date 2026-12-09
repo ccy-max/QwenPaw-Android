@@ -68,9 +68,11 @@ final class ChatHistory {
         final String icon;
         final String hint;
         final JSONObject chat;
-        HomeRow(String header,String icon){this.header=header;this.icon=icon;this.hint=null;this.chat=null;}
-        private HomeRow(String hint){this.header=null;this.icon=null;this.hint=hint;this.chat=null;}
-        HomeRow(JSONObject chat){this.header=null;this.icon=null;this.hint=null;this.chat=chat;}
+        /** Stable id of the group/bucket this header belongs to; null for chats and hints. */
+        final String sectionKey;
+        HomeRow(String header,String icon,String sectionKey){this.header=header;this.icon=icon;this.sectionKey=sectionKey;this.hint=null;this.chat=null;}
+        private HomeRow(String hint){this.header=null;this.icon=null;this.sectionKey=null;this.hint=hint;this.chat=null;}
+        HomeRow(JSONObject chat){this.header=null;this.icon=null;this.sectionKey=null;this.hint=null;this.chat=chat;}
         static HomeRow hint(String text){return new HomeRow(text);}
         boolean isHeader(){return header!=null;}
         boolean isHint(){return hint!=null;}
@@ -102,11 +104,18 @@ final class ChatHistory {
      * split into pinned/today/7d/30d/older buckets. Falls back to buckets when groups are absent.
      */
     static List<HomeRow> homeRows(JSONArray chats, JSONArray groups, long now) {
+        return homeRows(chats,groups,now,java.util.Collections.emptySet());
+    }
+    /**
+     * Builds the visible home rows. A collapsed section keeps only its header so the user sees
+     * where to tap; the set survives process death through SharedPreferences.
+     */
+    static List<HomeRow> homeRows(JSONArray chats, JSONArray groups, long now, Set<String> collapsed) {
         List<HomeRow> rows=new ArrayList<>();
         List<JSONObject> all=sorted(chats);
         if(groups==null || groups.length()==0) {
             addBuckets(rows,all,now);
-            return rows;
+            return applyCollapse(rows,collapsed);
         }
         Set<String> known=new HashSet<>();
         for(int i=0;i<groups.length();i++) {
@@ -122,7 +131,7 @@ final class ChatHistory {
             }
             if(members.isEmpty()) {
                 if("custom".equals(Json.str(group,"kind"))) {
-                    rows.add(new HomeRow(groupName(group),groupIcon(group)));
+                    rows.add(new HomeRow(groupName(group),groupIcon(group),"group:"+id));
                     rows.add(HomeRow.hint("这个分组还没有对话"));
                 }
                 continue;
@@ -130,7 +139,7 @@ final class ChatHistory {
             if("default".equals(id) || "default".equals(Json.str(group,"kind"))) {
                 addBuckets(rows,members,now);
             } else {
-                rows.add(new HomeRow(groupName(group),groupIcon(group)));
+                rows.add(new HomeRow(groupName(group),groupIcon(group),"group:"+id));
                 for(JSONObject chat:members) rows.add(new HomeRow(chat));
             }
         }
@@ -141,7 +150,22 @@ final class ChatHistory {
             if(!known.contains(owner)) ungrouped.add(chat);
         }
         if(!ungrouped.isEmpty()) addBuckets(rows,ungrouped,now);
-        return rows;
+        return applyCollapse(rows,collapsed);
+    }
+    /** Keeps only the header of a folded section, hiding its chats and empty-group hint. */
+    private static List<HomeRow> applyCollapse(List<HomeRow> rows,Set<String> collapsed){
+        if(collapsed==null||collapsed.isEmpty())return rows;
+        List<HomeRow> visible=new ArrayList<>();
+        boolean skip=false;
+        for(HomeRow row:rows){
+            if(row.isHeader()){
+                skip=collapsed.contains(row.sectionKey);
+                visible.add(row);
+                continue;
+            }
+            if(!skip)visible.add(row);
+        }
+        return visible;
     }
 
     private static void addBuckets(List<HomeRow> rows,List<JSONObject> chats,long now) {
@@ -168,7 +192,7 @@ final class ChatHistory {
 
     private static void addBucket(List<HomeRow> rows,String label,List<JSONObject> chats) {
         if(chats.isEmpty()) return;
-        rows.add(new HomeRow(label,"clock"));
+        rows.add(new HomeRow(label,"clock","bucket:"+label));
         for(JSONObject chat:chats) rows.add(new HomeRow(chat));
     }
     private static Long parse(String value) {

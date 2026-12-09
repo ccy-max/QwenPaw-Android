@@ -323,6 +323,22 @@ public final class ChatController {
     }
     private void commandLoadFailed(String name,Exception e){commandsLoading=Math.max(0,commandsLoading-1);commandsError+=(commandsError.isEmpty()?"":"、")+name;if(e instanceof ApiClient.ApiException a&&a.status==401){failure(e);return;}emit();}
     private String settingKey(String kind) {return Accounts.settingPrefix(accountId)+agent+"|"+(chat==null?"draft":chat.optString("id"))+"|"+kind;}
+    /** Per-account collapsed home sections, keyed by group id or bucket name. */
+    private String homeCollapseKey(){return Accounts.settingPrefix(accountId)+"home|collapsedSections";}
+    public Set<String> collapsedHomeSections(){
+        String raw=prefs.getString(homeCollapseKey(),"");
+        Set<String> result=new HashSet<>();
+        for(String part:raw.split(";",-1))if(!part.isBlank())result.add(part);
+        return result;
+    }
+    public void toggleHomeSection(String key,boolean collapsed){
+        if(key==null||key.isBlank())return;
+        Set<String> next=collapsedHomeSections();
+        if(collapsed)next.add(key);else next.remove(key);
+        StringBuilder out=new StringBuilder();
+        for(String item:next)out.append(item).append(';');
+        prefs.edit().putString(homeCollapseKey(),out.toString()).apply();
+    }
     private String setting(String kind,String fallback) {return prefs.getString(settingKey(kind),fallback);}
     public void setApprovalLevel(String level) {approvalLevel=level;prefs.edit().putString(settingKey("level"),level).apply();emit();}
     public void saveDraft() {if(!accountId.isEmpty())prefs.edit().putString(settingKey("draft"),draft).apply();}

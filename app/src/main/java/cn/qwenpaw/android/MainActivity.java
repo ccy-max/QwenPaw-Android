@@ -521,9 +521,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(homeList==null||homeAdapter==null||!"home".equals(screen))return;
         String query=homeSearch==null?"":homeSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
         String key=c.chatsVersion+"/"+c.groupsVersion+"/"+c.archived+"/"+c.chatsLoading+"/"+query
-            +"/"+(c.chat==null?"":Json.str(c.chat,"id"));
+            +"/"+(c.chat==null?"":Json.str(c.chat,"id"))+"/"+c.collapsedHomeSections();
         if(key.equals(homeRowsKey))return;homeRowsKey=key;
-        List<ChatHistory.HomeRow> rows=ChatHistory.homeRows(c.chats,c.chatGroups,System.currentTimeMillis());
+        Set<String> collapsed=c.collapsedHomeSections();
+        List<ChatHistory.HomeRow> rows=ChatHistory.homeRows(c.chats,c.chatGroups,System.currentTimeMillis(),collapsed);
         List<ChatHistory.HomeRow> filtered=new ArrayList<>();
         if(query.isEmpty())filtered.addAll(rows);
         else for(ChatHistory.HomeRow row:rows)if(!row.isHeader()&&!row.isHint()&&Json.str(row.chat,"name").toLowerCase(Locale.ROOT).contains(query))filtered.add(row);
@@ -553,7 +554,17 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 LinearLayout header=row();header.setPadding(dp(4),dp(14),dp(4),dp(4));
                 header.addView(design.icon(entry.icon==null?"chat":entry.icon,MUTED,16));
                 TextView label=text(entry.header,11,MUTED);label.setPadding(dp(8),0,0,0);header.addView(label);
-                header.setContentDescription("分组："+entry.header);return header;
+                boolean folded=c.collapsedHomeSections().contains(entry.sectionKey);
+                ImageView chev=design.icon(folded?"right":"chevronDown",MUTED,14);
+                chev.setPadding(dp(6),0,0,0);header.addView(chev);
+                header.setContentDescription("分组："+entry.header+(folded?"，已收起，点击展开":"，点击收起"));
+                final String key=entry.sectionKey;final boolean wasFolded=folded;
+                header.setOnClickListener(v->{
+                    c.toggleHomeSection(key,!wasFolded);
+                    homeSignature="";
+                    renderHomeRows();
+                });
+                return header;
             }
             if(entry.isHint()){TextView empty=text(entry.hint,11,MUTED);empty.setPadding(dp(30),dp(2),dp(4),dp(10));return empty;}
             JSONObject chat=entry.chat;boolean running=Json.str(chat,"status").equals("running");
@@ -561,6 +572,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             LinearLayout item=row();item.setPadding(dp(4),dp(10),dp(4),dp(10));item.setBackground(design.ripple(BG,12));
             LinearLayout words=column();LinearLayout first=row();
             TextView name=design.heading(Json.str(chat,"name","New Chat"),14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            if(chat.optBoolean("pinned")){
+                ImageView pin=design.icon("pin",Ui.ACCENT,12);pin.setPadding(dp(6),0,0,0);
+                pin.setContentDescription("已置顶");first.addView(pin);
+            }
             if(running){View dot=new View(MainActivity.this);dot.setBackground(design.shape(ACCENT,4,0));LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.leftMargin=dp(8);first.addView(dot,dotParams);}
             words.addView(first);design.gap(words,4);
             TextView detail=text(ChatHistory.displayTime(chat)+(running?" · 运行中":""),11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
