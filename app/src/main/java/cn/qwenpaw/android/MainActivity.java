@@ -365,7 +365,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // screen even when nothing was below the fold.
                 boolean below=v.canScrollVertically(1);
                 if(below&&dy<0&&c.autoFollow)c.pauseFollow();
-                else if(!below&&!c.autoFollow){c.autoFollow=true;adapter.followProcessDetails(v);}
+                // Re-arming at the bottom must respect the setting; otherwise turning the
+                // "auto follow" toggle off would silently switch itself back on on scroll.
+                else if(!below&&!c.autoFollow&&appPrefs().autoFollow()){c.autoFollow=true;adapter.followProcessDetails(v);}
                 followChanged();
             }
         });
