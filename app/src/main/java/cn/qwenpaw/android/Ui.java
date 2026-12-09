@@ -42,11 +42,10 @@ final class Ui {
         // tokens must follow the resolved configuration too - otherwise XML is dark while our
         // views stay light (or vice versa).
         int explicit=prefs==null?AppPrefs.THEME_FOLLOW:prefs.theme();
-        if(explicit==AppPrefs.THEME_DARK) dark=true;
-        else if(explicit==AppPrefs.THEME_LIGHT) dark=false;
-        else dark=(contextRes()!=null && (contextRes().getConfiguration().uiMode
+        boolean systemNight=contextRes()!=null && (contextRes().getConfiguration().uiMode
             & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-            == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        dark=AppPrefs.resolveDark(explicit,systemNight);
         if(prefs!=null) ACCENT=prefs.accentColor();
         if(dark){
             INK=0xffe6e9ef; MUTED=0xff9aa5b5; BG=0xff11151a;

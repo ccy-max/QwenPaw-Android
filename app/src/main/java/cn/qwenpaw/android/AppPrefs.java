@@ -47,6 +47,13 @@ final class AppPrefs {
     }
     private static int clamp(int value,int lo,int hi){return value<lo?lo:value>hi?hi:value;}
 
+    /** Pure resolution of light/dark from the explicit setting and the system night flag. */
+    static boolean resolveDark(int explicit, boolean systemNight){
+        if(explicit==THEME_DARK)return true;
+        if(explicit==THEME_LIGHT)return false;
+        return systemNight; // THEME_FOLLOW
+    }
+
     Context context(){return context;}
     int theme(){return theme;}
     int fontIndex(){return fontIndex;}
