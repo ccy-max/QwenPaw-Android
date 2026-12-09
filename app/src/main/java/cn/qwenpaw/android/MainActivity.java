@@ -41,6 +41,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private RecyclerView list;
     /** Mirrors the floating button's visibility so scroll callbacks only pay for real changes. */
     private boolean followShown;
+    /** Pull-to-refresh host on the home screen; null outside it. */
+    private PullToRefreshLayout homeRefresh;
     private MessageAdapter adapter;
     private TextView status,title,accountLine;
     private LinearLayout titleBox;
@@ -365,7 +367,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
-        tailScrollQueued=false;list=null;adapter=null;empty=null;
+        tailScrollQueued=false;list=null;adapter=null;empty=null;homeRefresh=null;
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         LinearLayout page=column();setRoot(page);
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
@@ -393,8 +395,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         });LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(52));searchParams.topMargin=dp(4);page.addView(homeSearch,searchParams);
         FrameLayout center=new FrameLayout(this);page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
         homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));
-        homeAdapter=new HomeAdapter();homeList.setAdapter(homeAdapter);center.addView(homeList,new FrameLayout.LayoutParams(-1,-1));
-        homeEmpty=homeEmptyView();center.addView(homeEmpty,new FrameLayout.LayoutParams(-1,-1));
+        homeAdapter=new HomeAdapter();homeList.setAdapter(homeAdapter);
+        homeEmpty=homeEmptyView();
+        // 下拉刷新只包住会话列表：空态也一起下滑，手势在列表顶部时才会被接管。
+        homeRefresh=new PullToRefreshLayout(this);
+        homeRefresh.addView(homeList,new FrameLayout.LayoutParams(-1,-1));
+        homeRefresh.addView(homeEmpty,new FrameLayout.LayoutParams(-1,-1));
+        homeRefresh.setTarget(homeList);
+        homeRefresh.setOnRefresh(()->{homeError=false;homeMessage="";updateStatus();c.refreshChatGroups();loadHomeChats();});
+        center.addView(homeRefresh,new FrameLayout.LayoutParams(-1,-1));
         homeList.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)openChat(row.chat);}});
         homeList.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)chatActions(row.chat);}return true;});
         updateHomeHeader();updateStatus();renderHomeRows();
@@ -472,8 +481,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void loadHomeChats(){
         c.refreshChats(
-            ()->{if("home".equals(screen)){homeError=false;homeMessage="";renderHomeRows();updateStatus();}},
-            ()->{if("home".equals(screen)){homeError=true;homeMessage=c.status;updateStatus();}});
+            ()->{if(homeRefresh!=null)homeRefresh.setRefreshing(false);
+                if("home".equals(screen)){homeError=false;homeMessage="";renderHomeRows();updateStatus();}},
+            ()->{if(homeRefresh!=null)homeRefresh.setRefreshing(false);
+                if("home".equals(screen)){homeError=true;homeMessage=c.status;updateStatus();}});
     }
     private void updateStatus(){
         if(statusBanner==null)return;
