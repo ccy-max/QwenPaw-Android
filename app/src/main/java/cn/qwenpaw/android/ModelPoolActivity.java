@@ -21,6 +21,8 @@ public final class ModelPoolActivity extends ManagementActivity {
     private java.util.Set<String> selected=new java.util.HashSet<>();
     private int total=0;
     private int selectedCount=0;
+    /** Which model the agent is actually using; shown so the row can say "当前正在使用". */
+    private String activeProvider="",activeModel="";
     private boolean hasMore=false;
     private String query="";
     private LinearLayout list;
@@ -49,7 +51,9 @@ public final class ModelPoolActivity extends ManagementActivity {
                 append(enabled,Json.array(chosen.opt("models")));
                 if(Json.array(chosen.opt("models")).length()<PAGE) break;
             }
-            return Json.obj("page",page,"selected",enabled);
+            JSONObject slot=object(api.call("GET","/models/active?scope=effective&agent_id="+ApiClient.enc(api.agent),null));
+            JSONObject live=Json.object(slot.opt("active_llm"));
+            return Json.obj("page",page,"selected",enabled,"live",live);
         },data->{
             JSONObject page=Json.object(data.opt("page"));
             JSONArray rows=Json.array(page.opt("models"));
@@ -59,6 +63,8 @@ public final class ModelPoolActivity extends ManagementActivity {
             for(int i=0;i<chosen.length();i++){JSONObject m=Json.object(chosen.opt(i));selected.add(Json.str(m,"id"));}
             total=page.optInt("total",models.length());
             selectedCount=page.optInt("selected_count",selected.size());
+            JSONObject live=Json.object(data.opt("live"));
+            activeProvider=Json.str(live,"provider_id");activeModel=Json.str(live,"model");
             hasMore=models.length()<total;
             show();
         });
@@ -174,6 +180,13 @@ public final class ModelPoolActivity extends ManagementActivity {
         LinearLayout box=ui.column();ui.padding(box,20,8);
         TextView name=ui.text(Json.str(m,"name",id),14,Ui.INK);name.setTypeface(Typeface.MONOSPACE);
         box.addView(name);ui.gap(box,10);
+        boolean active=id.equals(activeModel)&&provider.equals(activeProvider);
+        box.addView(ui.outlineButton(active?"当前默认模型":"设为默认模型",null,v->useAsCurrent(id)),
+            new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(box,8);
+        box.addView(ui.outlineButton("测试这个模型",null,v->testModel(id)),
+            new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(box,8);
         box.addView(ui.outlineButton("高级参数（上下文长度、能力）",null,v->editConfig(m)),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
@@ -197,6 +210,20 @@ public final class ModelPoolActivity extends ManagementActivity {
      * Per-model overrides. The server treats every field as optional, so this sends only what the
      * user can set here and leaves thinking control / generate kwargs to the desktop console.
      */
+    /** Writes the agent-scoped selection the chat composer reads, so both entry points agree. */
+    private void useAsCurrent(String modelId){
+        JSONObject body=Json.obj("provider_id",provider,"model",modelId,"model_type","chat",
+            "scope","agent","agent_id",agent);
+        task("正在设置默认模型…",api->api.call("PUT","/models/active",body),
+            r->{toast("已设为默认模型（已打开的对话仍用各自的模型）");load(0);});
+    }
+
+    private void testModel(String modelId){
+        task("正在测试模型…",
+            api->object(api.call("POST","/models/"+ApiClient.enc(provider)+"/models/test",Json.obj("model_id",modelId))),
+            r->notice("模型测试",ModelsActivity.describeTest(r)));
+    }
+
     private void editConfig(JSONObject m){
         String id=Json.str(m,"id");
         LinearLayout form=ui.column();ui.padding(form,20,8);
