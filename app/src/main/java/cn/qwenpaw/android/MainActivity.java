@@ -573,8 +573,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             LinearLayout words=column();LinearLayout first=row();
             TextView name=design.heading(Json.str(chat,"name","New Chat"),14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
             if(chat.optBoolean("pinned")){
-                ImageView pin=design.icon("pin",Ui.ACCENT,12);pin.setPadding(dp(6),0,0,0);
-                pin.setContentDescription("已置顶");first.addView(pin);
+                // A 12dp outline pin was too faint next to 14sp text; give it a soft blue chip
+                // so the pinned state reads at a glance without shouting.
+                LinearLayout pinChip=column();pinChip.setBackground(design.shape(Ui.TINT,9,0));
+                pinChip.setPadding(dp(3),dp(3),dp(3),dp(3));
+                pinChip.addView(design.icon("pin",Ui.ACCENT,14));
+                LinearLayout.LayoutParams pinParams=new LinearLayout.LayoutParams(dp(22),dp(22));
+                pinParams.leftMargin=dp(6);pinChip.setLayoutParams(pinParams);
+                pinChip.setContentDescription("已置顶");first.addView(pinChip);
             }
             if(running){View dot=new View(MainActivity.this);dot.setBackground(design.shape(ACCENT,4,0));LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.leftMargin=dp(8);first.addView(dot,dotParams);}
             words.addView(first);design.gap(words,4);
