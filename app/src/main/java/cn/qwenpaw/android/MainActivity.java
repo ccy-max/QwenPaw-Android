@@ -523,8 +523,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         String key=c.chatsVersion+"/"+c.groupsVersion+"/"+c.archived+"/"+c.chatsLoading+"/"+query
             +"/"+(c.chat==null?"":Json.str(c.chat,"id"))+"/"+c.collapsedHomeSections();
         if(key.equals(homeRowsKey))return;homeRowsKey=key;
-        Set<String> collapsed=c.collapsedHomeSections();
-        List<ChatHistory.HomeRow> rows=ChatHistory.homeRows(c.chats,c.chatGroups,System.currentTimeMillis(),collapsed);
+        // While searching, ignore folding: a chat inside a collapsed group must still be findable.
+        Set<String> collapsed=query.isEmpty()?c.collapsedHomeSections():java.util.Collections.emptySet();
+        long nowMs=System.currentTimeMillis();
+        // The empty state must reflect whether the account has any chats, not whether every
+        // section happens to be folded: collapsing everything used to show "还没有对话".
+        boolean hasChat=false;
+        if(c.chats!=null)for(int i=0;i<c.chats.length();i++)if(c.chats.optJSONObject(i)!=null){hasChat=true;break;}
+        List<ChatHistory.HomeRow> rows=ChatHistory.homeRows(c.chats,c.chatGroups,nowMs,collapsed);
         List<ChatHistory.HomeRow> filtered=new ArrayList<>();
         if(query.isEmpty())filtered.addAll(rows);
         else for(ChatHistory.HomeRow row:rows)if(!row.isHeader()&&!row.isHint()&&Json.str(row.chat,"name").toLowerCase(Locale.ROOT).contains(query))filtered.add(row);
@@ -532,7 +538,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         for(ChatHistory.HomeRow row:rows)signature.append(row.isHeader()?row.header:row.isHint()?"hint:"+row.hint:Json.str(row.chat,"id")+"#"+Json.str(row.chat,"name")+"#"+Json.str(row.chat,"status")+"#"+Json.str(row.chat,"updated_at")+"#"+row.chat.optBoolean("pinned")).append(';');
         String next=signature.toString();if(next.equals(homeSignature))return;homeSignature=next;
         homeAdapter.submit(filtered);
-        boolean hasChat=false;for(ChatHistory.HomeRow row:filtered)if(row.chat!=null){hasChat=true;break;}
+        // A search with no visible matches is still a distinct empty state.
+        if(!query.isEmpty()){
+            boolean anyMatch=false;
+            for(ChatHistory.HomeRow row:filtered)if(row.chat!=null){anyMatch=true;break;}
+            hasChat=anyMatch;
+        }
         boolean showEmpty=!hasChat&&!c.chatsLoading;
         if(showEmpty)updateEmptyCopy(!query.isEmpty());
         homeEmpty.setVisibility(showEmpty?View.VISIBLE:View.GONE);

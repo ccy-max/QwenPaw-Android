@@ -63,6 +63,19 @@ public class HomeCollapseTest {
             r -> r.chat != null && "today".equals(Json.str(r.chat, "id"))));
     }
 
+    /** Collapsing everything must leave headers for every section - never a blank list. */
+    @Test public void collapsingEverySectionStillLeavesHeaders() {
+        JSONArray groups = Json.arr(group("g1"), group("g2"));
+        JSONArray chats = Json.arr(chat("a", false, "g1"), chat("b", false, "g2"));
+        Set<String> all = Set.of("group:g1", "group:g2", "bucket:今天");
+        List<ChatHistory.HomeRow> folded = ChatHistory.homeRows(chats, groups, NOW, all);
+        assertTrue("list must not be empty", !folded.isEmpty());
+        assertEquals(2, folded.size());
+        for (ChatHistory.HomeRow row : folded) assertTrue(row.isHeader());
+        assertEquals("group:g1", folded.get(0).sectionKey);
+        assertEquals("group:g2", folded.get(1).sectionKey);
+    }
+
     @Test public void emptyFoldedGroupKeepsHeaderOnly() {
         JSONArray groups = Json.arr(group("g1"));
         List<ChatHistory.HomeRow> folded = ChatHistory.homeRows(new JSONArray(), groups, NOW,
