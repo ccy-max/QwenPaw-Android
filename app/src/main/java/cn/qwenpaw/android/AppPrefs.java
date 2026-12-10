@@ -15,7 +15,8 @@ final class AppPrefs {
     static final String FILE="app-settings";
     static final String THEME="app.theme", FONT="app.fontScale", ACCENT="app.accent",
         DENSITY="app.density", AUTO_FOLLOW="app.autoFollow", SEND_CONFIRM="app.sendConfirm",
-        ENTER_SEND="app.enterSend", FOLLOW_BUTTON="app.followButton";
+        ENTER_SEND="app.enterSend", FOLLOW_BUTTON="app.followButton",
+        KEEP_AWAKE="app.keepAwake";
 
     /** Theme modes match AppCompatDelegate values plus FOLLOW=0 used as "follow system". */
     static final int THEME_FOLLOW=0, THEME_LIGHT=1, THEME_DARK=2;
@@ -27,7 +28,7 @@ final class AppPrefs {
     private final Context context;
     private final SharedPreferences prefs;
     private int theme,fontIndex,accentIndex,density;
-    private boolean autoFollow=true,sendConfirm,enterSend,followButton=true;
+    private boolean autoFollow=true,sendConfirm,enterSend,followButton=true,keepAwake=true;
 
     AppPrefs(Context context){
         this.context=context.getApplicationContext();
@@ -44,6 +45,7 @@ final class AppPrefs {
         sendConfirm=prefs.getBoolean(SEND_CONFIRM,false);
         enterSend=prefs.getBoolean(ENTER_SEND,true);
         followButton=prefs.getBoolean(FOLLOW_BUTTON,true);
+        keepAwake=prefs.getBoolean(KEEP_AWAKE,true);
     }
     private static int clamp(int value,int lo,int hi){return value<lo?lo:value>hi?hi:value;}
 
@@ -66,6 +68,7 @@ final class AppPrefs {
     boolean sendConfirm(){return sendConfirm;}
     boolean enterSend(){return enterSend;}
     boolean followButton(){return followButton;}
+    boolean keepAwake(){return keepAwake;}
 
     void theme(int value){theme=clamp(value,0,2);prefs.edit().putInt(THEME,theme).apply();}
     void fontIndex(int value){fontIndex=clamp(value,0,FONT_LABELS.length-1);prefs.edit().putInt(FONT,fontIndex).apply();}
@@ -75,4 +78,5 @@ final class AppPrefs {
     void sendConfirm(boolean value){sendConfirm=value;prefs.edit().putBoolean(SEND_CONFIRM,value).apply();}
     void enterSend(boolean value){enterSend=value;prefs.edit().putBoolean(ENTER_SEND,value).apply();}
     void followButton(boolean value){followButton=value;prefs.edit().putBoolean(FOLLOW_BUTTON,value).apply();}
+    void keepAwake(boolean value){keepAwake=value;prefs.edit().putBoolean(KEEP_AWAKE,value).apply();}
 }

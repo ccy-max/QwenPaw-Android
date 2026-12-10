@@ -41,6 +41,15 @@ public class StatusTextTest {
         assertEquals("请求失败 (500)", StatusText.friendly(error));
     }
 
+    @Test public void levelsSeparateLinkTroubleProgressAndQuietInfo() {
+        assertEquals(StatusText.LEVEL_LINK, StatusText.level("网络中断，正在重连…",false,0));
+        assertEquals(StatusText.LEVEL_LINK, StatusText.level("连接中断，每 30 秒自动重试；也可点击停止或手动重连",false,0));
+        assertEquals(StatusText.LEVEL_LINK, StatusText.level("正在恢复连接…",false,0));
+        assertEquals(StatusText.LEVEL_ERROR, StatusText.level("发送失败，请检查网络后重试",true,0));
+        assertEquals(StatusText.LEVEL_PROGRESS, StatusText.level("正在读取对话…",false,0));
+        assertEquals(StatusText.LEVEL_PROGRESS, StatusText.level("已连接",false,2));
+        assertEquals(StatusText.LEVEL_INFO, StatusText.level("已连接",false,0));
+    }
     @Test public void flagsErrorStatuses() {
         assertEquals(true, StatusText.isError("停止未确认，可再次点击停止"));
         assertEquals(true, StatusText.isError("生成失败，请查看错误信息"));

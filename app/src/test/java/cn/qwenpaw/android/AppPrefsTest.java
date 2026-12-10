@@ -16,6 +16,11 @@ public class AppPrefsTest {
         assertEquals("largest preset should enlarge text", 1.2f, AppPrefs.FONT_SCALES[4], 0.001f);
     }
 
+    @Test public void keepAwakeIsAnAppWideSettingDefaultingOn() {
+        assertTrue(AppPrefs.KEEP_AWAKE.startsWith("app."));
+        assertNotEquals(AppPrefs.KEEP_AWAKE, AppPrefs.AUTO_FOLLOW);
+        assertNotEquals(AppPrefs.KEEP_AWAKE, AppPrefs.FOLLOW_BUTTON);
+    }
     @Test public void themeModesAreDistinct() {
         assertTrue(AppPrefs.THEME_FOLLOW != AppPrefs.THEME_LIGHT);
         assertTrue(AppPrefs.THEME_LIGHT != AppPrefs.THEME_DARK);

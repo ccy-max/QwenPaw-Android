@@ -114,7 +114,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void openRecovery(){screen="recovery";startActivity(new Intent(this,UpdateRecoveryActivity.class));finish();}
     @Override protected void onStart(){super.onStart();if(c!=null&&!isFinishing())c.attach(this);ui.postDelayed(()->{if(!isFinishing()&&!isDestroyed())updater.check(false);},1500);}
-    @Override protected void onResume(){super.onResume();lastNavigation.clear();if(updater!=null&&!isFinishing())updater.resume();}
+    @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();}
     @Override protected void onStop(){if(c!=null){c.saveDraft();c.detach(this);}super.onStop();}
     @Override protected void onDestroy(){if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
     @Override public void onBackPressed(){
@@ -245,7 +245,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void showLogin(String target){
         JSONObject account=Accounts.find(c.accounts,target);if(account==null)target="";
         if(c.signingIn && !target.equals(loginTarget))c.cancelLogin();
-        screen="login";loginTarget=target;connectFrom=c.signIns;accountLine=null;titleBox=null;if(!c.signingIn)c.loginStatus="";
+        screen="login";applyKeepScreenOn();loginTarget=target;connectFrom=c.signIns;accountLine=null;titleBox=null;if(!c.signingIn)c.loginStatus="";
         LinearLayout outer=column();setRoot(outer);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-1));LinearLayout form=column();form.setPadding(dp(8),dp(16),dp(8),dp(20));scroll.addView(form);
         if(c.loggedIn){LinearLayout nav=row();nav.addView(design.circleButton("返回会话列表","back",false,v->{c.cancelLogin();showHome();}));form.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));design.gap(form,8);}
         LinearLayout brand=row();ImageView logo=design.icon("paw",ACCENT,32);brand.addView(logo);TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);form.addView(brand);design.gap(form,18);
@@ -303,8 +303,18 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }catch(IllegalArgumentException e){notice(e.getMessage());}
     }
     MessageActions.Registry messageActions(){return messageActions;}
+    /**
+     * Keeps the screen awake only while a conversation is open and the setting is on. The flag is
+     * cleared elsewhere so leaving the chat restores the system timeout instead of holding the
+     * display on across the whole app.
+     */
+    private void applyKeepScreenOn(){
+        boolean on="chat".equals(screen)&&appPrefs().keepAwake();
+        if(on)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
     private void showChat(){
-        screen="chat";homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
+        screen="chat";applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
         titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->{if(c.chat==null)showHome();else chatActions(c.chat);});
@@ -414,7 +424,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
     private void showHome(){
-        screen="home";homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
+        screen="home";applyKeepScreenOn();homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
@@ -551,11 +561,22 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 ||value.startsWith("连接中断")||value.startsWith("网络中断")||value.startsWith("登录已过期")||c.uploads>0;
             visible=error||important;
         }
-        statusText.setText(value);statusText.setTextColor(error?Ui.DANGER:MUTED);
-        statusIcon.setImageDrawable(new Ui.Glyph(error?"warning":"clock",error?Ui.DANGER:MUTED));
-        statusBanner.setBackground(design.shape(error?Ui.DANGER_BG:Ui.SOFT,12,0));
-        statusRetry.setVisibility(error?View.VISIBLE:View.GONE);
-        statusBanner.setVisibility(visible?View.VISIBLE:View.GONE);
+        statusText.setText(value);
+        // Three semantic levels, so a dropped connection no longer looks like a routine "正在加载…":
+        // failure = red, link trouble = amber (with retry), progress = accent, idle info = muted.
+        int level=StatusText.level(value,error,c.uploads);
+        boolean link=level==StatusText.LEVEL_LINK;
+        int tone=level==StatusText.LEVEL_ERROR?Ui.DANGER:link?Ui.WARNING
+            :level==StatusText.LEVEL_PROGRESS?Ui.ACCENT:Ui.MUTED;
+        String glyph=level==StatusText.LEVEL_ERROR||link?"warning":"clock";
+        int background=level==StatusText.LEVEL_ERROR?Ui.DANGER_BG:link?Ui.WARNING_BG:Ui.SOFT;
+        statusText.setTextColor(tone);
+        statusIcon.setImageDrawable(new Ui.Glyph(glyph,tone));
+        statusBanner.setBackground(design.shape(background,12,link?Ui.WARNING_LINE:0));
+        statusRetry.setVisibility(level==StatusText.LEVEL_ERROR||link?View.VISIBLE:View.GONE);
+        // Link trouble and progress are worth a banner even when the older keyword list missed them
+        // (e.g. "正在恢复连接…"); quiet statuses ("已连接") still stay hidden.
+        statusBanner.setVisibility(level==StatusText.LEVEL_ERROR||link||level==StatusText.LEVEL_PROGRESS?View.VISIBLE:View.GONE);
     }
     private void retryConnection(){
         if("home".equals(screen)){

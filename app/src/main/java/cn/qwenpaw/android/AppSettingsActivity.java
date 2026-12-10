@@ -70,6 +70,7 @@ public final class AppSettingsActivity extends AppCompatActivity {
             toggle("发送前确认","避免误触，发送时先弹确认",prefs.sendConfirm(),prefs::sendConfirm);
             toggle("回车发送消息","关闭后回车换行、点按钮发送",prefs.enterSend(),prefs::enterSend);
             toggle("显示回到底部按钮","关闭后仅靠手动滚动查看历史",prefs.followButton(),v->{prefs.followButton(v);restart();});
+            toggle("会话页面保持屏幕常亮","聊天时不自动熄屏，退出会话后恢复系统设置",prefs.keepAwake(),prefs::keepAwake);
         });
         section("数据与隐私",()->{
             long bytes=cacheSize();

@@ -42,6 +42,18 @@ final class StatusText {
         return false;
     }
 
+    /** Banner severity; a dropped link must never look like a routine progress line. */
+    static final int LEVEL_ERROR=0,LEVEL_LINK=1,LEVEL_PROGRESS=2,LEVEL_INFO=3;
+    static int level(String status,boolean error,int uploads){
+        String value=status==null?"":status;
+        if(error)return LEVEL_ERROR;
+        if(value.startsWith("网络中断")||value.startsWith("连接中断")||value.startsWith("连接已断开")
+            ||value.contains("正在重连")||value.contains("正在重新连接")||value.contains("正在恢复连接")
+            ||value.contains("自动重试"))return LEVEL_LINK;
+        if(uploads>0||value.startsWith("正在加载")||value.startsWith("正在读取")
+            ||value.startsWith("正在停止")||value.startsWith("正在压缩"))return LEVEL_PROGRESS;
+        return LEVEL_INFO;
+    }
     /** True when a status reports a problem rather than progress or success. */
     static boolean isError(String status) {
         return status != null && (status.contains("未确认") || status.contains("生成失败")
