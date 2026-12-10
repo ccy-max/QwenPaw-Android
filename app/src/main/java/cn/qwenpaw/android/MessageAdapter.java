@@ -103,6 +103,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         destroyDiagrams(holder.box);holder.box.removeAllViews();
         // The prose view died with the children; a stale reference would be written to off-screen.
         holder.streamId="";holder.streamSource="";holder.streamPhase="";holder.streamText=null;
+        holder.thinkingId="";holder.thinkingSource="";holder.thinkingText=null;
     }
     private void destroyDiagrams(ViewGroup group){for(int i=0;i<group.getChildCount();i++){View v=group.getChildAt(i);if(v instanceof DiagramView d)d.destroy();else if(v instanceof ViewGroup g)destroyDiagrams(g);}}
     @Override public void onBindViewHolder(Holder h,int position) {
@@ -116,6 +117,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         destroyDiagrams(h.box);h.box.removeAllViews();
         h.streamId="";h.streamText=null;h.streamSource="";h.streamPhase="";proseCreated=null;
+        h.thinkingId="";h.thinkingSource="";h.thinkingText=null;
         // Holders are recycled across every row kind, and the tail row pins height to 1px.
         // Without resetting here a file row could inherit that and collapse to a sliver.
         h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));
@@ -251,6 +253,14 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(attached==null)return false;
         RecyclerView.ViewHolder holder=attached.findViewHolderForAdapterPosition(position);
         if(!(holder instanceof Holder h))return false;
+        // Live thinking row: swap only the two-line tail, leaving the spinner and header intact.
+        if(r.kind.equals("thinking")&&!r.done&&!r.failed&&!r.interrupted
+                &&h.thinkingId.equals(r.id)&&h.thinkingText!=null
+                &&StreamedText.canPatchThinking(false,false,false,h.thinkingSource,r.text)){
+            h.thinkingSource=r.text;
+            h.thinkingText.setText(thinkingTail(r.text));
+            return true;
+        }
         if(!h.streamId.equals(r.id)||h.streamText==null)return false;
         // A phase change swaps the row header ("中间输出" label -> "正在回复"/"最终回复" badge),
         // which no text-only patch can reproduce. Force a rebuild so the header stays correct.
@@ -372,7 +382,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // A thinking step in progress shows its newest two lines in place; opening it still gives
         // the full chain, which keep following the stream to the bottom.
         if(r.kind.equals("thinking")&&!r.done&&!open&&!r.text.isBlank()){
-            addThinkingPreview(h.box,r);
+            addThinkingPreview(h,h.box,r);
             return;
         }
         if(!open||!expandable)return;
@@ -398,7 +408,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
      * Reasoning streams in, so the newest text is the part worth showing; tapping the row header
      * still opens the whole chain.
      */
-    private void addThinkingPreview(LinearLayout parent,Transcript.Row r){
+    private void addThinkingPreview(Holder h,LinearLayout parent,Transcript.Row r){
         // Show the newest text: the beginning of a long reasoning chain is the least useful part.
         String tail=thinkingTail(r.text);
         TextView preview=activity.text(tail,12,Ui.MUTED);
@@ -407,6 +417,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         preview.setLineSpacing(activity.dp(3),1);
         preview.setPadding(activity.dp(25),activity.dp(2),activity.dp(6),activity.dp(4));
         parent.addView(preview);
+        if(!r.done&&!r.failed&&!r.interrupted){
+            h.thinkingId=r.id;h.thinkingSource=r.text;h.thinkingText=preview;
+        }
     }
 
     /**
@@ -538,6 +551,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         final LinearLayout box;
         /** Streaming reuse slots: which row is bound and the prose view that can be updated in place. */
         String streamId="";String streamSource="";String streamPhase="";TextView streamText;
+        /** Live thinking row: its two-line preview can be swapped without rebuilding the spinner. */
+        String thinkingId="";String thinkingSource="";TextView thinkingText;
         Holder(LinearLayout box){super(box);this.box=box;}
     }
 

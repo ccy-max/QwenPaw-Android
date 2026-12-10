@@ -68,4 +68,28 @@ public class StreamedTextTest {
             prior=delta;
         }
     }
+
+    @Test public void thinkingTailPatchesAcrossTicks(){
+        // A running thinking step streams by extending its text; its two-line preview must be
+        // patchable in place or the row rebuild restarts the spinner and the flow looks frozen.
+        String prior="分析";
+        for(String delta:new String[]{"分析用户","分析用户意","分析用户意图","分析用户意图，逐步","分析用户意图，逐步推理"}){
+            assertTrue(StreamedText.canPatchThinking(false,false,false,prior,delta));
+            prior=delta;
+        }
+    }
+
+    @Test public void thinkingFinishedOrRewrittenRebuilds(){
+        assertFalse(StreamedText.canPatchThinking(true,false,false,"a","ab"));
+        assertFalse(StreamedText.canPatchThinking(false,true,false,"a","ab"));
+        assertFalse(StreamedText.canPatchThinking(false,false,true,"a","ab"));
+        assertFalse(StreamedText.canPatchThinking(false,false,false,"第二版","第一版"));
+    }
+
+    @Test public void thinkingTailShownFromEnd(){
+        assertEquals("短文本",MessageAdapter.thinkingTail("短文本"));
+        String longText="A".repeat(400);
+        String tail=MessageAdapter.thinkingTail(longText);
+        assertTrue(tail.startsWith("…")&&tail.length()<longText.length());
+    }
 }

@@ -27,6 +27,18 @@ final class StreamedText {
         return !hasBlockStructure(next);
     }
 
+    /**
+     * A running thinking step only shows a two-line tail, so the row shape never changes while it
+     * streams. Patching that one TextView avoids rebuilding the row - which used to restart the
+     * spinner animation and made reasoning look like it was not flowing at all.
+     */
+    static boolean canPatchThinking(boolean done,boolean interrupted,boolean failed,
+                                    String previous,String next){
+        if(done||interrupted||failed)return false;
+        if(previous==null||next==null)return false;
+        return next.startsWith(previous);
+    }
+
     /** Content whose layout depends on more than one paragraph of flowed text. */
     static boolean hasBlockStructure(String text){
         if(text==null||text.isEmpty())return false;
