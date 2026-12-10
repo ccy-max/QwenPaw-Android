@@ -49,6 +49,17 @@ public class StreamRecoveryTest {
         t.history(new JSONArray("[{\"role\":\"assistant\",\"status\":null,\"content\":[{\"type\":\"file\",\"filename\":null,\"file_url\":\"/files/report.pdf\"}]}]"));
         assertEquals("report.pdf",t.rows().get(0).title);
     }
+    @Test public void contentDeltasInvalidateCachedRows(){
+        Transcript t=new Transcript();
+        t.accept(Json.obj("object","content","msg_id","m1","index",0,"delta",false,"type","reasoning","text","The"));
+        assertEquals("The",t.rows().get(0).text);
+        t.accept(Json.obj("object","content","msg_id","m1","index",0,"delta",true,"text"," user says"));
+        // The row cache used to survive in-place deltas, so long reasoning stayed at its first word.
+        assertEquals("The user says",t.rows().get(0).text);
+        assertEquals("thinking",t.rows().get(0).kind);
+        t.accept(Json.obj("object","content","msg_id","m1","index",0,"delta",true,"text",": hello"));
+        assertEquals("The user says: hello",t.rows().get(0).text);
+    }
     @Test public void reconnectBudgetResetsOnlyAfterLiveEventFollowingReplay() {
         StreamRecovery r=new StreamRecovery();
         for(int i=0;i<StreamRecovery.FAST_ATTEMPTS;i++)r.nextDelay();

@@ -124,6 +124,10 @@ public final class Transcript {
             Json.put(block,k,value);
         }
         try { content.put(index,block); } catch(JSONException ex) { throw new IllegalArgumentException(ex); }
+        // A content delta mutates a message in place. Without bumping the revision the cached
+        // rows() kept serving the pre-delta text, so long reasoning looked frozen until the next
+        // whole-message snapshot arrived.
+        revision++;
     }
     public List<Row> rows() {
         if(rowsCache!=null&&rowsRevision==revision&&java.util.Objects.equals(rowsError,error))return rowsCache;
