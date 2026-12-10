@@ -103,7 +103,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         destroyDiagrams(holder.box);holder.box.removeAllViews();
         // The prose view died with the children; a stale reference would be written to off-screen.
         holder.streamId="";holder.streamSource="";holder.streamPhase="";holder.streamText=null;
-        holder.thinkingId="";holder.thinkingSource="";holder.thinkingText=null;
+        holder.thinkingId="";holder.thinkingSource="";holder.thinkingText=null;holder.streamFlat=false;
     }
     private void destroyDiagrams(ViewGroup group){for(int i=0;i<group.getChildCount();i++){View v=group.getChildAt(i);if(v instanceof DiagramView d)d.destroy();else if(v instanceof ViewGroup g)destroyDiagrams(g);}}
     @Override public void onBindViewHolder(Holder h,int position) {
@@ -117,7 +117,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         destroyDiagrams(h.box);h.box.removeAllViews();
         h.streamId="";h.streamText=null;h.streamSource="";h.streamPhase="";proseCreated=null;
-        h.thinkingId="";h.thinkingSource="";h.thinkingText=null;
+        h.thinkingId="";h.thinkingSource="";h.thinkingText=null;h.streamFlat=false;
         // Holders are recycled across every row kind, and the tail row pins height to 1px.
         // Without resetting here a file row could inherit that and collapse to a sliver.
         h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));
@@ -209,8 +209,15 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             if(!r.outputPhase.isEmpty()){TextView phase=ui.text(r.outputPhase.equals("final")?"最终回复":"正在回复",11,Ui.ACCENT);phase.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(4));phase.setBackground(ui.shape(Ui.TINT,8,0));LinearLayout.LayoutParams badge=new LinearLayout.LayoutParams(-2,-2);badge.leftMargin=activity.dp(8);author.addView(phase,badge);}
             h.box.addView(author);ui.gap(h.box,8);
         }
+        boolean liveText=!user&&!r.done&&!r.interrupted&&!r.failed;
+        if(liveText){
+            // One TextView while the answer streams: the row keeps a stable shape, so each delta is a
+            // text swap instead of a full rebuild. Final/rich layout (tables, diagrams, actions) is
+            // restored as soon as the row is marked done.
+            markdownText(h.box,r.text,intermediate,false);
+        }
         Matcher matcher=MERMAID.matcher(r.text);int end=0;
-        while(matcher.find()) {
+        if(!liveText)while(matcher.find()) {
             markdown(h.box,r.text.substring(end,matcher.start()),intermediate,r.done);String source=matcher.group(1);
             if(r.done && source.length()<=50000) {
                 LinearLayout diagramCard=ui.column();diagramCard.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));diagramCard.setClipToOutline(true);ui.gap(diagramCard,6);DiagramView diagram=new DiagramView(activity,source);diagramCard.addView(diagram,new LinearLayout.LayoutParams(-1,activity.dp(250)));
@@ -218,7 +225,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             } else markdown(h.box,"```mermaid\n"+source+"\n```",intermediate,r.done);
             end=matcher.end();
         }
-        markdown(h.box,r.text.substring(end),intermediate,r.done);
+        if(!liveText)markdown(h.box,r.text.substring(end),intermediate,r.done);
         if(!user && r.done&&!intermediate){LinearLayout actions=actionBar(r,false);if(actions!=null)h.box.addView(actions);}
         if(!user && !intermediate && r.outputPhase.equals("final") && r.time>0){
             TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
@@ -230,12 +237,12 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // is taken from the markdown builder instead of guessed from the child index: an author line
         // followed by a gap spacer meant the prose never sat at position 1.
         if(!user&&!r.done&&!r.interrupted&&!r.failed){
-            h.streamId=r.id;h.streamSource=r.text;h.streamPhase=r.outputPhase;h.streamText=proseCreated;
+            h.streamId=r.id;h.streamSource=r.text;h.streamPhase=r.outputPhase;h.streamText=proseCreated;h.streamFlat=liveText;
         }
     }
     /** True when the bound view can absorb one more delta without being torn down. */
     private boolean streamCanUpdateInPlace(Holder h,Transcript.Row r){
-        return StreamedText.canPatch(r.kind,r.role,r.done,r.interrupted,r.failed,h.streamSource,r.text);
+        return StreamedText.canPatch(r.kind,r.role,r.done,r.interrupted,r.failed,h.streamFlat,h.streamSource,r.text);
     }
     /** Swaps only the prose inside a bound live row. */
     private void patchStream(Holder h,Transcript.Row r){
@@ -552,7 +559,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         /** Streaming reuse slots: which row is bound and the prose view that can be updated in place. */
         String streamId="";String streamSource="";String streamPhase="";TextView streamText;
         /** Live thinking row: its two-line preview can be swapped without rebuilding the spinner. */
-        String thinkingId="";String thinkingSource="";TextView thinkingText;
+        String thinkingId="";String thinkingSource="";TextView thinkingText;boolean streamFlat;
         Holder(LinearLayout box){super(box);this.box=box;}
     }
 

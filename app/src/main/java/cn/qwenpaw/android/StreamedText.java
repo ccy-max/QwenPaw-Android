@@ -18,13 +18,16 @@ final class StreamedText {
 
     /** True when {@code next} can replace {@code previous} inside the same TextView. */
     static boolean canPatch(String kind,String role,boolean done,boolean interrupted,boolean failed,
-                            String previous,String next){
+                            boolean flat,String previous,String next){
         if(!Objects.equals(kind,"text")||!Objects.equals(role,"assistant"))return false;
         if(done||interrupted||failed)return false;
         if(previous==null||next==null)return false;
         // Markdown text only ever grows during streaming, so a shrink means a different message.
         if(!next.startsWith(previous))return false;
-        return !hasBlockStructure(next);
+        // A live row rendered as one TextView has a stable shape even when it contains a fence or a
+        // table, so it can be patched in place. Rebuilding those rows on every delta was the flash:
+        // long answers with code blocks tore the whole row down each time the model emitted text.
+        return flat||!hasBlockStructure(next);
     }
 
     /**

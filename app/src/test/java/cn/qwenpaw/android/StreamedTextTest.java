@@ -9,41 +9,49 @@ import org.junit.Test;
 /** The streaming fast path must never patch a view it cannot reproduce faithfully. */
 public class StreamedTextTest {
     @Test public void growingProseIsPatchedInPlace(){
-        assertTrue(StreamedText.canPatch("text","assistant",false,false,false,"你好","你好呀，老板"));
+        assertTrue(StreamedText.canPatch("text","assistant",false,false,false,false,"你好","你好呀，老板"));
     }
 
     @Test public void emptyFirstTickIsPatchable(){
         // The stream opens with an empty block; the first real delta must not force a rebuild.
-        assertTrue(StreamedText.canPatch("text","assistant",false,false,false,"","第一段"));
+        assertTrue(StreamedText.canPatch("text","assistant",false,false,false,false,"","第一段"));
     }
 
     @Test public void finishedTurnRebuilds(){
         // The finished row gains a copy bar and loses the streaming caret, so the view count changes.
-        assertFalse(StreamedText.canPatch("text","assistant",true,false,false,"你好","你好呀"));
+        assertFalse(StreamedText.canPatch("text","assistant",true,false,false,false,"你好","你好呀"));
     }
 
     @Test public void interruptedAndFailedRebuild(){
-        assertFalse(StreamedText.canPatch("text","assistant",false,true,false,"a","ab"));
-        assertFalse(StreamedText.canPatch("text","assistant",false,false,true,"a","ab"));
+        assertFalse(StreamedText.canPatch("text","assistant",false,true,false,false,"a","ab"));
+        assertFalse(StreamedText.canPatch("text","assistant",false,false,true,false,"a","ab"));
     }
 
     @Test public void fencedCodeRebuilds(){
-        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,"看代码","看代码\n```java\nint a;\n```"));
+        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,false,"看代码","看代码\n```java\nint a;\n```"));
     }
 
     @Test public void tableRebuilds(){
-        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,"表格：","表格：\n| a | b |\n|---|---|"));
+        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,false,"表格：","表格：\n| a | b |\n|---|---|"));
+    }
+
+    @Test public void flatLiveRowPatchesThroughCodeAndTables(){
+        // A live answer rendered as one TextView keeps its shape; fences and tables must not force a
+        // rebuild that makes the row blink on every delta.
+        assertTrue(StreamedText.canPatch("text","assistant",false,false,false,true,"看代码","看代码\n```java\nint a;\n```"));
+        assertTrue(StreamedText.canPatch("text","assistant",false,false,false,true,"表格：","表格：\n| a | b |\n|---|---|"));
+        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,true,"第一版","第二版"));
     }
 
     @Test public void rewrittenTextRebuilds(){
         // A delta that does not extend the previous text means this is a different message.
-        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,"第一版","第二版"));
+        assertFalse(StreamedText.canPatch("text","assistant",false,false,false,false,"第一版","第二版"));
     }
 
     @Test public void toolAndUserRowsNeverPatch(){
-        assertFalse(StreamedText.canPatch("tool","assistant",false,false,false,"","x"));
-        assertFalse(StreamedText.canPatch("thinking","assistant",false,false,false,"","x"));
-        assertFalse(StreamedText.canPatch("text","user",false,false,false,"","x"));
+        assertFalse(StreamedText.canPatch("tool","assistant",false,false,false,false,"","x"));
+        assertFalse(StreamedText.canPatch("thinking","assistant",false,false,false,false,"","x"));
+        assertFalse(StreamedText.canPatch("text","user",false,false,false,false,"","x"));
     }
 
     @Test public void blockStructureDetection(){
@@ -64,7 +72,7 @@ public class StreamedTextTest {
         // every delta must be patchable in place, otherwise the block visibly blinks.
         String prior="开关显示";
         for(String delta:new String[]{"开关显示 checked","开关显示 checked=false","开关显示 checked=false，说明","开关显示 checked=false，说明实际情况"}){
-            assertTrue(StreamedText.canPatch("text","assistant",false,false,false,prior,delta));
+            assertTrue(StreamedText.canPatch("text","assistant",false,false,false,false,prior,delta));
             prior=delta;
         }
     }
