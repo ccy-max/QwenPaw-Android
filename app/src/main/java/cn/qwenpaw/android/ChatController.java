@@ -239,16 +239,27 @@ public final class ChatController {
             signOut(rejected);notice(rejected?"保存的密码已失效，请重新登录":"登录已过期，自动重新登录失败，请检查网络后重新登录");
         });
     }
-    public void start() {
+    public void start() {start(false);}
+    /**
+     * @param restore when true the chat list reload re-opens the account's last conversation, which is
+     *                how the "启动时恢复上次会话" setting bypasses the list.
+     */
+    public void start(boolean restore) {
         if(!loggedIn)return;statusError=false;status="正在加载工作区…";emit();
         task(a->Json.object(a.call("GET","/agents",null)),r->{
             agents=Json.array(r.opt("agents"));String chosen="";
             for(int i=0;i<agents.length();i++) {JSONObject x=agents.optJSONObject(i); if(x==null || !x.optBoolean("enabled",true) || !x.optBoolean("available_in_chat",true))continue;
                 if(chosen.isEmpty() || x.optString("id").equals(agent))chosen=x.optString("id"); }
             if(chosen.isEmpty()){statusError=true;status="没有可用于聊天的智能体";emit();return;}
-            // The home list is the default surface now, so startup must not auto-open the last chat.
-            selectAgent(chosen,false);
+            // The home list stays the default; only the launch setting asks for the last chat.
+            selectAgent(chosen,restore);
         });
+    }
+    /** Cold-start restore: reuse the loaded agent list when possible, otherwise start from scratch. */
+    public void restoreLastChat() {
+        if(!loggedIn)return;
+        if(agents.length()==0)start(true);
+        else selectAgent(agent,true);
     }
     private void invalidate() {generation++;reauthing=false;turn.reset();cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */

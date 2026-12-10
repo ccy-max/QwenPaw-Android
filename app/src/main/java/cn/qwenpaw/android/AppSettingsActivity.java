@@ -71,6 +71,7 @@ public final class AppSettingsActivity extends AppCompatActivity {
             toggle("回车发送消息","关闭后回车换行、点按钮发送",prefs.enterSend(),prefs::enterSend);
             toggle("显示回到底部按钮","关闭后仅靠手动滚动查看历史",prefs.followButton(),v->{prefs.followButton(v);restart();});
             toggle("会话页面保持屏幕常亮","聊天时不自动熄屏，退出会话后恢复系统设置",prefs.keepAwake(),prefs::keepAwake);
+            toggle("启动时恢复上次会话","开启后直接打开上次停留的会话；关闭则每次都停在新会话页面",prefs.launchLastChat(),prefs::launchLastChat);
         });
         section("数据与隐私",()->{
             long bytes=cacheSize();

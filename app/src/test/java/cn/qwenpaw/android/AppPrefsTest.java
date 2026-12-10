@@ -21,6 +21,12 @@ public class AppPrefsTest {
         assertNotEquals(AppPrefs.KEEP_AWAKE, AppPrefs.AUTO_FOLLOW);
         assertNotEquals(AppPrefs.KEEP_AWAKE, AppPrefs.FOLLOW_BUTTON);
     }
+    @Test public void launchRestoreAndSurfaceKeysAreAppWide(){
+        assertTrue(AppPrefs.LAUNCH_LAST.startsWith("app."));
+        assertTrue(AppPrefs.LAST_SCREEN.startsWith("app."));
+        assertNotEquals(AppPrefs.LAUNCH_LAST, AppPrefs.LAST_SCREEN);
+        assertNotEquals(AppPrefs.LAST_SCREEN, AppPrefs.KEEP_AWAKE);
+    }
     @Test public void themeModesAreDistinct() {
         assertTrue(AppPrefs.THEME_FOLLOW != AppPrefs.THEME_LIGHT);
         assertTrue(AppPrefs.THEME_LIGHT != AppPrefs.THEME_DARK);

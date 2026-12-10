@@ -113,8 +113,21 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(state!=null){downloadUrl=state.getString("downloadUrl","");downloadName=state.getString("downloadName","");pickerScope=state.getLong("pickerScope",-1);downloadScope=state.getLong("downloadScope",-1);listState=state.getParcelable("listState");loginTarget=state.getString("loginTarget","");}
             String savedScreen=state==null?"":state.getString("screen","");
             boolean form="login".equals(savedScreen);
-            if(c.loggedIn && !form){if("chat".equals(savedScreen))showChat();else showHome();}else showLogin(form?loginTarget:c.accountId);
-            if(c.loggedIn && c.agents.length()==0)c.start();
+            boolean cold=state==null;
+            // Cold start honours the launch setting: resume the conversation the user left, or open a
+            // blank composer. Rotation keeps restoring whatever surface was on screen.
+            boolean resumePref=appPrefs().launchLastChat();
+            boolean resumeLast=LaunchRoute.restoresChat(c.loggedIn,form,cold,resumePref,appPrefs().lastScreen());
+            boolean startNew=LaunchRoute.startsNewChat(c.loggedIn,form,cold,resumePref);
+            LaunchRoute.Screen target=LaunchRoute.of(c.loggedIn,form,cold,resumePref,appPrefs().lastScreen(),savedScreen);
+            if(target==LaunchRoute.Screen.CHAT){
+                if(startNew)c.newChat();
+                showChat();
+            }else if(target==LaunchRoute.Screen.HOME)showHome();else showLogin(form?loginTarget:c.accountId);
+            if(c.loggedIn){
+                if(resumeLast)c.restoreLastChat();
+                else if(c.agents.length()==0)c.start();
+            }
         }catch(RuntimeException e){app.markCrash();openRecovery();}
     }
     private void openRecovery(){screen="recovery";startActivity(new Intent(this,UpdateRecoveryActivity.class));finish();}
@@ -319,7 +332,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void showChat(){
-        screen="chat";applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
+        screen="chat";appPrefs().lastScreen("chat");applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
         titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->{if(c.chat==null)showHome();else chatActions(c.chat);});
@@ -433,7 +446,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
     private void showHome(){
-        screen="home";applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
+        screen="home";appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
@@ -1508,14 +1521,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void chatActions(JSONObject chat){
         String path="/chats/"+ApiClient.enc(chat.optString("id"));
-        String[] items={"重命名",chat.optBoolean("pinned")?"取消置顶":"置顶",chat.optBoolean("archived")?"取消归档":"归档","删除"};
-        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(4*64)));
+        String[] items={"刷新对话","重命名",chat.optBoolean("pinned")?"取消置顶":"置顶",chat.optBoolean("archived")?"取消归档":"归档","删除"};
+        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(5*64)));
         BottomSheetDialog dialog=compactSheet(chat.optString("name"),"对话操作",actions);
         actions.setOnItemClickListener((p,v,i,id)->{
             dialog.dismiss();
-            if(i==0){EditText name=field("对话名称",chat.optString("name"));new MaterialAlertDialogBuilder(this).setTitle("重命名").setView(name).setPositiveButton("保存",(x,n)->{String value=name.getText().toString().trim();if(!value.isEmpty())updateChat("PUT",path,Json.obj("name",value),chat);}).setNegativeButton("取消",null).show();}
-            else if(i==1)updateChat("PUT",path,Json.obj("pinned",!chat.optBoolean("pinned")),chat);
-            else if(i==2)updateChat("POST",path+(chat.optBoolean("archived")?"/unarchive":"/archive"),null,chat);
+            if(i==0){notice("正在刷新对话…");c.open(chat);}
+            else if(i==1){EditText name=field("对话名称",chat.optString("name"));new MaterialAlertDialogBuilder(this).setTitle("重命名").setView(name).setPositiveButton("保存",(x,n)->{String value=name.getText().toString().trim();if(!value.isEmpty())updateChat("PUT",path,Json.obj("name",value),chat);}).setNegativeButton("取消",null).show();}
+            else if(i==2)updateChat("PUT",path,Json.obj("pinned",!chat.optBoolean("pinned")),chat);
+            else if(i==3)updateChat("POST",path+(chat.optBoolean("archived")?"/unarchive":"/archive"),null,chat);
             else new MaterialAlertDialogBuilder(this).setTitle("删除此对话？").setMessage("服务端对话记录将被删除，无法在 App 中撤销。").setNegativeButton("取消",null).setPositiveButton("删除",(x,n)->updateChat("DELETE",path,null,chat)).show();
         });
     }
