@@ -20,6 +20,40 @@ public final class UsageSnapshot {
         JSONObject nested=meta.optJSONObject("metadata");
         return nested==null?null:parse(nested.optJSONObject("qwenpaw_turn_usage"));
     }
+    /** Whether this snapshot carries a real per-turn usage figure (not just a context estimate). */
+    public boolean hasUsage(){
+        return usage.length()>0&&(number(usage,"total_tokens")>0||number(usage,"prompt_tokens")>0
+            ||number(usage,"last_prompt_tokens")>0||number(usage,"session_cache_eligible_input_tokens")>0);
+    }
+    /**
+     * Folds an incoming snapshot onto the one already on screen.
+     *
+     * <p>The console stream emits {@code turn_usage} from {@code peek_usage_for_session}, which carries
+     * only this turn's {@code cache_read_tokens}/{@code cache_eligible_input_tokens} and no
+     * {@code session_cache_*}. Replacing the snapshot outright therefore turned the session cache rate
+     * into "unknown" mid-turn — the PC console instead adds the turn onto the previous session totals.
+     * This mirrors that accumulation, and keeps the previous usage when the event only reports context.
+     */
+    public static UsageSnapshot merge(UsageSnapshot previous,UsageSnapshot incoming){
+        if(incoming==null)return previous;
+        if(previous==null)return incoming;
+        JSONObject u=incoming.usage.length()>0?Json.copy(incoming.usage):Json.copy(previous.usage);
+        boolean hasSession=u.has("session_cache_observed")&&!u.isNull("session_cache_observed");
+        if(!hasSession&&u.optBoolean("cache_observed",false)){
+            long read=number(previous.usage,"session_cache_read_tokens")+number(u,"cache_read_tokens");
+            long eligible=number(previous.usage,"session_cache_eligible_input_tokens")+number(u,"cache_eligible_input_tokens");
+            Json.put(u,"session_cache_read_tokens",read);
+            Json.put(u,"session_cache_eligible_input_tokens",eligible);
+            Json.put(u,"session_cache_observed",true);
+            Json.put(u,"session_cache_hit_rate",eligible>0?100.0*read/eligible:JSONObject.NULL);
+        }else if(!hasSession){
+            // Cache not reported for this turn: the session aggregate from earlier turns still stands.
+            for(String key:new String[]{"session_cache_read_tokens","session_cache_eligible_input_tokens","session_cache_observed","session_cache_hit_rate"})
+                if(!u.has(key)&&previous.usage.has(key))Json.put(u,key,previous.usage.opt(key));
+        }
+        JSONObject c=incoming.context.length()>0?Json.copy(incoming.context):Json.copy(previous.context);
+        return new UsageSnapshot(u,c);
+    }
     public long limit(long activeLimit){return activeLimit>0?activeLimit:number(context,"max_input_length");}
     public boolean hasContext(){return context.has("estimated_tokens")&&!context.isNull("estimated_tokens")&&context.optDouble("estimated_tokens",-1)>=0;}
     public long tokens(){return number(context,"estimated_tokens");}

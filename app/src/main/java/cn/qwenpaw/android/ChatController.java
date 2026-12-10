@@ -557,7 +557,15 @@ public final class ChatController {
                 if(!autoFollow)for(Transcript.Row row:transcript.rows())preserved.put(row.kind+row.text+row.title,expanded.getOrDefault(row.id,!row.done));
                 UsageSnapshot liveUsage=transcript.metrics;boolean live=transcript.liveMetrics;
                 transcript.history(history);
-                if(liveUsage!=null&&(live||transcript.metrics==null)){transcript.metrics=liveUsage;transcript.usage=liveUsage.usage.toString();}
+                // Prefer the server history when it reports the session cache rate: a live snapshot from
+                // the stream only knows this turn's counters, and restoring it over the fresh history is
+                // exactly what left the badge on "—" after every turn finished.
+                UsageSnapshot fresh=transcript.metrics;
+                if(liveUsage!=null&&(live||fresh==null)){
+                    boolean keepFresh=fresh!=null&&fresh.hasUsage()&&(fresh.hasCache()||!liveUsage.hasUsage());
+                    if(!keepFresh)transcript.metrics=liveUsage;
+                    transcript.usage=transcript.metrics==null?"":transcript.metrics.usage.toString();
+                }
                 if(!autoFollow)for(Transcript.Row row:transcript.rows()){Boolean value=preserved.get(row.kind+row.text+row.title);if(value!=null)expanded.put(row.id,value);}
             }
             turn.finish(turnId);cancelRecovery();pendingReceipt="";compacting=false;transcript.error=streamError;transcript.finish(false);running=false;statusError=!streamError.isEmpty();status=!streamError.isEmpty()?"生成失败，请查看错误信息":error==null?"已完成":"连接中断，已读取服务器历史；请核对发送结果";

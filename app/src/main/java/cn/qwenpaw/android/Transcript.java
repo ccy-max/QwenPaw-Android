@@ -78,11 +78,14 @@ public final class Transcript {
         JSONObject next=existing==null?new JSONObject():Json.copy(existing);
         for(Iterator<String> it=message.keys();it.hasNext();) { String k=it.next(); if(!message.isNull(k)) Json.put(next,k,message.opt(k)); }
         Json.put(next,"id",key); messages.put(key,next);
-        UsageSnapshot found=UsageSnapshot.metadata(next);if(found!=null&&!liveMetrics){metrics=found;usage=found.usage.toString();}
+        UsageSnapshot found=UsageSnapshot.metadata(next);if(found!=null&&!liveMetrics){metrics=UsageSnapshot.merge(metrics,found);usage=metrics.usage.toString();}
     }
     public void accept(JSONObject e) {
         String object=Json.str(e,"object"), type=Json.str(e,"type"), status=Json.str(e,"status");
-        if(type.equals("turn_usage")) { UsageSnapshot found=UsageSnapshot.parse(e);if(found!=null){metrics=found;usage=found.usage.toString();liveMetrics=true;}return; }
+        // Live events carry only the current turn's cache counters (no session aggregate), so fold them
+        // onto what is already shown instead of replacing it. A context-only event must not claim live
+        // ownership, otherwise it blocks the authoritative history snapshot from filling the cache rate.
+        if(type.equals("turn_usage")) { UsageSnapshot found=UsageSnapshot.parse(e);if(found!=null){metrics=UsageSnapshot.merge(metrics,found);usage=metrics.usage.toString();if(found.hasUsage())liveMetrics=true;}return; }
         if(type.equals("error") || (!e.isNull("error") && e.has("error"))) error=Json.text(e.opt("error"));
         if(type.equals("replay_end") || type.equals("heartbeat")) return;
         if(e.has("sequence_number") && !sequences.add(e.optLong("sequence_number"))) return;

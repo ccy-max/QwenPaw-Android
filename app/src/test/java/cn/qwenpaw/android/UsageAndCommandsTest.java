@@ -26,9 +26,30 @@ public class UsageAndCommandsTest {
         t.history(Json.arr(Json.obj("id","a","role","assistant","metadata",Json.obj("metadata",Json.obj("qwenpaw_turn_usage",usage)))));assertEquals(200,t.metrics.tokens());
         t.history(Json.arr(Json.obj("role","assistant","content","No usage")));assertNull(t.metrics);
     }
-    @Test public void liveUsageAfterCompletedWinsOverOldSnapshotMetadata(){
+    @Test public void contextOnlyUsageDoesNotOwnSnapshot(){
         Transcript t=new Transcript();t.accept(Json.obj("object","response","status","completed"));t.accept(Json.obj("type","turn_usage","context_usage",Json.obj("estimated_tokens",40,"max_input_length",1000)));
-        t.accept(Json.obj("object","message","id","a","metadata",Json.obj("qwenpaw_turn_usage",Json.obj("context_usage",Json.obj("estimated_tokens",900)))));assertEquals(40,t.metrics.tokens());assertTrue(t.liveMetrics);t.beginTurn();assertFalse(t.liveMetrics);t.clear();assertNull(t.metrics);
+        t.accept(Json.obj("object","message","id","a","metadata",Json.obj("qwenpaw_turn_usage",Json.obj("context_usage",Json.obj("estimated_tokens",900)))));
+        // A context-only event must not latch liveMetrics, or the authoritative history cannot fill the cache rate.
+        assertEquals(900,t.metrics.tokens());assertFalse(t.liveMetrics);t.beginTurn();assertFalse(t.liveMetrics);t.clear();assertNull(t.metrics);
+    }
+    @Test public void liveTurnUsageAccumulatesSessionCacheLikePc(){
+        UsageSnapshot prev=UsageSnapshot.parse(Json.obj("usage",Json.obj("cache_observed",true,"session_cache_observed",true,"session_cache_read_tokens",200,"session_cache_eligible_input_tokens",1000),"context_usage",Json.obj("estimated_tokens",10,"max_input_length",100)));
+        UsageSnapshot next=UsageSnapshot.parse(Json.obj("usage",Json.obj("cache_observed",true,"cache_read_tokens",50,"cache_eligible_input_tokens",100,"total_tokens",150),"context_usage",Json.obj("estimated_tokens",20,"max_input_length",100)));
+        UsageSnapshot m=UsageSnapshot.merge(prev,next);
+        assertTrue(m.hasCache());assertEquals(250,m.usage.optLong("session_cache_read_tokens"));assertEquals(1100,m.usage.optLong("session_cache_eligible_input_tokens"));
+        assertEquals(250d/1100*100,m.cachePercent(),1e-6);assertEquals(20,m.tokens());
+    }
+    @Test public void contextOnlyEventKeepsPreviousCacheRate(){
+        UsageSnapshot prev=UsageSnapshot.parse(Json.obj("usage",Json.obj("session_cache_observed",true,"session_cache_read_tokens",200,"session_cache_eligible_input_tokens",1000),"context_usage",Json.obj("estimated_tokens",10,"max_input_length",100)));
+        UsageSnapshot m=UsageSnapshot.merge(prev,UsageSnapshot.parse(Json.obj("context_usage",Json.obj("estimated_tokens",15,"max_input_length",100))));
+        assertTrue(m.hasCache());assertEquals(20,m.cachePercent(),1e-6);assertEquals(15,m.tokens());
+    }
+    @Test public void streamedTurnUsageWithoutSessionFieldsKeepsBadgeKnown(){
+        Transcript t=new Transcript();
+        t.history(Json.arr(Json.obj("id","a","role","assistant","metadata",Json.obj("metadata",Json.obj("qwenpaw_turn_usage",Json.obj("usage",Json.obj("session_cache_observed",true,"session_cache_read_tokens",400,"session_cache_eligible_input_tokens",1000,"total_tokens",900),"context_usage",Json.obj("estimated_tokens",30,"max_input_length",100)))))));
+        assertTrue(t.metrics.hasCache());
+        t.accept(Json.obj("type","turn_usage","usage",Json.obj("cache_observed",true,"cache_read_tokens",50,"cache_eligible_input_tokens",100,"total_tokens",20),"context_usage",Json.obj("estimated_tokens",40,"max_input_length",100)));
+        assertTrue(t.metrics.hasCache());assertEquals(450,t.metrics.usage.optLong("session_cache_read_tokens"));assertEquals(1100,t.metrics.usage.optLong("session_cache_eligible_input_tokens"));
     }
     @Test public void commandsFilterUnavailableSkillsAndHonorCollisionPrecedence(){
         JSONArray skills=Json.arr(Json.obj("name","compact","enabled",true),Json.obj("name","goal","enabled",true),Json.obj("name","disabled","enabled",false),Json.obj("name","slack-only","enabled",true,"channels",Json.arr("slack")),Json.obj("name","console-skill","enabled",true,"channels",Json.arr("console")),Json.obj("name","all-skill","enabled",true),Json.obj("name","","enabled",true));
