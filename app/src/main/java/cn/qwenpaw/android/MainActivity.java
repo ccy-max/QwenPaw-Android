@@ -60,8 +60,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private View followHolder;
     private MaterialButton modelButton,loopButton,levelButton;
     private ImageView usageBadge;
-    /** Inline "/" autocomplete: list of commands and skills, shown while the token has no space. */
-    private View slashPanel;
+    /** Floating "/" autocomplete: a popup above the input, so the composer never reflows. */
+    private android.widget.PopupWindow slashPopup;
     private ScrollView slashScroll;
     private LinearLayout slashList;
     private boolean slashCatalogRequested;
@@ -250,7 +250,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void showLogin(String target){
         JSONObject account=Accounts.find(c.accounts,target);if(account==null)target="";
         if(c.signingIn && !target.equals(loginTarget))c.cancelLogin();
-        screen="login";applyKeepScreenOn();slashPanel=null;slashScroll=null;slashList=null;slashCatalogRequested=false;loginTarget=target;connectFrom=c.signIns;accountLine=null;titleBox=null;if(!c.signingIn)c.loginStatus="";
+        screen="login";applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;loginTarget=target;connectFrom=c.signIns;accountLine=null;titleBox=null;if(!c.signingIn)c.loginStatus="";
         LinearLayout outer=column();setRoot(outer);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-1));LinearLayout form=column();form.setPadding(dp(8),dp(16),dp(8),dp(20));scroll.addView(form);
         if(c.loggedIn){LinearLayout nav=row();nav.addView(design.circleButton("返回会话列表","back",false,v->{c.cancelLogin();showHome();}));form.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));design.gap(form,8);}
         LinearLayout brand=row();ImageView logo=design.icon("paw",ACCENT,32);brand.addView(logo);TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);form.addView(brand);design.gap(form,18);
@@ -390,9 +390,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         approvalScroll.setOnHierarchyChangeListener(null);
         attachmentBox=column();page.addView(attachmentBox);
         LinearLayout composer=column();composer.setPadding(dp(8),dp(4),dp(8),dp(6));composer.setBackground(design.shape(Ui.SURFACE,26,Ui.LINE));
-        buildSlashPanel(composer);
         input=field("发送消息…",c.draft);input.setSingleLine(false);input.setMinLines(1);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setBackgroundColor(Color.TRANSPARENT);input.setTextSize(14);input.setPadding(dp(12),dp(10),dp(12),dp(6));composer.addView(input);
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int n,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!syncing){c.draft=s.toString();updateSend();updateSlashPanel(s.toString());}}public void afterTextChanged(Editable e){}});
+        input.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,orr,ob)->{
+            if(slashPopup!=null&&slashPopup.isShowing()&&(l!=ol||t!=ot||r!=orr||b!=ob))
+                slashPopup.update(input,0,-(input.getHeight()+slashPopup.getHeight()+dp(8)),slashPopup.getWidth(),slashPopup.getHeight());
+        });
         input.setOnKeyListener((v,keyCode,event)->{
             if(keyCode==android.view.KeyEvent.KEYCODE_ENTER && event.getAction()==android.view.KeyEvent.ACTION_DOWN && !event.isShiftPressed()){
                 // Hardware keyboards deliver a KeyEvent; soft keyboards usually do not.
@@ -430,7 +433,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
     private void showHome(){
-        screen="home";applyKeepScreenOn();slashPanel=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
+        screen="home";applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
@@ -1209,32 +1212,37 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         activePopup=popup;panelScope=c.scope();panelRefresh=refresh;
         popup.setOnDismissListener(()->{if(activePopup==popup){activePopup=null;panelRefresh=null;}});
     }
-    /** Builds the hidden inline command list that sits just above the composer input. */
-    private void buildSlashPanel(LinearLayout composer){
-        LinearLayout wrapper=column();
-        wrapper.setBackground(design.shape(Ui.SURFACE,16,Ui.LINE));
-        wrapper.setPadding(dp(4),dp(4),dp(4),dp(4));
+    /** Lazily builds the floating card; nothing is added to the page, so the composer never reflows. */
+    private void ensureSlashPopup(){
+        if(slashPopup!=null&&slashList!=null)return;
+        LinearLayout card=column();
+        card.setBackground(design.shape(Ui.SURFACE,16,Ui.LINE));
+        card.setPadding(dp(4),dp(4),dp(4),dp(4));
         slashScroll=new ScrollView(this);
         slashScroll.setVerticalScrollBarEnabled(false);
         slashScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         slashList=column();
         slashScroll.addView(slashList);
-        wrapper.addView(slashScroll,new LinearLayout.LayoutParams(-1,-2));
-        wrapper.setVisibility(View.GONE);
-        composer.addView(wrapper,new LinearLayout.LayoutParams(-1,-2));
-        slashPanel=wrapper;
+        card.addView(slashScroll,new LinearLayout.LayoutParams(-1,-2));
+        slashPopup=new android.widget.PopupWindow(card,dp(280),ViewGroup.LayoutParams.WRAP_CONTENT,false);
+        slashPopup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        slashPopup.setOutsideTouchable(true);
+        slashPopup.setElevation(dp(12));
     }
+    private void dismissSlash(){if(slashPopup!=null&&slashPopup.isShowing())slashPopup.dismiss();}
     /**
-     * Shows the command/skill list for a leading "/" token and narrows it while the user types.
-     * Tapping a row only fills the input — the user still presses send, matching the console.
+     * Shows the command/skill list for a leading "/" token as a floating card above the input.
+     * The card is a PopupWindow: it overlays the transcript instead of shrinking the composer,
+     * and narrows while the user keeps typing. A space ends the token and closes it.
      */
     private void updateSlashPanel(String text){
-        if(slashPanel==null||slashList==null||slashScroll==null)return;
+        if(input==null)return;
         String query=SlashCommands.query(text);
-        if(query==null){slashPanel.setVisibility(View.GONE);return;}
+        if(query==null){dismissSlash();return;}
         if(!slashCatalogRequested){slashCatalogRequested=true;c.refreshCommands();}
         List<CommandCatalog.Entry> shown=SlashCommands.filter(CommandCatalog.build(c.loops,c.skills),query);
-        if(shown.isEmpty()){slashPanel.setVisibility(View.GONE);return;}
+        if(shown.isEmpty()){dismissSlash();return;}
+        ensureSlashPopup();
         slashList.removeAllViews();
         for(CommandCatalog.Entry entry:shown){
             LinearLayout row=row();row.setBackground(design.ripple(Ui.SOFT,12));row.setFocusable(true);
@@ -1247,14 +1255,18 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             row.setContentDescription("插入命令 "+entry.command()+"，"+entry.title());
             row.setOnClickListener(v->{
                 syncing=true;input.setText(entry.command()+" ");input.setSelection(input.length());syncing=false;
-                c.draft=input.getText().toString();updateSend();slashPanel.setVisibility(View.GONE);input.requestFocus();
+                c.draft=input.getText().toString();updateSend();dismissSlash();input.requestFocus();
             });
             slashList.addView(row,new LinearLayout.LayoutParams(-1,dp(48)));
         }
-        ViewGroup.LayoutParams params=slashScroll.getLayoutParams();
-        params.height=Math.min(shown.size(),6)*dp(48);
-        slashScroll.setLayoutParams(params);
-        slashPanel.setVisibility(View.VISIBLE);
+        int rows=Math.min(shown.size(),6);
+        int height=rows*dp(48)+dp(8);
+        ViewGroup.LayoutParams scrollParams=slashScroll.getLayoutParams();
+        scrollParams.height=height-dp(8);slashScroll.setLayoutParams(scrollParams);
+        int width=Math.max(dp(240),input.getWidth()>0?input.getWidth():getResources().getDisplayMetrics().widthPixels-dp(24));
+        int offset=-(input.getHeight()+height+dp(8));
+        if(slashPopup.isShowing())slashPopup.update(input,0,offset,width,height);
+        else{slashPopup.setWidth(width);slashPopup.setHeight(height);slashPopup.showAsDropDown(input,0,offset);}
     }
     private void commands(){
         hideKeyboard();LinearLayout box=column();box.setFocusableInTouchMode(true);
