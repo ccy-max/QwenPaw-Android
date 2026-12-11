@@ -26,6 +26,19 @@ final class ChatMarkdown {
                 @Override public void configureConfiguration(MarkwonConfiguration.Builder builder){
                     builder.linkResolver((view,link)->activity.openLink(link));
                 }
+                /** Matches the console's type ramp: mono code chips and a compact heading scale. */
+                @Override public void configureTheme(io.noties.markwon.core.MarkwonTheme.Builder builder){
+                    float density=activity.getResources().getDisplayMetrics().density;
+                    float scaled=activity.getResources().getDisplayMetrics().scaledDensity;
+                    int code=Math.round(12*scaled);
+                    builder.codeBackgroundColor(Ui.SOFT).codeTextColor(Ui.INK)
+                        .codeTypeface(android.graphics.Typeface.MONOSPACE).codeTextSize(code)
+                        .codeBlockBackgroundColor(Ui.SOFT).codeBlockTextColor(Ui.INK)
+                        .codeBlockTypeface(android.graphics.Typeface.MONOSPACE).codeBlockTextSize(code)
+                        .codeBlockMargin(Math.round(10*density))
+                        .headingTextSizeMultipliers(new float[]{1.45f,1.3f,1.18f,1.08f,1.02f,1f})
+                        .blockQuoteColor(Ui.LINE);
+                }
             }).build();
     }
 }

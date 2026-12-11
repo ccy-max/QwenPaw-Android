@@ -310,11 +310,11 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             activity.loadToolImage(c.api(),r.url,image);
             return;
         }
-        h.box.setPadding(activity.dp(12),activity.dp(10),activity.dp(8),activity.dp(10));
+        h.box.setPadding(activity.dp(12),activity.dp(14),activity.dp(8),activity.dp(14));
         h.box.setBackground(ui.shape(Ui.SURFACE,20,Ui.LINE));
         LinearLayout row=ui.row();ImageView file=ui.icon("file",Ui.ACCENT,44);file.setPadding(activity.dp(10),activity.dp(10),activity.dp(10),activity.dp(10));file.setBackground(ui.shape(Ui.TINT,12,0));row.addView(file);
         String name=r.title==null||r.title.isBlank()?"文件":r.title;
-        LinearLayout copy=ui.column();TextView title=ui.heading(name,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,6);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
+        LinearLayout copy=ui.column();TextView title=ui.heading(name,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,8);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
         if(AttachmentPreview.kind(name)!=AttachmentPreview.Kind.UNSUPPORTED)
             row.addView(ui.button("预览",null,false,v->activity.previewFile(r.url,name)));
         row.addView(ui.iconButton("保存文件："+name,"download",v->activity.saveFile(r.url,name)));
@@ -513,20 +513,118 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(source.isBlank())return;
         for(MarkdownBlocks.Block block:MarkdownBlocks.split(source)){
             if(block.kind()==MarkdownBlocks.Kind.TABLE)tableBlock(parent,block.text(),intermediate,cache);
+            else if(block.kind()==MarkdownBlocks.Kind.CODE)codeBlock(parent,block.text(),block.info());
             else markdownText(parent,block.text(),intermediate,cache,false);
         }
     }
+    /**
+     * Renders a markdown table as a real grid, the way the console does: padded cells, a tinted
+     * header row, hairlines between cells, rounded outer border, and horizontal scrolling when the
+     * columns are wider than the screen. Markwon's TableSpan packed every row against the borders.
+     */
     private void tableBlock(LinearLayout parent,String table,boolean intermediate,boolean cache){
-        // Intermediate and final output share one type scale; only the header says which is which.
-        TextView content=activity.text("",14,MainActivity.INK);
-        content.setTextIsSelectable(true);content.setLinkTextColor(Ui.ACCENT);content.setHorizontallyScrolling(true);
-        content.setMinimumWidth(activity.getResources().getDisplayMetrics().widthPixels*2);
-        Spanned parsed=parsedMarkdown.get(table);if(parsed==null){parsed=markdown.toMarkdown("\n\n"+table+"\n\n");if(cache)parsedMarkdown.put(table,parsed);}
-        markdown.setParsedMarkdown(content,parsed);
-        watchSelection(content);
-        HorizontalScrollView scroll=new HorizontalScrollView(activity);scroll.setHorizontalScrollBarEnabled(true);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        scroll.setPadding(0,activity.dp(2),0,activity.dp(2));scroll.addView(content);
+        java.util.List<String[]> rows=new java.util.ArrayList<>();
+        int columns=0;boolean header=false;
+        String[] lines=table.split("\n",-1);
+        for(int i=0;i<lines.length;i++){
+            String[] cells=tableCells(lines[i]);
+            if(cells.length==0)continue;
+            if(i>0&&rows.size()==1&&isTableSeparator(cells)){header=true;continue;}
+            rows.add(cells);columns=Math.max(columns,cells.length);
+        }
+        if(rows.isEmpty())return;
+        int screen=activity.getResources().getDisplayMetrics().widthPixels;
+        int cellWidth=Math.max(activity.dp(104),(screen-activity.dp(36))/Math.max(1,columns));
+        LinearLayout card=activity.design.column();
+        card.setBackground(activity.design.shape(Ui.SURFACE,12,Ui.LINE));
+        card.setClipToOutline(true);
+        for(int r=0;r<rows.size();r++){
+            String[] cells=rows.get(r);
+            LinearLayout row=activity.design.row();
+            for(int c=0;c<columns;c++){
+                String value=c<cells.length?cells[c]:"";
+                TextView cell=activity.text("",13,Ui.INK);
+                cell.setPadding(activity.dp(12),activity.dp(9),activity.dp(12),activity.dp(9));
+                cell.setLineSpacing(activity.dp(2),1);
+                Spanned parsed=markdown.toMarkdown(value);
+                markdown.setParsedMarkdown(cell,parsed);
+                if(header&&r==0){
+                    cell.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+                    cell.setBackgroundColor(Ui.SOFT);
+                }
+                row.addView(cell,new LinearLayout.LayoutParams(cellWidth,-2));
+                if(c<columns-1){
+                    View divider=new View(activity);
+                    divider.setBackgroundColor(Ui.LINE);
+                    row.addView(divider,new LinearLayout.LayoutParams(activity.dp(1),-1));
+                }
+            }
+            card.addView(row,new LinearLayout.LayoutParams(-2,-2));
+            if(r<rows.size()-1){
+                View divider=new View(activity);
+                divider.setBackgroundColor(Ui.LINE);
+                card.addView(divider,new LinearLayout.LayoutParams(-1,activity.dp(1)));
+            }
+        }
+        HorizontalScrollView scroll=new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setPadding(0,activity.dp(2),0,activity.dp(2));
+        scroll.addView(card);
         parent.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        activity.design.gap(parent,8);
+    }
+    private static String[] tableCells(String line){
+        String trimmed=line.trim();
+        if(trimmed.length()<2||!trimmed.startsWith("|"))return new String[0];
+        if(trimmed.endsWith("|"))trimmed=trimmed.substring(1,trimmed.length()-1);
+        else trimmed=trimmed.substring(1);
+        String[] parts=trimmed.split("\\|",-1);
+        for(int i=0;i<parts.length;i++)parts[i]=parts[i].trim();
+        return parts;
+    }
+    private static boolean isTableSeparator(String[] cells){
+        for(String cell:cells){
+            String value=cell.trim();
+            if(!value.matches(":?-{1,}:?"))return false;
+        }
+        return cells.length>0;
+    }
+    /**
+     * Fenced code gets a fixed-height card with a header (language, copy, expand). Long snippets
+     * used to push the whole transcript down; collapsing to nine lines keeps the page readable while
+     * the full source stays one tap away.
+     */
+    private void codeBlock(LinearLayout parent,String code,String language){
+        if(code.isBlank())return;
+        LinearLayout card=activity.design.column();
+        card.setBackground(activity.design.shape(Ui.SURFACE,14,Ui.LINE));
+        card.setClipToOutline(true);
+        LinearLayout head=activity.design.row();head.setPadding(activity.dp(12),activity.dp(6),activity.dp(6),activity.dp(2));
+        TextView label=activity.text(language.isEmpty()?"代码":language,11,Ui.MUTED);
+        label.setTypeface(Typeface.MONOSPACE);label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        MaterialButton copy=activity.design.iconButton("复制代码","copy",v->activity.copy(code));
+        head.addView(copy,new LinearLayout.LayoutParams(activity.dp(40),activity.dp(40)));
+        TextView body=activity.text("",12,Ui.INK);
+        body.setTypeface(Typeface.MONOSPACE);body.setText(code);body.setTextIsSelectable(true);
+        body.setPadding(activity.dp(12),activity.dp(8),activity.dp(12),activity.dp(10));
+        body.setBackground(activity.design.shape(Ui.SOFT,10,0));
+        body.setLineSpacing(activity.dp(3),1);body.setMaxLines(9);body.setEllipsize(TextUtils.TruncateAt.END);
+        MaterialButton toggle=activity.design.chip("展开",null,null);
+        activity.design.tone(toggle,Color.TRANSPARENT,Ui.ACCENT);
+        toggle.setOnClickListener(v->{
+            boolean expanded=body.getMaxLines()==Integer.MAX_VALUE;
+            body.setMaxLines(expanded?9:Integer.MAX_VALUE);
+            body.setEllipsize(expanded?TextUtils.TruncateAt.END:null);
+            toggle.setText(expanded?"展开":"收起");
+        });
+        head.addView(toggle,new LinearLayout.LayoutParams(-2,activity.dp(36)));
+        card.addView(head);
+        LinearLayout.LayoutParams bodyParams=new LinearLayout.LayoutParams(-1,-2);
+        bodyParams.setMargins(activity.dp(6),0,activity.dp(6),activity.dp(8));
+        card.addView(body,bodyParams);
+        parent.addView(card,new LinearLayout.LayoutParams(-1,-2));
+        activity.design.gap(parent,8);
     }
     private void markdownText(LinearLayout parent,String source,boolean intermediate,boolean cache,boolean stream){
         if(source.isBlank())return;TextView text=activity.text("",15,MainActivity.INK);text.setTextIsSelectable(true);text.setLinkTextColor(Ui.ACCENT);text.setLineSpacing(activity.dp(4),1);text.setPadding(0,activity.dp(2),0,activity.dp(2));

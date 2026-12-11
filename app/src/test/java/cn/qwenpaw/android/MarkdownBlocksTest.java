@@ -29,10 +29,25 @@ public class MarkdownBlocksTest {
         assertEquals(MarkdownBlocks.Kind.PROSE,blocks.get(0).kind());
         assertTrue(blocks.get(0).text().contains("| not a table |"));
     }
-    @Test public void pipesInsideFencesAreNotTables(){
+    @Test public void pipesInsideFencesAreCodeNotTables(){
         List<MarkdownBlocks.Block> blocks=MarkdownBlocks.split("```\n| a | b |\n|---|---|\n```");
         assertEquals(1,blocks.size());
-        assertEquals(MarkdownBlocks.Kind.PROSE,blocks.get(0).kind());
+        assertEquals(MarkdownBlocks.Kind.CODE,blocks.get(0).kind());
+    }
+    @Test public void codeFencesBecomeBlocksInPlaceWithLanguage(){
+        List<MarkdownBlocks.Block> blocks=MarkdownBlocks.split("before\n```kotlin\nval a = 1\n```\nafter");
+        assertEquals("[PROSE, CODE, PROSE]",blocks.stream().map(b->b.kind().name()).toList().toString());
+        assertEquals("kotlin",blocks.get(1).info());
+        assertTrue(blocks.get(1).text().contains("val a = 1"));
+    }
+    @Test public void unclosedFenceStillBecomesCode(){
+        List<MarkdownBlocks.Block> blocks=MarkdownBlocks.split("text\n```java\nint a;");
+        assertEquals(MarkdownBlocks.Kind.CODE,blocks.get(1).kind());
+        assertEquals("java",blocks.get(1).info());
+    }
+    @Test public void fenceBetweenTablesKeepsOrder(){
+        String source="| a |\n|---|\n| 1 |\n```sh\necho hi\n```\n| b |\n|---|\n| 2 |";
+        assertEquals("[TABLE, CODE, TABLE]",MarkdownBlocks.split(source).stream().map(b->b.kind().name()).toList().toString());
     }
     @Test public void tableAtTheEndIsNotLost(){
         List<MarkdownBlocks.Block> blocks=MarkdownBlocks.split("text\n| a |\n|---|");

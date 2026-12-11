@@ -77,6 +77,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private android.widget.PopupWindow activePopup;
     private long panelScope;
     private String screen="",approvalSignature="",attachmentSignature="";
+    /** Orientation the chat layout was built for, so config changes only rebuild on real rotation. */
+    private int builtOrientation=0;
     private DrawerLayout drawer;
     private LinearLayout drawerPanel;
     private boolean syncing=false;
@@ -331,6 +333,52 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(on)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
+    /**
+     * Full-screen editor for long drafts. The composer is capped at five lines, so composing a long
+     * message in it is awkward; this gives the same draft a full page and writes it back unchanged.
+     */
+    private void fullscreenInput(){
+        final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+        LinearLayout page=column();page.setBackgroundColor(Ui.BG);page.setPadding(dp(16),dp(18),dp(16),dp(10));
+        LinearLayout head=row();head.addView(design.heading("编辑消息",18),new LinearLayout.LayoutParams(0,-2,1));
+        MaterialButton close=design.iconButton("关闭全屏编辑","close",v->dialog.dismiss());head.addView(close,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        page.addView(head,new LinearLayout.LayoutParams(-1,-2));
+        EditText edit=field("输入内容…",input==null?"":input.getText().toString());
+        edit.setSingleLine(false);edit.setGravity(Gravity.TOP|Gravity.START);
+        edit.setBackgroundColor(Color.TRANSPARENT);edit.setTextSize(15);
+        edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        edit.setPadding(0,dp(10),0,0);
+        page.addView(edit,new LinearLayout.LayoutParams(-1,0,1));
+        MaterialButton done=design.button("完成",null,true,v->{
+            String value=edit.getText().toString();
+            syncing=true;input.setText(value);input.setSelection(value.length());syncing=false;
+            c.draft=value;updateSend();updateSlashPanel(value);dialog.dismiss();
+        });
+        page.addView(done,new LinearLayout.LayoutParams(-1,dp(48)));
+        dialog.setContentView(page);
+        dialog.setOnShowListener(d->{
+            android.view.Window window=dialog.getWindow();
+            if(window!=null){
+                window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.BG));
+                window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+            edit.requestFocus();
+            edit.post(()->((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(edit,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+        });
+        dialog.show();
+        android.view.Window window=dialog.getWindow();
+        if(window!=null)window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        // The manifest consumes orientation changes, so the two-column chat layout has to be rebuilt
+        // here. Keyboard show/hide also reaches this callback; only a real rotation triggers a rebuild.
+        if("chat".equals(screen)&&config.orientation!=builtOrientation){
+            if(list!=null&&list.getLayoutManager()!=null)listState=list.getLayoutManager().onSaveInstanceState();
+            showChat();
+        }
+    }
     private void showChat(){
         screen="chat";appPrefs().lastScreen("chat");applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
@@ -346,7 +394,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         accountLine=null;
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
         addStatusBanner(page);
-        FrameLayout center=new FrameLayout(this);page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout center=new FrameLayout(this);
         // After every layout the geometry may have changed (content grew, item collapsed), so the
         // button state is recomputed rather than only when a scroll event happens to fire. When we
         // are still following, the scroll runs first and recomputes from the new position; checking
@@ -399,9 +447,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 followChanged();
             }
         });
-        approvalBox=column();ScrollView approvalScroll=new ScrollView(this);approvalScroll.addView(approvalBox);page.addView(approvalScroll,new LinearLayout.LayoutParams(-1,-2));
+        approvalBox=column();ScrollView approvalScroll=new ScrollView(this);approvalScroll.addView(approvalBox);
         approvalScroll.setOnHierarchyChangeListener(null);
-        attachmentBox=column();page.addView(attachmentBox);
+        attachmentBox=column();
         LinearLayout composer=column();composer.setPadding(dp(8),dp(4),dp(8),dp(6));composer.setBackground(design.shape(Ui.SURFACE,26,Ui.LINE));
         input=field("发送消息…",c.draft);input.setSingleLine(false);input.setMinLines(1);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setBackgroundColor(Color.TRANSPARENT);input.setTextSize(14);input.setPadding(dp(12),dp(10),dp(12),dp(6));composer.addView(input);
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int n,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!syncing){c.draft=s.toString();updateSend();updateSlashPanel(s.toString());}}public void afterTextChanged(Editable e){}});
@@ -435,14 +483,42 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         modes.addView(modeScroll,new LinearLayout.LayoutParams(0,dp(48),1));
         usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));
         LinearLayout badgeTap=row();badgeTap.setPadding(dp(7),0,dp(7),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(24),dp(24)));
-        badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));page.addView(modes);
+        badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
-        // No "导航" entry here: the composer stays to + / 命令 / send.
+        // 输入框旁的“展开”把草稿带到全屏编辑器，长消息不必在四行里挤着写。
+        tools.addView(design.iconButton("全屏输入","expand",v->fullscreenInput()));
         tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         send=design.iconButton("发送","arrow",v->{
             if(c.running){c.stop();return;}
             requestSend();
-        });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());tools.addView(send);composer.addView(tools);page.addView(composer);changed();
+        });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());tools.addView(send);composer.addView(tools);
+        // Landscape/tablet: the composer moves to a side column so the transcript gets the full
+        // height. The side keeps approvals and attachments above a weight spacer, pinning the
+        // composer to the bottom edge like a chat dock.
+        android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
+        boolean wide=metrics.widthPixels>metrics.heightPixels&&metrics.widthPixels>=dp(600);
+        builtOrientation=getResources().getConfiguration().orientation;
+        if(wide){
+            LinearLayout body=row();
+            body.addView(center,new LinearLayout.LayoutParams(0,-1,1));
+            LinearLayout side=column();
+            side.setPadding(dp(6),0,dp(6),0);
+            side.addView(approvalScroll,new LinearLayout.LayoutParams(-1,-2));
+            side.addView(attachmentBox,new LinearLayout.LayoutParams(-1,-2));
+            side.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+            side.addView(modes,new LinearLayout.LayoutParams(-1,-2));
+            side.addView(composer,new LinearLayout.LayoutParams(-1,-2));
+            int sideWidth=Math.min(dp(420),Math.round(metrics.widthPixels*0.42f));
+            body.addView(side,new LinearLayout.LayoutParams(sideWidth,-1));
+            page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        }else{
+            page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
+            page.addView(approvalScroll,new LinearLayout.LayoutParams(-1,-2));
+            page.addView(attachmentBox,new LinearLayout.LayoutParams(-1,-2));
+            page.addView(modes,new LinearLayout.LayoutParams(-1,-2));
+            page.addView(composer,new LinearLayout.LayoutParams(-1,-2));
+        }
+        changed();
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
     }
     private void showHome(){
@@ -476,7 +552,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             public void afterTextChanged(Editable e){}
             public void onTextChanged(CharSequence s,int a,int b,int n){homeSignature="";renderHomeRows();}
         });LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(52));searchParams.topMargin=dp(4);page.addView(homeSearch,searchParams);
-        FrameLayout center=new FrameLayout(this);page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout center=new FrameLayout(this);
         homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));
         homeAdapter=new HomeAdapter();homeList.setAdapter(homeAdapter);
         homeEmpty=homeEmptyView();
