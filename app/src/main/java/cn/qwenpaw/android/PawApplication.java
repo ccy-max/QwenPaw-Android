@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PawApplication extends Application {
     public volatile ChatController chat;
     public volatile AppPrefs appPrefs;
+    /** Posts local notifications for events that land while no Activity is visible. */
+    volatile Notifier notifier;
+    private int startedActivities;
     /** Applies the saved theme mode before any Activity is inflated. */
     public void applyThemeMode(){
         int mode=appPrefs.theme()==AppPrefs.THEME_DARK?AppCompatDelegate.MODE_NIGHT_YES
@@ -23,6 +26,7 @@ public final class PawApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
         appPrefs=new AppPrefs(this);
+        notifier=new Notifier(this);
         Ui.bind(appPrefs);
         applyThemeMode();
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks(){
@@ -37,10 +41,14 @@ public final class PawApplication extends Application {
                     :accent==3?R.style.AppTheme_AccentOrange:0;
                 if(theme!=0)activity.setTheme(theme);
             }
-            public void onActivityStarted(Activity a){}
+            public void onActivityStarted(Activity a){
+                if(++startedActivities==1 && notifier!=null)notifier.onForeground();
+            }
             public void onActivityResumed(Activity a){}
             public void onActivityPaused(Activity a){}
-            public void onActivityStopped(Activity a){}
+            public void onActivityStopped(Activity a){
+                if(--startedActivities<=0){startedActivities=0;if(notifier!=null)notifier.onBackground();}
+            }
             public void onActivitySaveInstanceState(Activity a,Bundle b){}
             public void onActivityDestroyed(Activity a){}
         });

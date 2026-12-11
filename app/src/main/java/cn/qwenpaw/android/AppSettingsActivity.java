@@ -73,6 +73,10 @@ public final class AppSettingsActivity extends AppCompatActivity {
             toggle("会话页面保持屏幕常亮","聊天时不自动熄屏，退出会话后恢复系统设置",prefs.keepAwake(),prefs::keepAwake);
             toggle("启动时恢复上次会话","开启后直接打开上次停留的会话；关闭则每次都停在新会话页面",prefs.launchLastChat(),prefs::launchLastChat);
         });
+        section("通知",()->{
+            action("通知设置","系统通知、操作授权、问答、邮件与任务提醒",false,
+                v->startActivity(new Intent(this,NotificationsActivity.class)));
+        });
         section("数据与隐私",()->{
             long bytes=cacheSize();
             action("清除预览缓存",bytes<=0?"当前没有缓存":String.format("占用 %.1f MB",bytes/1048576f),false,v->{

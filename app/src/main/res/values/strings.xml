@@ -2,4 +2,6 @@
 <resources>
     <string name="check_updates_short">检查更新</string>
     <string name="check_updates_long">检查 QwenPaw 更新</string>
+    <string name="notification_channel_name">QwenPaw 提醒</string>
+    <string name="notification_channel_desc">对话回复、操作授权、邮件与任务完成提醒</string>
 </resources>

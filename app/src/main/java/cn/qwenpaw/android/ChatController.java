@@ -370,6 +370,11 @@ public final class ChatController {
         String path=ChatHistory.detailPath(chat.optString("id"));
         task(a->Json.object(a.call("GET",path,null)),r->{
             busy=false;
+            // Notifications open a chat by id, without its list row; take the real title from the
+            // detail so the header is not stuck on "New Chat".
+            if(Json.str(chat,"name").isEmpty()||"New Chat".equals(Json.str(chat,"name"))){
+                String fresh=Json.str(r,"name");if(!fresh.isEmpty())Json.put(chat,"name",fresh);
+            }
             // Prefer the fresh detail status; the list entry may be stale if the run just ended.
             boolean active="running".equals(Json.str(r,"status",Json.str(spec,"status")));
             JSONArray history=Json.array(r.opt("messages"));
@@ -384,6 +389,16 @@ public final class ChatController {
             } else {transcript.finish(false);clearPending();}
             statusError=false;status="已连接";emit();if(active)reconnect();
         },e->{busy=false;failure(e);});refreshCatalog();refreshLoop();pollApprovals();
+    }
+    /** Opens a chat from an id (notification tap, deep link) using the cached row when available. */
+    public void openById(String id){
+        if(id==null||id.isEmpty())return;
+        for(int i=0;i<chats.length();i++){
+            JSONObject item=chats.optJSONObject(i);
+            if(item==null)continue;
+            if(id.equals(Json.str(item,"id"))||id.equals(Json.str(item,"session_id"))){open(item);return;}
+        }
+        JSONObject spec=new JSONObject();Json.put(spec,"id",id);open(spec);
     }
     public void refreshThinking() {
         String path=chat==null?"/chats/thinking-default":"/chats/"+ApiClient.enc(chat.optString("id"))+"/thinking";

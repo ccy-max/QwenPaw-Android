@@ -16,7 +16,9 @@ final class AppPrefs {
     static final String THEME="app.theme", FONT="app.fontScale", ACCENT="app.accent",
         DENSITY="app.density", AUTO_FOLLOW="app.autoFollow", SEND_CONFIRM="app.sendConfirm",
         ENTER_SEND="app.enterSend", FOLLOW_BUTTON="app.followButton",
-        KEEP_AWAKE="app.keepAwake", LAUNCH_LAST="app.launchLast", LAST_SCREEN="app.lastScreen";
+        KEEP_AWAKE="app.keepAwake", LAUNCH_LAST="app.launchLast", LAST_SCREEN="app.lastScreen",
+        NOTIFY_APPROVAL="app.notifyApproval", NOTIFY_CHAT="app.notifyChat",
+        NOTIFY_MAIL="app.notifyMail", NOTIFY_TASK="app.notifyTask";
 
     /** Theme modes match AppCompatDelegate values plus FOLLOW=0 used as "follow system". */
     static final int THEME_FOLLOW=0, THEME_LIGHT=1, THEME_DARK=2;
@@ -29,6 +31,7 @@ final class AppPrefs {
     private final SharedPreferences prefs;
     private int theme,fontIndex,accentIndex,density;
     private boolean autoFollow=true,sendConfirm,enterSend,followButton=true,keepAwake=true,launchLast=true;
+    private boolean notifyApproval=true,notifyChat=true,notifyMail=true,notifyTask=true;
     private String lastScreen="home";
 
     AppPrefs(Context context){
@@ -49,6 +52,10 @@ final class AppPrefs {
         keepAwake=prefs.getBoolean(KEEP_AWAKE,true);
         launchLast=prefs.getBoolean(LAUNCH_LAST,true);
         lastScreen=prefs.getString(LAST_SCREEN,"home");
+        notifyApproval=prefs.getBoolean(NOTIFY_APPROVAL,true);
+        notifyChat=prefs.getBoolean(NOTIFY_CHAT,true);
+        notifyMail=prefs.getBoolean(NOTIFY_MAIL,true);
+        notifyTask=prefs.getBoolean(NOTIFY_TASK,true);
     }
     private static int clamp(int value,int lo,int hi){return value<lo?lo:value>hi?hi:value;}
 
@@ -74,6 +81,11 @@ final class AppPrefs {
     boolean keepAwake(){return keepAwake;}
     boolean launchLastChat(){return launchLast;}
     String lastScreen(){return lastScreen;}
+    boolean notifyApproval(){return notifyApproval;}
+    boolean notifyChat(){return notifyChat;}
+    boolean notifyMail(){return notifyMail;}
+    boolean notifyTask(){return notifyTask;}
+    boolean notifyAny(){return notifyApproval||notifyChat||notifyMail||notifyTask;}
 
     void theme(int value){theme=clamp(value,0,2);prefs.edit().putInt(THEME,theme).apply();}
     void fontIndex(int value){fontIndex=clamp(value,0,FONT_LABELS.length-1);prefs.edit().putInt(FONT,fontIndex).apply();}
@@ -87,4 +99,8 @@ final class AppPrefs {
     void launchLastChat(boolean value){launchLast=value;prefs.edit().putBoolean(LAUNCH_LAST,value).apply();}
     /** Remembers whether the user left the app on the conversation or on the chat list. */
     void lastScreen(String value){if(value==null||value.isEmpty())return;lastScreen=value;prefs.edit().putString(LAST_SCREEN,value).apply();}
+    void notifyApproval(boolean value){notifyApproval=value;prefs.edit().putBoolean(NOTIFY_APPROVAL,value).apply();}
+    void notifyChat(boolean value){notifyChat=value;prefs.edit().putBoolean(NOTIFY_CHAT,value).apply();}
+    void notifyMail(boolean value){notifyMail=value;prefs.edit().putBoolean(NOTIFY_MAIL,value).apply();}
+    void notifyTask(boolean value){notifyTask=value;prefs.edit().putBoolean(NOTIFY_TASK,value).apply();}
 }

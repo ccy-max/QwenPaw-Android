@@ -126,11 +126,17 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             boolean resumeLast=LaunchRoute.restoresChat(c.loggedIn,form,cold,resumePref,appPrefs().lastScreen());
             boolean startNew=LaunchRoute.startsNewChat(c.loggedIn,form,cold,resumePref);
             LaunchRoute.Screen target=LaunchRoute.of(c.loggedIn,form,cold,resumePref,appPrefs().lastScreen(),savedScreen);
-            if(target==LaunchRoute.Screen.CHAT){
+            // A notification tap names the conversation it is about; it outranks the launch setting.
+            String notified=getIntent().getStringExtra(Notifier.EXTRA_CHAT);
+            if(notified!=null&&!notified.isEmpty())getIntent().removeExtra(Notifier.EXTRA_CHAT);
+            boolean openingNotified=c.loggedIn&&notified!=null&&!notified.isEmpty();
+            if(openingNotified){
+                nextTransition=1;c.openById(notified);showChat();
+            }else if(target==LaunchRoute.Screen.CHAT){
                 if(startNew)c.newChat();
                 showChat();
             }else if(target==LaunchRoute.Screen.HOME)showHome();else showLogin(form?loginTarget:c.accountId);
-            if(c.loggedIn){
+            if(c.loggedIn&&!openingNotified){
                 if(resumeLast)c.restoreLastChat();
                 else if(c.agents.length()==0)c.start();
             }
@@ -141,6 +147,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();}
     @Override protected void onStop(){if(c!=null){c.saveDraft();c.detach(this);}super.onStop();}
     @Override protected void onDestroy(){if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);
+        String chatId=intent.getStringExtra(Notifier.EXTRA_CHAT);
+        if(chatId==null||chatId.isEmpty()||c==null||!c.loggedIn)return;
+        intent.removeExtra(Notifier.EXTRA_CHAT);
+        // Already reading that conversation: do not rebuild it underneath the user.
+        if("chat".equals(screen)&&c.chat!=null&&chatId.equals(Json.str(c.chat,"id")))return;
+        nextTransition=1;c.openById(chatId);showChat();
+    }
     @Override public void onBackPressed(){
         if(drawer!=null&&drawerPanel!=null&&drawer.isDrawerOpen(drawerPanel)){closeDrawer();return;}
         if(activePopup!=null&&activePopup.isShowing()){activePopup.dismiss();return;}
