@@ -606,8 +606,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         top.addView(design.circleButton("打开侧边栏","menu",false,v->openDrawer()));
         // The account name used to sit here; the agent picker is the thing worth one tap, so it
         // takes that slot and the account moves fully into the drawer.
-        homeWorkspacePill=design.pill("智能体 · "+agentName(),"folder",false,v->agents());
-        homeWorkspacePill.setSingleLine(true);homeWorkspacePill.setEllipsize(TextUtils.TruncateAt.END);homeWorkspacePill.setMaxWidth(dp(210));
+        homeWorkspacePill=design.pill(agentName(),"folder",false,v->agents());
+        homeWorkspacePill.setSingleLine(true);homeWorkspacePill.setEllipsize(TextUtils.TruncateAt.END);
+        // Reserve room for menu/inbox/plus first; a long agent name must never push the composer
+        // button off screen (it used to).
+        int fixed=dp(196);
+        homeWorkspacePill.setMaxWidth(Math.max(dp(88),getResources().getDisplayMetrics().widthPixels-fixed));
+        homeWorkspacePill.setContentDescription("切换智能体");
         LinearLayout.LayoutParams agentParams=new LinearLayout.LayoutParams(-2,dp(48));agentParams.leftMargin=dp(8);
         top.addView(homeWorkspacePill,agentParams);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
@@ -699,8 +704,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         emptyAction.setVisibility(View.VISIBLE);
     }
     private void updateHomeHeader(){
-        if(title==null||!"home".equals(screen))return;
-        if(homeWorkspacePill!=null)homeWorkspacePill.setText("智能体 · "+agentName());
+        // Home no longer has a title view, so guarding on it silently froze the agent pill at
+        // whatever it said at first render (often the raw id, before the agent list arrived).
+        if(!"home".equals(screen))return;
+        if(homeWorkspacePill!=null)homeWorkspacePill.setText(agentName());
         stylePill(homeAllPill,!c.archived);stylePill(homeArchivedPill,c.archived);
     }
     private void stylePill(MaterialButton button,boolean selected){
@@ -973,7 +980,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         });
     }
     @Override public void notice(String message){if(message!=null)Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
-    private String agentName(){for(int i=0;i<c.agents.length();i++){JSONObject a=c.agents.optJSONObject(i);if(a!=null&&Json.str(a,"id").equals(c.agent))return Json.str(a,"name",c.agent);}return c.agent;}
+    private String agentName(){
+        for(int i=0;i<c.agents.length();i++){
+            JSONObject a=c.agents.optJSONObject(i);
+            if(a==null||!Json.str(a,"id").equals(c.agent))continue;
+            String name=Json.str(a,"name","");
+            return name.isEmpty()?c.agent:name;
+        }
+        return c.agent;
+    }
     private String currentModelLabel(){String id=Json.str(c.thinking,"model");if(id.isEmpty())return c.thinkingLoading?"加载中…":c.chat==null?"未选择":"跟随工作区";
         for(int i=0;i<c.providers.length();i++){JSONObject p=c.providers.optJSONObject(i);if(p==null||!Json.str(p,"id").equals(Json.str(c.thinking,"provider_id")))continue;for(String key:List.of("models","extra_models")){JSONArray models=Json.array(p.opt(key));for(int j=0;j<models.length();j++){JSONObject m=models.optJSONObject(j);if(m!=null&&Json.str(m,"id").equals(id))return Json.str(m,"name",id);}}}return Json.str(c.thinking,"model_name",id);}
     private String loopName(JSONObject mode){String id=Json.str(mode,"id","default");String name=Json.str(mode,"name",id);if(Json.str(mode,"source","builtin").equals("builtin"))return switch(id){case "default"->"默认";case "goal"->"目标";case "mission","task"->"任务";case "advisor"->"顾问";default->name;};JSONObject labels=mode.optJSONObject("name_i18n");return labels==null?name:Json.str(labels,"zh-CN",Json.str(labels,"zh",name));}
