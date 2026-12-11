@@ -626,20 +626,32 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(48));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
         // Search moved out of its own toggle button and into the empty space right of the tabs;
         // the button it used to live in now opens the inbox.
-        homeSearch=field("搜索会话","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
+        homeSearch=field("","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
+        // 52dp of vertical padding inside a 40dp row clipped the text; centre it instead.
+        homeSearch.setPadding(dp(14),0,dp(14),0);homeSearch.setGravity(Gravity.CENTER_VERTICAL);
+        homeSearch.setMinHeight(0);homeSearch.setMinimumHeight(0);
         homeSearch.setCompoundDrawablePadding(dp(8));
         Ui.Glyph searchIcon=new Ui.Glyph("search",Ui.MUTED);
         searchIcon.setBounds(0,0,dp(16),dp(16));
         homeSearch.setCompoundDrawables(searchIcon,null,null,null);
+        // Hint is a sibling label because EditText draws the caret on top of its own hint, which
+        // made the first character look shaved off the moment the field got focus.
+        TextView searchHint=text("搜索会话",13,MUTED);
+        searchHint.setGravity(Gravity.CENTER_VERTICAL);
+        searchHint.setPadding(Math.max(homeSearch.getCompoundPaddingLeft(),dp(38)),0,dp(14),0);
+        searchHint.setClickable(false);searchHint.setFocusable(false);
         homeSearch.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int f){}
             public void afterTextChanged(Editable e){}
-            public void onTextChanged(CharSequence s,int a,int b,int n){homeSignature="";renderHomeRows();}
+            public void onTextChanged(CharSequence s,int a,int b,int n){searchHint.setVisibility(s.length()==0?View.VISIBLE:View.GONE);homeSignature="";renderHomeRows();}
         });
+        FrameLayout searchBox=new FrameLayout(this);
+        searchBox.addView(homeSearch,new FrameLayout.LayoutParams(-1,-1));
+        searchBox.addView(searchHint,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout tabs=row();tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(50)));
-        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(40),1);searchParams.leftMargin=dp(8);
-        tabs.addView(homeSearch,searchParams);
+        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(42),1);searchParams.leftMargin=dp(8);
+        tabs.addView(searchBox,searchParams);
         LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(50));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
         addStatusBanner(page);
         FrameLayout center=new FrameLayout(this);

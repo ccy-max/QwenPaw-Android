@@ -1,17 +1,19 @@
 package cn.qwenpaw.android;
 
-import android.content.Intent;
+import android.app.Dialog;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.BaseAdapter;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.button.MaterialButton;
 import org.json.JSONArray;
@@ -167,23 +169,47 @@ public final class InboxActivity extends AppCompatActivity {
             postRead(Json.arr(Json.str(event,"id")));
             applyFilter();
         }
-        LinearLayout body=ui.column();body.setPadding(ui.dp(20),ui.dp(18),ui.dp(20),ui.dp(4));
+        LinearLayout card=ui.column();
+        card.setBackground(ui.shape(Ui.SURFACE,20,0));
+        card.setPadding(ui.dp(18),ui.dp(18),ui.dp(18),ui.dp(14));
         TextView title=ui.heading(Json.str(event,"title","消息"),17);
-        body.addView(title);
+        card.addView(title);
         TextView meta=ui.text(sourceLabel(Json.str(event,"source_type"))+" · "+when(event.optDouble("created_at",0)),11,Ui.MUTED);
-        meta.setPadding(0,ui.dp(6),0,ui.dp(12));body.addView(meta);
+        meta.setPadding(0,ui.dp(6),0,0);card.addView(meta);
+        View line=new View(this);line.setBackgroundColor(Ui.LINE);
+        LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,Math.max(1,ui.dp(0.8f)));
+        lineParams.topMargin=ui.dp(14);lineParams.bottomMargin=ui.dp(14);
+        card.addView(line,lineParams);
+        TextView body=ui.text(Json.str(event,"body","（无内容）"),13,Ui.INK);
+        body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1f);
+        // Measure first so short messages do not float in a fixed-height sheet.
+        int width=Math.max(1,(int)(getResources().getDisplayMetrics().widthPixels*0.9f)-ui.dp(36));
+        body.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.AT_MOST),View.MeasureSpec.UNSPECIFIED);
+        int height=Math.min(body.getMeasuredHeight(),ui.dp(340));
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);
-        TextView text=ui.text(Json.str(event,"body","（无内容）"),13,Ui.INK);
-        text.setTextIsSelectable(true);text.setLineSpacing(ui.dp(4),1f);
-        scroll.addView(text);scroll.setPadding(0,0,0,ui.dp(8));
-        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        AlertDialog dialog=new AlertDialog.Builder(this)
-            .setView(body)
-            .setPositiveButton("关闭",null)
-            .setNegativeButton("删除",(d,w)->deleteEvent(event))
-            .create();
+        scroll.setVerticalScrollBarEnabled(false);scroll.addView(body);
+        card.addView(scroll,new LinearLayout.LayoutParams(-1,Math.max(ui.dp(40),height)));
+        LinearLayout actions=ui.row();actions.setGravity(Gravity.END);actions.setPadding(0,ui.dp(16),0,0);
+        MaterialButton delete=ui.outlineButton("删除",null,v->{});
+        delete.setTextColor(Ui.DANGER);
+        actions.addView(delete);
+        MaterialButton close=ui.button("关闭",null,true,v->{});
+        LinearLayout.LayoutParams closeParams=new LinearLayout.LayoutParams(-2,ui.dp(48));
+        closeParams.leftMargin=ui.dp(10);
+        actions.addView(close,closeParams);
+        card.addView(actions);
+        Dialog dialog=new Dialog(this);
+        dialog.setContentView(card);
+        dialog.setOnShowListener(d->{
+            Window window=dialog.getWindow();
+            if(window!=null){
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.setLayout((int)(getResources().getDisplayMetrics().widthPixels*0.9f),ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+        });
+        delete.setOnClickListener(v->{dialog.dismiss();confirmDelete(event);});
+        close.setOnClickListener(v->dialog.dismiss());
         dialog.show();
-        if(dialog.getWindow()!=null)dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ui.dp(440));
     }
 
     private void postRead(JSONArray ids){
@@ -200,11 +226,33 @@ public final class InboxActivity extends AppCompatActivity {
     }
 
     private void confirmDelete(JSONObject event){
-        new AlertDialog.Builder(this).setTitle("删除这条消息？")
-            .setMessage(Json.str(event,"title",""))
-            .setNegativeButton("取消",null)
-            .setPositiveButton("删除",(d,w)->deleteEvent(event))
-            .show();
+        LinearLayout card=ui.column();
+        card.setBackground(ui.shape(Ui.SURFACE,20,0));
+        card.setPadding(ui.dp(18),ui.dp(18),ui.dp(18),ui.dp(14));
+        card.addView(ui.heading("删除这条消息？",16));
+        TextView name=ui.text(Json.str(event,"title",""),12,Ui.MUTED);
+        name.setPadding(0,ui.dp(8),0,0);card.addView(name);
+        LinearLayout actions=ui.row();actions.setGravity(Gravity.END);actions.setPadding(0,ui.dp(18),0,0);
+        MaterialButton cancel=ui.outlineButton("取消",null,v->{});
+        actions.addView(cancel);
+        MaterialButton remove=ui.button("删除",null,true,v->{});
+        ui.tone(remove,Ui.DANGER,Ui.WHITE);
+        LinearLayout.LayoutParams removeParams=new LinearLayout.LayoutParams(-2,ui.dp(48));
+        removeParams.leftMargin=ui.dp(10);
+        actions.addView(remove,removeParams);
+        card.addView(actions);
+        Dialog dialog=new Dialog(this);
+        dialog.setContentView(card);
+        dialog.setOnShowListener(d->{
+            Window window=dialog.getWindow();
+            if(window!=null){
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.setLayout((int)(getResources().getDisplayMetrics().widthPixels*0.9f),ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+        });
+        cancel.setOnClickListener(v->dialog.dismiss());
+        remove.setOnClickListener(v->{dialog.dismiss();deleteEvent(event);});
+        dialog.show();
     }
 
     private void deleteEvent(JSONObject event){
