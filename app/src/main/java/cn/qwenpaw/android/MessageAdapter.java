@@ -15,7 +15,7 @@ import java.util.regex.*;
 public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Holder> {
     private final MainActivity activity;
     private final ChatController c;
-    private final Markwon markdown;
+    private final Markwon markdown,streamMarkdown;
     private List<Transcript.Row> rows=new ArrayList<>();
     private final Map<String,Integer> processScrollPositions=new HashMap<>();
     // Rebinding on scroll, grouping or follow changes must not re-parse unchanged Markdown.
@@ -28,7 +28,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     private static final Pattern MERMAID=Pattern.compile("(?m)^\\s*```mermaid[^\\n]*\\n([\\s\\S]*?)^\\s*```\\s*$");
     public MessageAdapter(MainActivity activity,ChatController controller) {
         this.activity=activity;c=controller;
-        markdown=ChatMarkdown.create(activity);
+        markdown=ChatMarkdown.create(activity);streamMarkdown=ChatMarkdown.createStream(activity);
     }
     /** The list we are bound to, so update() can patch a live row without rebinding it. */
     private RecyclerView attached;
@@ -214,7 +214,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             // One TextView while the answer streams: the row keeps a stable shape, so each delta is a
             // text swap instead of a full rebuild. Final/rich layout (tables, diagrams, actions) is
             // restored as soon as the row is marked done.
-            markdownText(h.box,r.text,intermediate,false);
+            markdownText(h.box,r.text,intermediate,false,!r.done);
         }
         Matcher matcher=MERMAID.matcher(r.text);int end=0;
         if(!liveText)while(matcher.find()) {
@@ -247,7 +247,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** Swaps only the prose inside a bound live row. */
     private void patchStream(Holder h,Transcript.Row r){
         h.streamSource=r.text;
-        Spanned parsed=markdown.toMarkdown(r.text);
+        Spanned parsed=(h.streamFlat?streamMarkdown:markdown).toMarkdown(r.text);
         markdown.setParsedMarkdown(h.streamText,parsed);
     }
     /**
@@ -527,7 +527,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(!table.isEmpty()){
             if(table.size()>=2)tableBlock(parent,String.join("\n",table),intermediate,cache);else prose.append(String.join("\n",table)).append('\n');
         }
-        markdownText(parent,prose.toString(),intermediate,cache);
+        markdownText(parent,prose.toString(),intermediate,cache,false);
     }
     private void tableBlock(LinearLayout parent,String table,boolean intermediate,boolean cache){
         // Intermediate and final output share one type scale; only the header says which is which.
@@ -541,9 +541,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         scroll.setPadding(0,activity.dp(2),0,activity.dp(2));scroll.addView(content);
         parent.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
     }
-    private void markdownText(LinearLayout parent,String source,boolean intermediate,boolean cache){
+    private void markdownText(LinearLayout parent,String source,boolean intermediate,boolean cache,boolean stream){
         if(source.isBlank())return;TextView text=activity.text("",15,MainActivity.INK);text.setTextIsSelectable(true);text.setLinkTextColor(Ui.ACCENT);text.setLineSpacing(activity.dp(4),1);text.setPadding(0,activity.dp(2),0,activity.dp(2));
-        Spanned parsed=parsedMarkdown.get(source);if(parsed==null){parsed=markdown.toMarkdown(source);if(cache)parsedMarkdown.put(source,parsed);}
+        Spanned parsed=parsedMarkdown.get(source);if(parsed==null){parsed=(stream?streamMarkdown:markdown).toMarkdown(source);if(cache)parsedMarkdown.put(source,parsed);}
         markdown.setParsedMarkdown(text,parsed);
         watchSelection(text);parent.addView(text);proseCreated=text;
     }
