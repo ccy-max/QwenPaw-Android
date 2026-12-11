@@ -106,7 +106,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private int homeScrollIndex=-1,homeScrollTop=0;
     private String homeScrollAnchor=null;
     private boolean homeScrollPending=false;
-    private boolean homeSearchVisible=false;
+    private View inboxDot;
     private boolean homeError=false;
     private String homeMessage="";
     private final MessageActions.Registry messageActions=new MessageActions.Registry();
@@ -144,7 +144,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void openRecovery(){screen="recovery";startActivity(new Intent(this,UpdateRecoveryActivity.class));finish();}
     @Override protected void onStart(){super.onStart();if(c!=null&&!isFinishing())c.attach(this);ui.postDelayed(()->{if(!isFinishing()&&!isDestroyed())updater.check(false);},1500);}
-    @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();}
+    @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();if("home".equals(screen))refreshInboxUnread();}
     @Override protected void onStop(){if(c!=null){c.saveDraft();c.detach(this);}super.onStop();}
     @Override protected void onDestroy(){if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
     @Override protected void onNewIntent(Intent intent){
@@ -594,7 +594,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(topFade.getVisibility()!=want)topFade.setVisibility(want);
     }
     private void showHome(){
-        screen="home";appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
+        screen="home";appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
@@ -604,26 +604,44 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("打开侧边栏","menu",false,v->openDrawer()));
-        titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(14),0,dp(10),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->accounts());
-        LinearLayout titleRow=row();title=design.heading(homeTitle(),20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleRow.addView(title,new LinearLayout.LayoutParams(-2,-2));
-        ImageView chevron=design.icon("chevron",INK,17);LinearLayout.LayoutParams chevronParams=new LinearLayout.LayoutParams(dp(17),dp(17));chevronParams.leftMargin=dp(6);titleRow.addView(chevron,chevronParams);titleBox.addView(titleRow);
-        accountLine=text("QwenPaw · 会话",11,MUTED);accountLine.setPadding(0,dp(3),0,0);titleBox.addView(accountLine);titleBox.setContentDescription(homeTitle()+"，切换账户");
-        top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(56),1));
-        top.addView(design.circleButton("搜索对话","search",false,v->toggleHomeSearch()));
+        // The account name used to sit here; the agent picker is the thing worth one tap, so it
+        // takes that slot and the account moves fully into the drawer.
+        homeWorkspacePill=design.pill("智能体 · "+agentName(),"folder",false,v->agents());
+        homeWorkspacePill.setSingleLine(true);homeWorkspacePill.setEllipsize(TextUtils.TruncateAt.END);homeWorkspacePill.setMaxWidth(dp(210));
+        LinearLayout.LayoutParams agentParams=new LinearLayout.LayoutParams(-2,dp(48));agentParams.leftMargin=dp(8);
+        top.addView(homeWorkspacePill,agentParams);
+        top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        FrameLayout inboxBox=new FrameLayout(this);
+        inboxBox.addView(design.circleButton("收件箱","inbox",false,v->openInbox()));
+        inboxDot=new View(this);inboxDot.setBackground(design.shape(Ui.DANGER,99,0));
+        FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.TOP|Gravity.END);
+        dotParams.topMargin=dp(9);dotParams.rightMargin=dp(9);
+        inboxBox.addView(inboxDot,dotParams);inboxDot.setVisibility(View.GONE);
+        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(48),dp(48)));
         LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(48),dp(48));plusParams.leftMargin=dp(8);
         top.addView(design.circleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
-        homeWorkspacePill=design.pill("智能体 · "+agentName(),"folder",false,v->agents());selectors.addView(homeWorkspacePill);
-        homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));LinearLayout.LayoutParams allParams=new LinearLayout.LayoutParams(-2,dp(48));allParams.leftMargin=dp(8);selectors.addView(homeAllPill,allParams);
+        homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);
         homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(48));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
-        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(50));pillsParams.topMargin=dp(2);page.addView(pills,pillsParams);
-        addStatusBanner(page);
-        homeSearch=field("搜索对话","");homeSearch.setVisibility(View.GONE);homeSearch.addTextChangedListener(new TextWatcher(){
+        // Search moved out of its own toggle button and into the empty space right of the tabs;
+        // the button it used to live in now opens the inbox.
+        homeSearch=field("搜索会话","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
+        homeSearch.setCompoundDrawablePadding(dp(8));
+        Ui.Glyph searchIcon=new Ui.Glyph("search",Ui.MUTED);
+        searchIcon.setBounds(0,0,dp(16),dp(16));
+        homeSearch.setCompoundDrawables(searchIcon,null,null,null);
+        homeSearch.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int f){}
             public void afterTextChanged(Editable e){}
             public void onTextChanged(CharSequence s,int a,int b,int n){homeSignature="";renderHomeRows();}
-        });LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(-1,dp(52));searchParams.topMargin=dp(4);page.addView(homeSearch,searchParams);
+        });
+        LinearLayout tabs=row();tabs.setGravity(Gravity.CENTER_VERTICAL);
+        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(50)));
+        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(40),1);searchParams.leftMargin=dp(8);
+        tabs.addView(homeSearch,searchParams);
+        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(50));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
+        addStatusBanner(page);
         FrameLayout center=new FrameLayout(this);
         homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));
         homeAdapter=new HomeAdapter();homeList.setAdapter(homeAdapter);
@@ -638,7 +656,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
         homeList.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)openChat(row.chat);}});
         homeList.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)chatActions(row.chat);}return true;});
-        updateHomeHeader();updateStatus();renderHomeRows();
+        updateHomeHeader();updateStatus();renderHomeRows();refreshInboxUnread();
         // A cold start has no agent list yet: start() loads the catalog and chats. Asking here too
         // would race it, wiping the list and firing a second identical request.
         if(c.agents.length()>0)loadHomeChats();
@@ -668,17 +686,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         emptyHeadline.setText("还没有对话");emptyIntro.setText("新建一个对话，把想法变成下一步。");
         emptyAction.setVisibility(View.VISIBLE);
     }
-    private String homeTitle(){
-        JSONObject account=Accounts.find(c.accounts,c.accountId);
-        String name=account==null?"":Json.str(account,"name");
-        if(!name.isBlank())return name;
-        if(!c.username.isEmpty())return c.username;
-        String host=Accounts.host(c.base);
-        return host.isEmpty()?"QwenPaw":host;
-    }
     private void updateHomeHeader(){
         if(title==null||!"home".equals(screen))return;
-        title.setText(homeTitle());accountLine.setText("QwenPaw · 会话");titleBox.setContentDescription(homeTitle()+"，切换账户");
         if(homeWorkspacePill!=null)homeWorkspacePill.setText("智能体 · "+agentName());
         stylePill(homeAllPill,!c.archived);stylePill(homeArchivedPill,c.archived);
     }
@@ -692,11 +701,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         c.archived=archived;updateHomeHeader();homeSignature="";
         loadHomeChats();
     }
-    private void toggleHomeSearch(){
-        if(homeSearch==null)return;
-        homeSearchVisible=!homeSearchVisible;homeSearch.setVisibility(homeSearchVisible?View.VISIBLE:View.GONE);
-        if(homeSearchVisible){homeSearch.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(homeSearch,0);}
-        else{homeSearch.setText("");homeSignature="";renderHomeRows();}
+    private void openInbox(){startActivity(new Intent(this,InboxActivity.class));}
+    /** A dot is enough: the exact number lives on the inbox page. */
+    private void refreshInboxUnread(){
+        if(inboxDot==null||c==null||!c.loggedIn)return;
+        c.task(a->Json.object(a.call("GET","/console/inbox/events?limit=1",null)),r->{
+            if(inboxDot!=null)inboxDot.setVisibility(r!=null&&r.optInt("unread_count",0)>0?View.VISIBLE:View.GONE);
+        },e->{});
     }
     private void openChat(JSONObject chat){
         if(chat==null)return;
