@@ -58,6 +58,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private EditText input;
     private Button send,follow;
     private View followHolder;
+    private View topFade;
     private MaterialButton modelButton,loopButton,levelButton;
     private ImageView usageBadge;
     /** Floating "/" autocomplete: a popup above the input, so the composer never reflows. */
@@ -399,7 +400,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // button state is recomputed rather than only when a scroll event happens to fire. When we
         // are still following, the scroll runs first and recomputes from the new position; checking
         // before it would flash the button for a frame on every incoming delta.
-        list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();syncTopFade();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter=new MessageAdapter(this,c);list.setAdapter(adapter);center.addView(list,new FrameLayout.LayoutParams(-1,-1));
         empty=welcome();center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         // Scrolling to the newest message must not touch the process disclosures: clearing expanded
@@ -428,6 +429,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         FrameLayout.LayoutParams fadeParams=new FrameLayout.LayoutParams(-1,dp(60));
         fadeParams.gravity=Gravity.BOTTOM;
         center.addView(followFade,fadeParams);
+        // Mirror the same fade at the top edge: without it the transcript is sliced off at the
+        // header's last pixel, so a line scrolling out of view looks chopped instead of dissolving.
+        topFade=new View(this);
+        topFade.setBackground(new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{Ui.BG,0x00ffffff|(Ui.BG&0x00FFFFFF)}));
+        topFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        center.addView(topFade,new FrameLayout.LayoutParams(-1,dp(40),Gravity.TOP));
+        topFade.setVisibility(View.INVISIBLE);
         follow.bringToFront();
         list.addOnScrollListener(new RecyclerView.OnScrollListener(){
             @Override public void onScrollStateChanged(RecyclerView v,int state){
@@ -439,6 +449,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // bottom stops auto-scroll, arriving at the bottom re-arms it. The old version keyed
                 // off "did the user drag" and a follow flag, so a stale flag kept the button on
                 // screen even when nothing was below the fold.
+                syncTopFade();
                 boolean below=v.canScrollVertically(1);
                 if(below&&dy<0&&c.autoFollow)c.pauseFollow();
                 // Re-arming at the bottom must respect the setting; otherwise turning the
@@ -520,6 +531,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
         changed();
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
+    }
+    /**
+     * The top fade only matters when content is actually scrolled under the header; at the very top
+     * of the transcript it would dim the first line for no reason.
+     */
+    private void syncTopFade(){
+        if(topFade==null||list==null||!"chat".equals(screen))return;
+        int want=list.canScrollVertically(-1)?View.VISIBLE:View.INVISIBLE;
+        if(topFade.getVisibility()!=want)topFade.setVisibility(want);
     }
     private void showHome(){
         screen="home";appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeSearchVisible=false;homeError=false;homeMessage="";
