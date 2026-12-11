@@ -103,6 +103,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private TextView statusText,statusRetry;
     private ImageView statusIcon;
     private String homeSignature="";
+    private int homeScrollIndex=-1,homeScrollTop=0;
+    private String homeScrollAnchor=null;
+    private boolean homeScrollPending=false;
     private boolean homeSearchVisible=false;
     private boolean homeError=false;
     private String homeMessage="";
@@ -380,7 +383,41 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             showChat();
         }
     }
+    /** Remembers the first visible conversation (and its pixel offset) before the list is dropped. */
+    private void captureHomeScroll(){
+        if(homeList==null||homeAdapter==null||homeAdapter.getCount()==0)return;
+        int first=homeList.getFirstVisiblePosition();
+        if(first<0)return;
+        View child=homeList.getChildAt(0);
+        homeScrollTop=child==null?0:child.getTop()-homeList.getPaddingTop();
+        homeScrollIndex=first;
+        homeScrollAnchor=null;
+        // Rows can be group headers; anchor on the first actual conversation so a re-sort (the chat
+        // just opened may jump to "今天") still lands the user next to the same conversation.
+        for(int i=first;i<homeAdapter.getCount();i++){
+            ChatHistory.HomeRow row=homeAdapter.rows().get(i);
+            if(row.chat!=null){homeScrollAnchor=Json.str(row.chat,"id");break;}
+        }
+        homeScrollPending=true;
+    }
+    /** Applies the saved position once the rebuilt list actually has rows. */
+    private void restoreHomeScroll(){
+        if(!homeScrollPending||homeList==null||homeAdapter==null||homeAdapter.getCount()==0)return;
+        int index=homeScrollIndex<0?0:homeScrollIndex;
+        if(homeScrollAnchor!=null){
+            for(int i=0;i<homeAdapter.getCount();i++){
+                ChatHistory.HomeRow row=homeAdapter.rows().get(i);
+                if(row.chat!=null&&homeScrollAnchor.equals(Json.str(row.chat,"id"))){index=i;break;}
+            }
+        }
+        index=Math.max(0,Math.min(index,homeAdapter.getCount()-1));
+        homeList.setSelectionFromTop(index,homeScrollTop);
+        homeScrollPending=false;
+    }
     private void showChat(){
+        // The home list is rebuilt from scratch on the way back, so remember where the user was
+        // before tearing it down; showHome() re-applies it once rows exist again.
+        if("home".equals(screen))captureHomeScroll();
         screen="chat";appPrefs().lastScreen("chat");applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
@@ -731,6 +768,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         for(ChatHistory.HomeRow row:rows)signature.append(row.isHeader()?row.header:row.isHint()?"hint:"+row.hint:Json.str(row.chat,"id")+"#"+Json.str(row.chat,"name")+"#"+Json.str(row.chat,"status")+"#"+Json.str(row.chat,"updated_at")+"#"+row.chat.optBoolean("pinned")).append(';');
         String next=signature.toString();if(next.equals(homeSignature))return;homeSignature=next;
         homeAdapter.submit(filtered);
+        restoreHomeScroll();
         // A search with no visible matches is still a distinct empty state.
         if(!query.isEmpty()){
             boolean anyMatch=false;
