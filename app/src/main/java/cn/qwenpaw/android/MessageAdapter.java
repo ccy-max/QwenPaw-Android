@@ -508,26 +508,13 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         activity.loadToolImage(c.api(),path,image);
     }
 
-    /** Splits markdown into prose and table blocks so wide tables can scroll horizontally. */
+    /** Splits markdown into ordered prose/table blocks so wide tables can scroll horizontally. */
     private void markdown(LinearLayout parent,String source,boolean intermediate,boolean cache){
         if(source.isBlank())return;
-        StringBuilder prose=new StringBuilder();List<String> table=new ArrayList<>();boolean fence=false;
-        for(String line:source.split("\n",-1)){
-            String trimmed=line.trim();
-            boolean fenceLine=trimmed.startsWith("```");
-            boolean tableLine=!fence&&!fenceLine&&trimmed.startsWith("|")&&trimmed.endsWith("|")&&trimmed.length()>2;
-            if(!table.isEmpty()&&!tableLine){
-                if(table.size()>=2)tableBlock(parent,String.join("\n",table),intermediate,cache);else prose.append(String.join("\n",table)).append('\n');
-                table.clear();
-            }
-            if(tableLine){table.add(line);continue;}
-            prose.append(line).append('\n');
-            if(fenceLine)fence=!fence;
+        for(MarkdownBlocks.Block block:MarkdownBlocks.split(source)){
+            if(block.kind()==MarkdownBlocks.Kind.TABLE)tableBlock(parent,block.text(),intermediate,cache);
+            else markdownText(parent,block.text(),intermediate,cache,false);
         }
-        if(!table.isEmpty()){
-            if(table.size()>=2)tableBlock(parent,String.join("\n",table),intermediate,cache);else prose.append(String.join("\n",table)).append('\n');
-        }
-        markdownText(parent,prose.toString(),intermediate,cache,false);
     }
     private void tableBlock(LinearLayout parent,String table,boolean intermediate,boolean cache){
         // Intermediate and final output share one type scale; only the header says which is which.
