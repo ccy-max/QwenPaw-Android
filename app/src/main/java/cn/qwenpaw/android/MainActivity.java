@@ -563,10 +563,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         homeRefresh.setTarget(homeList);
         homeRefresh.setOnRefresh(()->{homeError=false;homeMessage="";updateStatus();c.refreshChatGroups();loadHomeChats();});
         center.addView(homeRefresh,new FrameLayout.LayoutParams(-1,-1));
+        page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
         homeList.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)openChat(row.chat);}});
         homeList.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)chatActions(row.chat);}return true;});
         updateHomeHeader();updateStatus();renderHomeRows();
-        loadHomeChats();
+        // A cold start has no agent list yet: start() loads the catalog and chats. Asking here too
+        // would race it, wiping the list and firing a second identical request.
+        if(c.agents.length()>0)loadHomeChats();
         c.refreshChatGroups();
     }
     private View homeEmptyView(){
