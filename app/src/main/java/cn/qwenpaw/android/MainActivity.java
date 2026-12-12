@@ -407,16 +407,26 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(homeList==null||homeAdapter==null||homeAdapter.getCount()==0)return;
         int first=homeList.getFirstVisiblePosition();
         if(first<0)return;
-        View child=homeList.getChildAt(0);
-        homeScrollTop=child==null?0:child.getTop()-homeList.getPaddingTop();
-        homeScrollIndex=first;
-        homeScrollAnchor=null;
-        // Rows can be group headers; anchor on the first actual conversation so a re-sort (the chat
-        // just opened may jump to "今天") still lands the user next to the same conversation.
-        for(int i=first;i<homeAdapter.getCount();i++){
-            ChatHistory.HomeRow row=homeAdapter.rows().get(i);
-            if(row.chat!=null){homeScrollAnchor=Json.str(row.chat,"id");break;}
+        // Anchor on a conversation, not whichever row happens to be first: the row above it can be
+        // a group header. Using the header's pixel offset when re-selecting the chat row pulled the
+        // list up by one header height on every return.
+        int anchor=-1;View anchorChild=null;String anchorId=null;
+        for(int i=0;i<homeList.getChildCount();i++){
+            int position=first+i;
+            if(position>=homeAdapter.getCount())break;
+            ChatHistory.HomeRow row=homeAdapter.rows().get(position);
+            if(row.chat!=null){anchor=position;anchorChild=homeList.getChildAt(i);anchorId=Json.str(row.chat,"id");break;}
         }
+        if(anchor<0){
+            anchor=first;anchorChild=homeList.getChildAt(0);
+            for(int i=first;i<homeAdapter.getCount();i++){
+                ChatHistory.HomeRow row=homeAdapter.rows().get(i);
+                if(row.chat!=null){anchorId=Json.str(row.chat,"id");break;}
+            }
+        }
+        homeScrollIndex=anchor;
+        homeScrollTop=anchorChild==null?0:anchorChild.getTop()-homeList.getPaddingTop();
+        homeScrollAnchor=anchorId;
         homeScrollPending=true;
     }
     /** Applies the saved position once the rebuilt list actually has rows. */
