@@ -96,6 +96,34 @@ public final class ApiClient {
             SseReader.read(response.body().charStream(),sink);
         }
     }
+    /**
+     * Backup import uses the same multipart endpoint for a fresh file and for the
+     * overwrite retry, which only carries the server-issued {@code pending_token}.
+     * A 409 is a normal outcome that the caller turns into an overwrite prompt.
+     */
+    public JSONObject importBackup(File file,String name,String pendingToken) throws IOException {
+        MultipartBody.Builder form=new MultipartBody.Builder().setType(MultipartBody.FORM);
+        if(pendingToken==null) form.addFormDataPart("file",name,RequestBody.create(file,MediaType.parse("application/zip")));
+        else form.addFormDataPart("pending_token",pendingToken);
+        try(Response r=HTTP.newCall(request(url("/backups/import")).post(form.build()).build()).execute()) {
+            String raw=r.body()==null?"":r.body().string();
+            if(r.code()==409){
+                JSONObject payload=raw.isEmpty()?new JSONObject():Json.object(Json.parse(raw));
+                throw new BackupConflict(Json.str(payload,"pending_token"),Json.object(payload.opt("existing")));
+            }
+            check(r);
+            return raw.isEmpty()?new JSONObject():Json.object(Json.parse(raw));
+        }
+    }
+    public static final class BackupConflict extends IOException {
+        public final String pendingToken;public final JSONObject existing;
+        BackupConflict(String token,JSONObject existing){super("backup_conflict");this.pendingToken=token;this.existing=existing;}
+    }
+    /** Restoring stops agents and swaps workspaces, so it gets a much longer deadline than a read. */
+    public Object restoreBackup(String id,JSONObject body) throws IOException {
+        return callWithClient(HTTP.newBuilder().readTimeout(10,TimeUnit.MINUTES).callTimeout(12,TimeUnit.MINUTES).build(),
+            "POST","/backups/"+enc(id)+"/restore",body);
+    }
     public JSONObject upload(String path,File file,String name,String mime) throws IOException {
         MultipartBody body=new MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file",name,RequestBody.create(file,MediaType.parse(mime==null?"application/octet-stream":mime))).build();

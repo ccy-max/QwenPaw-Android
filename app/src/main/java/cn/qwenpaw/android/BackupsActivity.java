@@ -1,7 +1,12 @@
 package cn.qwenpaw.android;
 
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.view.View;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -9,19 +14,23 @@ import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 
 /**
  * Backups: list what exists, create one, inspect it, delete it.
  *
- * <p>Restore replaces files on disk and stops running agents, and export/import are file transfers;
- * both stay in the embedded console where the server's own confirmations and progress UI apply.
- * What is native here is the part you actually do from a phone: see what you have, take one, drop a
- * stale one.
+ * <p>Restore, export and import are native too: the restore sheet chooses scope and warns before
+ * replacing files, export writes a zip through the system document picker, and import uploads a
+ * chosen zip (asking before overwriting an existing backup id).
  */
 public final class BackupsActivity extends ManagementActivity {
+    private static final int PICK_IMPORT=2001,PICK_EXPORT=2002;
     private JSONArray backups=new JSONArray();
     private LinearLayout list;
+    private String pendingExport="";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -41,12 +50,12 @@ public final class BackupsActivity extends ManagementActivity {
         list=null;
         LinearLayout intro=card(body);
         intro.addView(ui.heading("备份与恢复",20));ui.gap(intro,8);
-        text(intro,"备份会把智能体的工作区、全局配置和技能池打包保存。手机上可以查看、创建和删除；"
-            +"恢复到某个时间点会覆盖现有文件，请在完整控制台里操作。");
+        text(intro,"备份会把智能体的工作区、全局配置和技能池打包保存。"
+            +"恢复会覆盖现有文件，执行前会再次确认。");
         LinearLayout row=ui.row();
         row.addView(ui.button("新建备份","plus",true,v->create()),new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.leftMargin=ui.dp(8);
-        row.addView(ui.button("恢复 / 导入导出","right",false,v->openWeb("/backups")),p);
+        row.addView(ui.button("导入备份","download",false,v->pickImport()),p);
         intro.addView(row);
 
         if(backups.length()==0){
@@ -138,7 +147,8 @@ public final class BackupsActivity extends ManagementActivity {
             .setTitle("备份详情")
             .setView(sc)
             .setNegativeButton("关闭",null)
-            .setPositiveButton("在控制台中恢复",(d,w)->openWeb("/backups"))
+            .setNeutralButton("导出 ZIP",(d,w)->export(id))
+            .setPositiveButton("恢复此备份",(d,w)->restoreDialog(id,detail))
             .show();
     }
 
@@ -224,7 +234,107 @@ public final class BackupsActivity extends ManagementActivity {
             r->{toast("已删除");load();});
     }
 
-    private void openWeb(String path){
-        startActivity(new android.content.Intent(this,PluginWebActivity.class).putExtra("path",path));
+    /** Restore scope mirrors the console's custom/full selector without hiding the destructive part. */
+    private void restoreDialog(String id,JSONObject detail){
+        LinearLayout form=ui.column();ui.padding(form,20,8);
+        form.addView(ui.text("恢复会停止运行中的智能体并替换工作区文件。服务器会先自动生成一份回滚前快照。",12,Ui.MUTED));ui.gap(form,10);
+        CheckBox agents=new CheckBox(this);agents.setText("恢复智能体工作区");agents.setTextColor(Ui.INK);agents.setChecked(true);form.addView(agents);
+        CheckBox config=new CheckBox(this);config.setText("恢复全局配置与技能池");config.setTextColor(Ui.INK);config.setChecked(true);form.addView(config);
+        CheckBox secrets=new CheckBox(this);secrets.setText("包含已保存的密钥");secrets.setTextColor(Ui.INK);secrets.setChecked(false);form.addView(secrets);
+        CheckBox full=new CheckBox(this);full.setText("完整恢复（覆盖智能体注册表）");full.setTextColor(Ui.DANGER);full.setChecked(false);form.addView(full);
+        new MaterialAlertDialogBuilder(this)
+            .setTitle("恢复「"+Json.str(detail,"name","备份")+"」")
+            .setView(form)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("恢复",(d,w)->confirm("确认恢复？",
+                "当前工作区会被备份内容覆盖，无法撤销（服务器会保留一份回滚前快照）。",
+                ()->applyRestore(id,detail,agents.isChecked(),config.isChecked(),secrets.isChecked(),full.isChecked())))
+            .show();
+    }
+
+    private void applyRestore(String id,JSONObject detail,boolean includeAgents,boolean includeConfig,boolean includeSecrets,boolean full){
+        JSONObject stats=Json.object(detail.opt("workspace_stats"));
+        ArrayList<String> ids=new ArrayList<>();
+        java.util.Iterator<String> keys=stats.keys();
+        while(keys.hasNext())ids.add(keys.next());
+        if(ids.isEmpty())for(int i=0;i<chat.agents.length();i++){
+            JSONObject a=chat.agents.optJSONObject(i);if(a!=null&&!a.optString("id").isBlank())ids.add(a.optString("id"));
+        }
+        JSONObject body=Json.obj("include_agents",includeAgents,"agent_ids",Json.arr(ids.toArray()),
+            "include_global_config",includeConfig,"include_secrets",includeSecrets,
+            "include_skill_pool",includeConfig,"mode",full?"full":"custom");
+        task("正在恢复…这可能需要几分钟",api->api.restoreBackup(id,body),result->{
+            toast("恢复完成，建议重新打开应用");
+            load();
+        });
+    }
+
+    private void export(String id){
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/zip")
+            .putExtra(Intent.EXTRA_TITLE,id+".zip");
+        pendingExport=id;
+        startActivityForResult(intent,PICK_EXPORT);
+    }
+
+    private void pickImport(){
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/zip");
+        startActivityForResult(intent,PICK_IMPORT);
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(result!=Activity.RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        if(request==PICK_EXPORT){
+            String id=pendingExport;pendingExport="";
+            if(id.isEmpty())return;
+            task("正在导出…",api->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){
+                    if(out==null)throw new java.io.IOException("无法写入所选位置");
+                    api.download("/api/backups/"+ApiClient.enc(id)+"/export",out);
+                }
+                return Boolean.TRUE;
+            },ok->toast("备份已导出"));
+            return;
+        }
+        if(request!=PICK_IMPORT)return;
+        String name=displayName(uri);
+        File cached=new File(getCacheDir(),name.endsWith(".zip")?name:"backup-import.zip");
+        task("正在导入…",api->{
+            try(InputStream in=getContentResolver().openInputStream(uri);
+                FileOutputStream out=new FileOutputStream(cached)){
+                if(in==null)throw new java.io.IOException("无法读取所选文件");
+                byte[] buffer=new byte[32768];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+            }
+            try{return Json.obj("ok",true,"meta",api.importBackup(cached,cached.getName(),null));}
+            catch(ApiClient.BackupConflict conflict){
+                return Json.obj("conflict",true,"token",conflict.pendingToken,"existing",conflict.existing);
+            }finally{cached.delete();}
+        },resultData->{
+            if(resultData.optBoolean("conflict",false))confirmOverwrite(resultData);
+            else{toast("备份已导入");load();}
+        });
+    }
+
+    private void confirmOverwrite(JSONObject conflict){
+        JSONObject existing=Json.object(conflict.opt("existing"));
+        String token=Json.str(conflict,"token");
+        confirm("备份已存在","服务器里已有同 ID 的备份「"+Json.str(existing,"name",Json.str(existing,"id"))+"」。覆盖后无法撤销。",
+            ()->task("正在覆盖导入…",api->api.importBackup(null,null,token),
+                meta->{toast("备份已导入并覆盖");load();}));
+    }
+
+    private String displayName(Uri uri){
+        try(android.database.Cursor c=getContentResolver().query(uri,null,null,null,null)){
+            if(c!=null&&c.moveToFirst()){
+                int index=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if(index>=0){String name=c.getString(index);if(name!=null&&!name.isBlank())return name;}
+            }
+        }catch(Exception ignored){}
+        return "backup-import.zip";
     }
 }

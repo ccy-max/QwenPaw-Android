@@ -15,9 +15,8 @@ import org.json.JSONObject;
 /**
  * Version control for the agent workspace.
  *
- * <p>Read, stage, unstage and commit. Discarding changes throws work away and switching branches
- * moves the whole workspace under a running agent, so both stay in the console; this page only does
- * what a phone can do safely.
+ * <p>Read, stage, unstage, commit, switch branches and discard changes. Discard and branch
+ * checkout both confirm first because they can throw work away or move the workspace under a run.
  */
 public final class GitActivity extends ManagementActivity {
     private JSONObject status=new JSONObject();
@@ -52,6 +51,9 @@ public final class GitActivity extends ManagementActivity {
         if(ahead>0) line.append(" · 领先 ").append(ahead);
         if(behind>0) line.append(" · 落后 ").append(behind);
         TextView meta=ui.text(line.toString(),12,Ui.MUTED);head.addView(meta);
+        ui.gap(head,8);
+        head.addView(ui.outlineButton("切换或新建分支","right",v->branches()),
+            new LinearLayout.LayoutParams(-1,-2));
 
         int stagedCount=countStaged(changes);
         if(stagedCount>0){
@@ -63,7 +65,7 @@ public final class GitActivity extends ManagementActivity {
         if(changes.length()==0){
             LinearLayout empty=ui.column();empty.setGravity(android.view.Gravity.CENTER);ui.padding(empty,16,26);
             TextView t=ui.heading("工作区是干净的",18);t.setGravity(android.view.Gravity.CENTER);empty.addView(t);ui.gap(empty,8);
-            TextView h=ui.text("没有未提交的改动。切换分支、丢弃改动等操作请在完整控制台里进行。",12,Ui.MUTED);
+            TextView h=ui.text("没有未提交的改动。",12,Ui.MUTED);
             h.setGravity(android.view.Gravity.CENTER);empty.addView(h);
             body.addView(empty);
         } else {
@@ -110,6 +112,15 @@ public final class GitActivity extends ManagementActivity {
             new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.leftMargin=ui.dp(8);
         actions.addView(ui.button(staged?"取消暂存":"暂存",null,false,v->stage(path,!staged)),p);
+        if(!staged){
+            LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(0,-2,1);q.leftMargin=ui.dp(8);
+            com.google.android.material.button.MaterialButton discard=ui.button("丢弃",null,false,
+                v->confirm("丢弃这个文件的改动？","「"+path+"」的未暂存改动会被永久删除。",()->discard(path)));
+            ui.tone(discard,Ui.DANGER_BG,Ui.DANGER);
+            discard.setStrokeWidth(ui.dp(1));
+            discard.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
+            actions.addView(discard,q);
+        }
         box.addView(actions);
         parent.addView(box);
     }
@@ -211,6 +222,57 @@ public final class GitActivity extends ManagementActivity {
         if(message.isEmpty()){notice("需要提交说明","写一句这次改动做了什么，方便以后回看。");return;}
         task("正在提交…",api->api.call("POST","/workspace/git/commit",Json.obj("message",message)),
             r->{toast("已提交");load();});
+    }
+
+    private void branches(){
+        task("正在读取分支…",api->array(api.call("GET","/workspace/git/branches",null)),data->{
+            java.util.List<String> names=new java.util.ArrayList<>();
+            java.util.List<String> labels=new java.util.ArrayList<>();
+            for(int i=0;i<data.length();i++){
+                JSONObject b=Json.object(data.opt(i));String name=Json.str(b,"name");
+                if(name.isEmpty())continue;
+                names.add(name);
+                labels.add(name+(b.optBoolean("current")?" · 当前":"")+(b.optBoolean("remote")?" · 远程":""));
+            }
+            if(names.isEmpty()){notice("没有分支","仓库里还没有可切换的分支。");return;}
+            new MaterialAlertDialogBuilder(this)
+                .setTitle("切换分支")
+                .setItems(labels.toArray(new String[0]),(d,which)->checkout(names.get(which)))
+                .setNeutralButton("新建分支",(d,w)->newBranch())
+                .setNegativeButton("取消",null)
+                .show();
+        });
+    }
+
+    private void newBranch(){
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("新分支名称");
+        name.setContentDescription("新分支名称");ui.padding(name,16,10);
+        LinearLayout form=ui.column();ui.padding(form,20,8);form.addView(name);
+        new MaterialAlertDialogBuilder(this)
+            .setTitle("新建分支")
+            .setView(form)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("创建并切换",(d,w)->{
+                String branch=name.getText().toString().trim();
+                if(branch.isEmpty()){toast("分支名称不能为空");return;}
+                checkoutCreate(branch);
+            }).show();
+    }
+
+    private void checkout(String branch){
+        confirm("切换到 "+branch+"？","工作区会切换到该分支；未提交的改动可能阻止切换。",
+            ()->task("正在切换分支…",api->api.call("POST","/workspace/git/checkout",Json.obj("branch",branch,"create",false)),
+                r->{toast("已切换到 "+branch);load();}));
+    }
+
+    private void checkoutCreate(String branch){
+        task("正在创建分支…",api->api.call("POST","/workspace/git/checkout",Json.obj("branch",branch,"create",true)),
+            r->{toast("已创建并切换到 "+branch);load();});
+    }
+
+    private void discard(String path){
+        task("正在丢弃…",api->api.call("POST","/workspace/git/discard",Json.obj("paths",Json.arr(path))),
+            r->{toast("已丢弃改动");load();});
     }
 
     private void history(){

@@ -1,7 +1,10 @@
 package cn.qwenpaw.android;
 
 import android.os.Bundle;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONArray;
@@ -12,8 +15,8 @@ import java.time.Instant;
  * Workspace checkpoints: what the working tree looked like, and what a rewind would touch.
  *
  * <p>The graph can hold hundreds of nodes, so only the most recent ones are rendered; the server's
- * own summary shows the full count. Applying a restore rewrites workspace files, so the phone side
- * stops at the dry-run preview and hands the actual rewind to the embedded console.
+ * own summary shows the full count. Rewinds run through the dry-run preview first, then apply with
+ * the same scope that was previewed.
  */
 public final class CheckpointsActivity extends ManagementActivity {
     private static final int SHOWN=60;
@@ -40,8 +43,7 @@ public final class CheckpointsActivity extends ManagementActivity {
         body.removeAllViews();
         LinearLayout intro=card(body);
         intro.addView(ui.heading("工作区历史",20));ui.gap(intro,8);
-        text(intro,"每次对话推进都会留下一个检查点。回滚会把工作区恢复到某个时间点，"
-            +"手机上可以先预览会改动什么，真正执行请用完整控制台。");
+        text(intro,"每次对话推进都会留下一个检查点。回滚会先预览改动，确认后再执行。");
 
         LinearLayout facts=ui.row();
         facts.addView(fact("自动检查点",status.optBoolean("auto_enabled",false)?"已开启":"已关闭"),
@@ -49,6 +51,12 @@ public final class CheckpointsActivity extends ManagementActivity {
         facts.addView(fact("节点总数",String.valueOf(Json.object(graph.opt("summary")).optInt("total",0))),
             new LinearLayout.LayoutParams(0,-2,1));
         intro.addView(facts);
+        CheckBox auto=new CheckBox(this);auto.setText("自动记录检查点");auto.setTextColor(Ui.INK);
+        auto.setChecked(status.optBoolean("auto_enabled",false));
+        auto.setOnCheckedChangeListener((b,checked)->setAuto(checked));
+        intro.addView(auto);
+        intro.addView(ui.outlineButton("清理与保留设置","tool",v->settings()),
+            new LinearLayout.LayoutParams(-1,-2));
 
         if(!status.optBoolean("has_checkpoints",false)){
             emptyState();
@@ -68,9 +76,6 @@ public final class CheckpointsActivity extends ManagementActivity {
             ui.padding(more,4,0);body.addView(more);ui.gap(body,6);
         }
         for(int i=0;i<shown;i++) render(Json.object(nodes.opt(i)));
-
-        body.addView(ui.button("在控制台中回滚","right",false,v->openWeb("/checkpoints")),
-            new LinearLayout.LayoutParams(-1,-2));
     }
 
     private void emptyState(){
@@ -79,8 +84,6 @@ public final class CheckpointsActivity extends ManagementActivity {
         TextView hint=ui.text("开启自动检查点后，每次对话推进都会记录一份工作区状态。",12,Ui.MUTED);
         hint.setGravity(android.view.Gravity.CENTER);empty.addView(hint);
         body.addView(empty);
-        body.addView(ui.button("在控制台中设置","right",false,v->openWeb("/checkpoints")),
-            new LinearLayout.LayoutParams(-1,-2));
     }
 
     private LinearLayout fact(String label,String value){
@@ -160,17 +163,21 @@ public final class CheckpointsActivity extends ManagementActivity {
         if(commit.isEmpty()||session.isEmpty()){notice("无法预览","这条记录缺少 commit 或会话标识。");return;}
         JSONObject body=Json.obj("commit",commit,"session_id",session,
             "channel",Json.str(node,"channel","console"),"user_id",Json.str(node,"user_id"),
-            "include_memory",false,"include_files",false);
+            "include_memory",true,"include_files",true);
         task("正在预览回滚…",api->object(api.call("POST","/workspace/checkpoints/restore/preview",body)),
-            data->showPreview(node,data));
+            data->showPreview(node,body,data));
     }
 
     /** Renders whatever shape the server returns instead of assuming a schema we never read. */
-    private void showPreview(JSONObject node,JSONObject data){
+    private void showPreview(JSONObject node,JSONObject request,JSONObject data){
         LinearLayout box=ui.column();box.setPadding(ui.dp(20),ui.dp(8),ui.dp(20),ui.dp(8));
         box.addView(ui.heading(nodeTitle(node),15));ui.gap(box,4);
-        TextView when=ui.text(at(node.optLong("timestamp_ms",0))+" · 仅预览，不会改动任何文件",11,Ui.MUTED);
+        TextView when=ui.text(at(node.optLong("timestamp_ms",0))+" · 仅预览，确认前不会改动任何文件",11,Ui.MUTED);
         box.addView(when);ui.gap(box,10);
+        CheckBox memory=new CheckBox(this);memory.setText("恢复 MEMORY.md 与 memory/");memory.setTextColor(Ui.INK);
+        memory.setChecked(true);box.addView(memory);
+        CheckBox files=new CheckBox(this);files.setText("恢复工作区文件（"+Json.array(data.opt("file_paths")).length()+" 个）");files.setTextColor(Ui.INK);
+        files.setChecked(Json.array(data.opt("file_paths")).length()>0);box.addView(files);
         if(data.length()==0){box.addView(ui.text("服务端没有返回可预览的差异。",12,Ui.MUTED));}
         java.util.Iterator<String> keys=data.keys();
         while(keys.hasNext()){
@@ -188,11 +195,68 @@ public final class CheckpointsActivity extends ManagementActivity {
             .setTitle("回滚预览")
             .setView(sc)
             .setNegativeButton("关闭",null)
-            .setPositiveButton("在控制台中回滚",(d,w)->openWeb("/checkpoints"))
+            .setPositiveButton("回滚",(d,w)->confirm("确认回滚？",
+                "工作区与会话会恢复到这条检查点。服务器会先自动生成一份回滚前快照。",
+                ()->apply(node,request,memory.isChecked(),files.isChecked(),
+                    Json.array(data.opt("file_paths")))))
             .show();
     }
 
-    private void openWeb(String path){
-        startActivity(new android.content.Intent(this,PluginWebActivity.class).putExtra("path",path));
+    private void apply(JSONObject node,JSONObject preview,boolean includeMemory,boolean includeFiles,JSONArray filePaths){
+        JSONObject body=Json.obj("commit",Json.str(preview,"commit"),
+            "session_id",Json.str(preview,"session_id"),"channel",Json.str(preview,"channel","console"),
+            "user_id",Json.str(preview,"user_id"),"include_memory",includeMemory,"include_files",includeFiles);
+        if(includeFiles){
+            JSONArray files=new JSONArray();for(int i=0;i<filePaths.length();i++)files.put(filePaths.optString(i));
+            if(files.length()==0){toast("预览里没有可恢复的文件");return;}
+            Json.put(body,"files",files);
+        }
+        task("正在回滚…",api->object(api.call("POST","/workspace/checkpoints/restore",body)),data->{
+            int n=Json.array(data.opt("restored_paths")).length();
+            toast("已回滚"+(n>0?"，恢复了 "+n+" 项":""));
+            load();
+        });
     }
+
+    private void setAuto(boolean enabled){
+        task(enabled?"正在开启…":"正在关闭…",
+            api->object(api.call("PATCH","/workspace/checkpoints/auto",Json.obj("enabled",enabled))),
+            data->{status=Json.obj("auto_enabled",data.optBoolean("auto_enabled",enabled),
+                "has_checkpoints",status.optBoolean("has_checkpoints",false),
+                "workspace_dir",Json.str(status,"workspace_dir"));show();});
+    }
+
+    private void settings(){
+        task("正在读取设置…",api->object(api.call("GET","/workspace/checkpoints/gc/settings",null)),
+            data->showSettings(data));
+    }
+
+    private void showSettings(JSONObject data){
+        LinearLayout form=ui.column();ui.padding(form,20,8);
+        EditText keepCount=numberField(form,"保留最近多少个检查点（0 表示不按数量清理）",String.valueOf(data.optInt("gc_keep_count",0)));
+        EditText keepDays=numberField(form,"保留多少天（0 表示不按天数清理）",String.valueOf(data.optInt("gc_keep_days",0)));
+        EditText preDays=numberField(form,"回滚前快照保留天数",String.valueOf(data.optInt("pre_restore_retention_days",0)));
+        ScrollView sc=new ScrollView(this);sc.addView(form);
+        new MaterialAlertDialogBuilder(this)
+            .setTitle("清理与保留设置")
+            .setView(sc)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存",(d,w)->saveSettings(keepCount.getText().toString(),keepDays.getText().toString(),preDays.getText().toString()))
+            .show();
+    }
+
+    private EditText numberField(LinearLayout form,String label,String value){
+        form.addView(ui.text(label,12,Ui.MUTED));ui.gap(form,4);
+        EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        e.setText(value);e.setContentDescription(label);form.addView(e);ui.gap(form,12);return e;
+    }
+
+    private void saveSettings(String keepCount,String keepDays,String preDays){
+        JSONObject body=Json.obj("gc_keep_count",parse(keepCount),"gc_keep_days",parse(keepDays),
+            "pre_restore_retention_days",parse(preDays));
+        task("正在保存…",api->object(api.call("PATCH","/workspace/checkpoints/gc/settings",body)),
+            data->{toast("设置已保存");});
+    }
+
+    private static int parse(String text){try{return Math.max(0,Integer.parseInt(text.trim()));}catch(Exception e){return 0;}}
 }

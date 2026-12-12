@@ -1,7 +1,11 @@
 package cn.qwenpaw.android;
 
 import android.os.Bundle;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONArray;
@@ -12,9 +16,8 @@ import java.util.List;
 /**
  * MCP servers attached to the current agent.
  *
- * <p>Adding a server means picking a transport, a command or URL, and environment variables, which
- * is a desktop job; that stays in the embedded console. The phone surface is the one people reach
- * for daily: is it on, which tools does it expose, and how do I get rid of it.
+ * <p>The editor covers the three transports the server accepts (stdio, streamable HTTP, SSE),
+ * including environment variables and headers, so adding a server no longer needs the console.
  */
 public final class McpActivity extends ManagementActivity {
     private JSONArray clients=new JSONArray();
@@ -38,9 +41,9 @@ public final class McpActivity extends ManagementActivity {
         list=null;
         LinearLayout intro=card(body);
         intro.addView(ui.heading("MCP 服务器",20));ui.gap(intro,8);
-        text(intro,"MCP 让智能体连接外部工具服务。这里的每一项都归属于当前智能体；"
-            +"新增服务器需要填写启动命令或地址，请在完整控制台里添加。");
-        intro.addView(ui.button("在控制台中添加或编辑","right",false,v->openWeb("/mcp")),new LinearLayout.LayoutParams(-1,-2));
+        text(intro,"MCP 让智能体连接外部工具服务。这里的每一项都归属于当前智能体。"
+            +"stdio 填启动命令，HTTP/SSE 填服务地址。");
+        intro.addView(ui.button("添加 MCP 服务器","plus",true,v->editor(null)),new LinearLayout.LayoutParams(-1,-2));
 
         if(clients.length()==0){
             LinearLayout empty=ui.column();empty.setGravity(android.view.Gravity.CENTER);ui.padding(empty,16,28);
@@ -95,6 +98,100 @@ public final class McpActivity extends ManagementActivity {
         remove.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
         actions.addView(remove,q);
         c.addView(actions);
+        ui.gap(c,8);
+        c.addView(ui.outlineButton("编辑配置","edit",v->editor(client)),new LinearLayout.LayoutParams(-1,-2));
+    }
+
+    private void editor(JSONObject existing){
+        boolean editing=existing!=null;
+        String oldKey=Json.str(existing,"key");
+        LinearLayout form=ui.column();ui.padding(form,20,8);
+        EditText key=new EditText(this);key.setSingleLine(true);key.setHint("例如 weather");
+        key.setText(oldKey);key.setEnabled(!editing);key.setContentDescription("服务器标识");
+        form.addView(fieldRow("标识（唯一，创建后不可改）",key));
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("显示名称");
+        name.setText(Json.str(existing,"name"));name.setContentDescription("显示名称");
+        form.addView(fieldRow("名称",name));
+        EditText description=new EditText(this);description.setSingleLine(true);description.setHint("可选说明");
+        description.setText(Json.str(existing,"description"));description.setContentDescription("说明");
+        form.addView(fieldRow("说明",description));
+        Spinner transport=new Spinner(this);
+        transport.setAdapter(ui.menuAdapter(List.of("stdio（本地命令）","streamable HTTP","SSE")));
+        String oldTransport=Json.str(existing,"transport","stdio");
+        transport.setSelection("streamable_http".equals(oldTransport)?1:"sse".equals(oldTransport)?2:0);
+        transport.setContentDescription("传输方式");form.addView(fieldRow("传输方式",transport));
+        EditText url=new EditText(this);url.setSingleLine(true);url.setHint("https://example.com/mcp");
+        url.setText(Json.str(existing,"url"));url.setContentDescription("服务地址");form.addView(fieldRow("HTTP/SSE 地址",url));
+        EditText command=new EditText(this);command.setSingleLine(true);command.setHint("npx");
+        command.setText(Json.str(existing,"command"));command.setContentDescription("启动命令");form.addView(fieldRow("stdio 启动命令",command));
+        EditText args=new EditText(this);args.setSingleLine(true);args.setHint("-y @modelcontextprotocol/server-filesystem /path");
+        StringBuilder argText=new StringBuilder();JSONArray oldArgs=Json.array(existing==null?null:existing.opt("args"));
+        for(int i=0;i<oldArgs.length();i++){if(i>0)argText.append(' ');argText.append(oldArgs.optString(i));}
+        args.setText(argText.toString());args.setContentDescription("命令参数");form.addView(fieldRow("stdio 参数（空格分隔）",args));
+        EditText cwd=new EditText(this);cwd.setSingleLine(true);cwd.setHint("可选工作目录");
+        cwd.setText(Json.str(existing,"cwd"));cwd.setContentDescription("工作目录");form.addView(fieldRow("stdio 工作目录",cwd));
+        EditText env=new EditText(this);env.setMinLines(2);env.setMaxLines(6);env.setHint("KEY=VALUE，每行一个");
+        env.setText(pairs(Json.object(existing==null?null:existing.opt("env"))));env.setContentDescription("环境变量");
+        form.addView(fieldRow("环境变量",env));
+        EditText headers=new EditText(this);headers.setMinLines(2);headers.setMaxLines(6);headers.setHint("Header=Value，每行一个");
+        headers.setText(pairs(Json.object(existing==null?null:existing.opt("headers"))));headers.setContentDescription("HTTP 头");
+        form.addView(fieldRow("HTTP 头",headers));
+        CheckBox enabled=new CheckBox(this);enabled.setText("启用");enabled.setTextColor(Ui.INK);
+        enabled.setChecked(existing==null||existing.optBoolean("enabled",true));form.addView(enabled);
+        ScrollView sc=new ScrollView(this);sc.addView(form);
+        new MaterialAlertDialogBuilder(this)
+            .setTitle(editing?"编辑 MCP 服务器":"添加 MCP 服务器")
+            .setView(sc)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存",(d,w)->save(existing,oldKey,key.getText().toString().trim(),
+                name.getText().toString().trim(),description.getText().toString().trim(),
+                transport.getSelectedItemPosition(),url.getText().toString().trim(),
+                command.getText().toString().trim(),args.getText().toString().trim(),cwd.getText().toString().trim(),
+                env.getText().toString(),headers.getText().toString(),enabled.isChecked()))
+            .show();
+    }
+
+    private LinearLayout fieldRow(String label,android.view.View input){
+        LinearLayout box=ui.column();ui.gap(box,4);box.addView(ui.text(label,12,Ui.MUTED));box.addView(input);ui.gap(box,10);return box;
+    }
+
+    private static String pairs(JSONObject object){
+        StringBuilder b=new StringBuilder();java.util.Iterator<String> keys=object.keys();
+        while(keys.hasNext()){String k=keys.next();if(b.length()>0)b.append('\n');b.append(k).append('=').append(Json.str(object,k));}
+        return b.toString();
+    }
+
+    private static JSONObject parsePairs(String text){
+        JSONObject out=new JSONObject();for(String line:text.split("\n")){
+            String t=line.trim();if(t.isEmpty()||t.startsWith("#"))continue;int at=t.indexOf('=');
+            if(at<=0)continue;Json.put(out,t.substring(0,at).trim(),t.substring(at+1).trim());
+        }return out;
+    }
+
+    private void save(JSONObject existing,String oldKey,String keyText,String name,String description,int transport,
+                      String url,String command,String args,String cwd,String env,String headers,boolean enabled){
+        String transportValue=transport==1?"streamable_http":transport==2?"sse":"stdio";
+        if(name.isEmpty()){toast("名称不能为空");return;}
+        if("stdio".equals(transportValue)&&command.isEmpty()){toast("stdio 需要填写启动命令");return;}
+        if(!"stdio".equals(transportValue)&&url.isEmpty()){toast("HTTP/SSE 需要填写地址");return;}
+        String key=existing!=null?oldKey:slug(keyText.isEmpty()?name:keyText);
+        if(key.isEmpty()){toast("标识不能为空");return;}
+        JSONObject client=Json.obj("name",name,"description",description,"enabled",enabled,
+            "transport",transportValue,"url","stdio".equals(transportValue)?"":url,
+            "command","stdio".equals(transportValue)?command:"",
+            "args",Json.arr(args.isEmpty()?new Object[0]:args.split("\s+")),
+            "cwd","stdio".equals(transportValue)?cwd:"",
+            "env",parsePairs(env),"headers","stdio".equals(transportValue)?new JSONObject():parsePairs(headers));
+        JSONObject body=existing==null?Json.obj("client_key",key,"client",client):client;
+        String method=existing==null?"POST":"PUT";
+        String path=existing==null?"/mcp":"/mcp/"+ApiClient.enc(oldKey);
+        task(existing==null?"正在添加…":"正在保存…",api->api.call(method,path,body),
+            r->{toast(existing==null?"已添加":"已保存");load();});
+    }
+
+    static String slug(String text){
+        String s=text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9._-]+","-").replaceAll("^-+|-+$","");
+        return s.length()>48?s.substring(0,48):s;
     }
 
     private TextView badge(String label,int color,int background){
@@ -183,7 +280,4 @@ public final class McpActivity extends ManagementActivity {
             r->{toast(enabled==null?"已启用全部工具":"已保存");load();});
     }
 
-    private void openWeb(String path){
-        startActivity(new android.content.Intent(this,PluginWebActivity.class).putExtra("path",path));
-    }
 }

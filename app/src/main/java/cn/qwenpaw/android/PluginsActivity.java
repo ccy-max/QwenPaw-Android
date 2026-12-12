@@ -70,8 +70,6 @@ public final class PluginsActivity extends ManagementActivity {
         uploadParams.leftMargin = ui.dp(8);
         secondary.addView(ui.button("上传 ZIP", "plus", false, v -> pickZip()), uploadParams);
         body.addView(secondary);
-        action(body, "打开 Web 控制台（插件自定义 UI）", () -> openWeb("/"));
-
         LinearLayout heading = ui.row();
         heading.addView(ui.heading("已安装", 18), new LinearLayout.LayoutParams(0, -2, 1));
         heading.addView(ui.text(String.valueOf(installed.length()), 12, Ui.MUTED));

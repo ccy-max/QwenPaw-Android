@@ -2,7 +2,11 @@ package cn.qwenpaw.android;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONArray;
@@ -13,8 +17,8 @@ import java.util.Locale;
  * Cron jobs: what is scheduled, and the controls you actually reach for on a phone.
  *
  * <p>{@code GET /cron/jobs} returns bare specs without runtime state, so next/last run is fetched
- * per job only when the detail sheet is opened. Creating a job needs a schedule expression plus a
- * dispatch target, which does not fit a phone form, so that stays in the embedded console.
+ * per job only when the detail sheet is opened. The editor writes the same {@code CronJobSpec}
+ * the console posts, so a job created here shows up there unchanged.
  */
 public final class CronActivity extends ManagementActivity {
     private JSONArray jobs=new JSONArray();
@@ -40,8 +44,9 @@ public final class CronActivity extends ManagementActivity {
         list=null;
         LinearLayout intro=card(body);
         intro.addView(ui.heading("按计划自动执行",20));ui.gap(intro,8);
-        text(intro,"到点自动运行的任务会列在下面。手机上可以暂停、立即执行或删除；新建任务和调整复杂计划请用完整控制台。");
-        intro.addView(ui.button("在控制台中新建或编辑","right",false,v->openWeb("/cron-jobs")),new LinearLayout.LayoutParams(-1,-2));
+        text(intro,"到点自动运行的任务会列在下面。可以新建、编辑、暂停、立即执行或删除。"
+            +"新建的任务投递到当前对话所在的 console 会话。");
+        intro.addView(ui.button("新建定时任务","plus",true,v->editor(null)),new LinearLayout.LayoutParams(-1,-2));
 
         if(jobs.length()==0){
             LinearLayout empty=ui.column();empty.setGravity(android.view.Gravity.CENTER);ui.padding(empty,16,28);
@@ -79,15 +84,159 @@ public final class CronActivity extends ManagementActivity {
         LinearLayout actions=ui.row();
         actions.addView(ui.button(on?"暂停":"恢复",null,false,v->setEnabled(id,!on)),
             new LinearLayout.LayoutParams(0,-2,1));
-        addSecondaryActions(id,actions);
-        c.addView(actions);
-    }
-
-    private void addSecondaryActions(String id,LinearLayout actions){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.leftMargin=ui.dp(8);
         actions.addView(ui.button("立即执行",null,false,v->run(id)),p);
+        c.addView(actions);
+        ui.gap(c,8);
+        LinearLayout secondary=ui.row();
+        secondary.addView(ui.outlineButton("编辑","edit",v->editor(job)),
+            new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams q=new LinearLayout.LayoutParams(0,-2,1);q.leftMargin=ui.dp(8);
-        actions.addView(ui.button("详情",null,false,v->detail(id)),q);
+        secondary.addView(ui.outlineButton("详情","right",v->detail(id)),q);
+        c.addView(secondary);
+    }
+
+    /**
+     * One editor for both create and edit. It only writes the fields the phone surface actually
+     * exposes; an existing job is copied first so server-side advanced options survive an edit.
+     */
+    private void editor(JSONObject existing){
+        boolean editing=existing!=null;
+        LinearLayout form=ui.column();ui.padding(form,20,8);
+        EditText name=new EditText(this);name.setSingleLine(true);name.setHint("例如：每日待办整理");
+        name.setText(editing?Json.str(existing,"name"):"");name.setContentDescription("任务名称");
+        form.addView(fieldRow("名称",name));
+        Spinner taskType=new Spinner(this);
+        taskType.setAdapter(ui.menuAdapter(java.util.List.of("智能体执行","固定文本")));
+        taskType.setSelection(editing&&"text".equals(Json.str(existing,"task_type"))?1:0);
+        taskType.setContentDescription("任务类型");form.addView(fieldRow("任务类型",taskType));
+        Spinner scheduleType=new Spinner(this);
+        scheduleType.setAdapter(ui.menuAdapter(java.util.List.of("按 Cron 周期","单次执行")));
+        JSONObject oldSchedule=Json.object(editing?existing.opt("schedule"):null);
+        boolean once="once".equals(Json.str(oldSchedule,"type"));
+        scheduleType.setSelection(once?1:0);scheduleType.setContentDescription("计划类型");
+        form.addView(fieldRow("计划类型",scheduleType));
+        EditText cron=new EditText(this);cron.setSingleLine(true);cron.setHint("0 9 * * *");
+        String oldCron=Json.str(oldSchedule,"cron");
+        cron.setText(oldCron.isEmpty()&&!editing?"0 9 * * *":oldCron);
+        cron.setContentDescription("Cron 表达式");form.addView(fieldRow("Cron 表达式（分 时 日 月 周）",cron));
+        EditText runAt=new EditText(this);runAt.setSingleLine(true);runAt.setHint("2026-12-13T09:00:00+08:00");
+        runAt.setText(Json.str(oldSchedule,"run_at"));runAt.setContentDescription("执行时间");
+        form.addView(fieldRow("单次执行时间（ISO 8601）",runAt));
+        EditText timezone=new EditText(this);timezone.setSingleLine(true);
+        String tz=Json.str(oldSchedule,"timezone");timezone.setText(tz.isEmpty()?java.util.TimeZone.getDefault().getID():tz);
+        timezone.setContentDescription("时区");form.addView(fieldRow("时区",timezone));
+        EditText prompt=new EditText(this);prompt.setMinLines(3);prompt.setMaxLines(8);
+        prompt.setText(editing?promptOf(existing):"");prompt.setHint("给智能体的指令，或要发送的固定文本");
+        prompt.setContentDescription("任务内容");form.addView(fieldRow("任务内容",prompt));
+        EditText timeoutField=new EditText(this);timeoutField.setSingleLine(true);timeoutField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        JSONObject oldRuntime=Json.object(editing?existing.opt("runtime"):null);
+        timeoutField.setText(String.valueOf(oldRuntime.optInt("timeout_seconds",120)));
+        timeoutField.setContentDescription("超时秒数");form.addView(fieldRow("超时（秒）",timeoutField));
+        CheckBox enabled=new CheckBox(this);enabled.setText("启用");enabled.setTextColor(Ui.INK);
+        enabled.setChecked(!editing||existing.optBoolean("enabled",true));form.addView(enabled);
+        CheckBox finalOnly=new CheckBox(this);finalOnly.setText("只发送最终结果");finalOnly.setTextColor(Ui.INK);
+        finalOnly.setChecked("final".equals(Json.str(Json.object(editing?existing.opt("dispatch"):null),"mode")));
+        form.addView(finalOnly);
+        CheckBox silent=new CheckBox(this);silent.setText("静默执行（不投递回复）");silent.setTextColor(Ui.INK);
+        silent.setChecked(editing&&Json.object(existing.opt("dispatch")).optBoolean("silent"));
+        form.addView(silent);
+        ScrollView sc=new ScrollView(this);sc.addView(form);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+            .setTitle(editing?"编辑定时任务":"新建定时任务")
+            .setView(sc)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存",null)
+            .create();
+        dialog.setOnShowListener(ignored->dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            .setOnClickListener(v->{
+                boolean ok=save(existing,name.getText().toString().trim(),
+                    taskType.getSelectedItemPosition()==1,scheduleType.getSelectedItemPosition()==1,
+                    cron.getText().toString().trim(),runAt.getText().toString().trim(),timezone.getText().toString().trim(),
+                    prompt.getText().toString().trim(),timeoutField.getText().toString().trim(),enabled.isChecked(),
+                    finalOnly.isChecked(),silent.isChecked());
+                if(ok)dialog.dismiss();
+            }));
+        dialog.show();
+    }
+
+    private LinearLayout fieldRow(String label,android.view.View input){
+        LinearLayout box=ui.column();ui.gap(box,4);
+        TextView l=ui.text(label,12,Ui.MUTED);box.addView(l);box.addView(input);
+        ui.gap(box,10);return box;
+    }
+
+    private static String promptOf(JSONObject job){
+        if("text".equals(Json.str(job,"task_type")))return Json.str(job,"text");
+        JSONArray input=Json.array(Json.object(job.opt("request")).opt("input"));
+        if(input.length()==0)return "";
+        JSONArray content=Json.array(Json.object(input.opt(0)).opt("content"));
+        return content.length()==0?"":Json.str(Json.object(content.opt(0)),"text");
+    }
+
+    private boolean save(JSONObject existing,String nameText,boolean textTask,boolean once,String cron,String runAt,String timezone,
+                      String prompt,String timeoutText,boolean enabled,boolean finalOnly,boolean silent){
+        if(prompt.isEmpty()){toast("任务内容不能为空");return false;}
+        if(once&&runAt.isEmpty()){toast("单次执行需要填写时间");return false;}
+        if(!once&&cron.isEmpty()){toast("按 Cron 周期执行需要填写表达式");return false;}
+        int timeout;try{timeout=Math.max(1,Integer.parseInt(timeoutText));}catch(Exception e){timeout=120;}
+        JSONObject payload;
+        try{payload=existing!=null?new JSONObject(existing.toString()):new JSONObject();}catch(org.json.JSONException e){payload=new JSONObject();}
+        // Name is required; fall back to the prompt's first line so a quick job still has a label.
+        Json.put(payload,"name",nameText.isEmpty()?firstLine(prompt):nameText);
+        Json.put(payload,"enabled",enabled);
+        Json.put(payload,"task_type",textTask?"text":"agent");
+        JSONObject schedule=Json.obj("type",once?"once":"cron","timezone",timezone.isEmpty()?"UTC":timezone);
+        if(once){Json.put(schedule,"run_at",runAt);if(Json.str(Json.object(payload.opt("schedule")),"type").equals("once")){
+            JSONObject old=Json.object(payload.opt("schedule"));
+            for(String key:new String[]{"repeat_every_days","repeat_end_type","repeat_until","repeat_count"})
+                if(old.has(key))Json.put(schedule,key,old.opt(key));
+        }}else Json.put(schedule,"cron",cron);
+        Json.put(payload,"schedule",schedule);
+        JSONObject dispatch=existing!=null?Json.object(payload.opt("dispatch")):Json.obj();
+        Json.put(dispatch,"type","channel");
+        if(!dispatch.has("channel"))Json.put(dispatch,"channel","console");
+        if(!(dispatch.opt("target") instanceof JSONObject))Json.put(dispatch,"target",Json.obj("user_id","default","session_id",""));
+        Json.put(dispatch,"mode",finalOnly?"final":"stream");
+        Json.put(dispatch,"silent",silent&&!textTask);
+        if(!dispatch.has("meta"))Json.put(dispatch,"meta",new JSONObject());
+        // Default dispatch target to the conversation the user is looking at.
+        JSONObject live=chat.chat;
+        if(live!=null){
+            JSONObject target=Json.object(dispatch.opt("target"));
+            if(Json.str(target,"session_id").isEmpty()){
+                Json.put(target,"user_id",Json.str(live,"user_id","default"));
+                Json.put(target,"session_id",Json.str(live,"session_id"));
+                Json.put(dispatch,"target",target);
+            }
+        }
+        Json.put(payload,"dispatch",dispatch);
+        JSONObject runtime=existing!=null?Json.object(payload.opt("runtime")):Json.obj();
+        if(!runtime.has("max_concurrency"))Json.put(runtime,"max_concurrency",1);
+        if(!runtime.has("misfire_grace_seconds"))Json.put(runtime,"misfire_grace_seconds",600);
+        if(!runtime.has("share_session"))Json.put(runtime,"share_session",false);
+        if(!runtime.has("tool_safety"))Json.put(runtime,"tool_safety",false);
+        Json.put(runtime,"timeout_seconds",timeout);
+        Json.put(payload,"runtime",runtime);
+        if(textTask){Json.put(payload,"text",prompt);payload.remove("request");}
+        else{
+            payload.remove("text");
+            JSONObject request=existing!=null?Json.object(payload.opt("request")):Json.obj();
+            Json.put(request,"input",Json.arr(Json.obj("role","user","type","message",
+                "content",Json.arr(Json.obj("type","text","text",prompt)))));
+            Json.put(payload,"request",request);
+        }
+        if(existing==null)payload.remove("id");
+        String method=existing==null?"POST":"PUT";
+        String path=existing==null?"/cron/jobs":jobPath(Json.str(existing,"id"),"");
+        JSONObject body=payload;
+        task(existing==null?"正在创建…":"正在保存…",api->api.call(method,path,body),r->{toast(existing==null?"任务已创建":"任务已保存");load();});
+        return true;
+    }
+
+    private static String firstLine(String text){
+        String line=text.trim().split("\\R",2)[0];
+        return line.length()>40?line.substring(0,40)+"…":line;
     }
 
     /** Small state pill; deliberately quieter than the action buttons. */
@@ -225,7 +374,5 @@ public final class CronActivity extends ManagementActivity {
             r->{toast("已删除");load();});
     }
 
-    private void openWeb(String path){
-        startActivity(new Intent(this,PluginWebActivity.class).putExtra("path",path));
-    }
+    /** Opens the detail sheet; editing the spec is native too now. */
 }
