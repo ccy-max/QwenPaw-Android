@@ -89,7 +89,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private long pickerScope=-1,downloadScope=-1;
     private LinearLayout promptCards;
     private List<WelcomePrompts.Prompt> displayedPrompts;
-    private boolean tailScrollQueued;
+    private boolean tailScrollQueued,rowsPending;
+    private long lastChatPaint;
     private boolean userScrolling;
     private final Map<String,Long> lastNavigation=new HashMap<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -195,6 +196,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
         drawer=new DrawerLayout(this);drawer.setScrimColor(0x66000000);
         drawer.addView(root,new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        
         drawerPanel=sidePanel();
         DrawerLayout.LayoutParams panelParams=new DrawerLayout.LayoutParams(dp(304),ViewGroup.LayoutParams.MATCH_PARENT);panelParams.gravity=GravityCompat.START;
         drawer.addView(drawerPanel,panelParams);
@@ -679,7 +681,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
         homeList.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)openChat(row.chat);}});
         homeList.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)chatActions(row.chat);}return true;});
-        updateHomeHeader();updateStatus();renderHomeRows();refreshInboxUnread();
+        updateHomeHeader();updateStatus();refreshInboxUnread();
+        // Fill the list after the screen transition starts: building ~48 rows costs ~20 ms and
+        // used to freeze the first frame of the back gesture.
+        page.post(this::renderHomeRows);
         // A cold start has no agent list yet: start() loads the catalog and chats. Asking here too
         // would race it, wiping the list and firing a second identical request.
         if(c.agents.length()>0)loadHomeChats();
@@ -936,10 +941,18 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         int rowsKey=(c.transcript.revision()*31+(c.running?1:0))*31+c.expanded.hashCode();
         rowsKey=rowsKey*31+c.transcript.error.hashCode();
         if(rowsKey!=lastRowsKey){
+            // Streaming revisions arrive faster than a full rebuild; coalesce to ~11 fps so the
+            // main thread has room to scroll and finish the entry transition.
+            long now=android.os.SystemClock.uptimeMillis();
+            if(lastRowsKey!=0&&now-lastChatPaint<90){
+                if(!rowsPending){rowsPending=true;list.postDelayed(()->{rowsPending=false;if("chat".equals(screen))changed();},90);}
+                return;
+            }
             lastRowsKey=rowsKey;
             List<Transcript.Row> rows=c.transcript.rows();
             adapter.update(rows);empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
             c.rememberRows(rows);
+            lastChatPaint=android.os.SystemClock.uptimeMillis();
         }
         renderPrompts();renderAttachments();renderApprovals();followChanged();if(c.autoFollow)scrollBottom();
     }

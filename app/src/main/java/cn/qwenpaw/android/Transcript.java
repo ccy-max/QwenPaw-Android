@@ -48,6 +48,10 @@ public final class Transcript {
     }
     public void finish(boolean stopped) {revision++;terminal=true;closed=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
     public int revision(){return revision;}
+    /** Builds rows off the main thread; the result is handed back through history(items, rows). */
+    static java.util.List<Row> buildRows(JSONArray items){
+        Transcript t=new Transcript();t.history(items);return t.rows();
+    }
     /** Re-arms the row cache after a state change that does not alter the rendered rows. */
     public void keepRows(List<Row> rows){if(rows!=null){rowsCache=rows;rowsRevision=revision;rowsError=error;}}
     public void history(JSONArray items) {history(items,null);}
