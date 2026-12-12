@@ -1712,7 +1712,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(activePanel!=null)activePanel.dismiss();
         BottomSheetDialog dialog=new BottomSheetDialog(this);LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),dp(16));box.setBackground(design.shape(BG,28,0));
         View handle=new View(this);handle.setBackground(design.shape(Ui.LINE,3,0));LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;box.addView(handle,handleParams);design.gap(box,16);
-        LinearLayout heading=row();TextView name=design.heading(title,20);heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));heading.addView(design.iconButton("关闭面板","close",v->dialog.dismiss()));box.addView(heading);if(!subtitle.isEmpty()){TextView sub=text(subtitle,11,MUTED);sub.setLineSpacing(dp(3),1);box.addView(sub);design.gap(box,12);}
+        LinearLayout heading=row();TextView name=design.heading(title,20);
+        // A chat's name can be the entire first prompt (the server falls back to it); unbounded
+        // wrapping here pushed every action button off screen. Two lines is enough to identify it.
+        name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);
+        heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));heading.addView(design.iconButton("关闭面板","close",v->dialog.dismiss()));box.addView(heading);if(!subtitle.isEmpty()){TextView sub=text(subtitle,11,MUTED);sub.setLineSpacing(dp(3),1);box.addView(sub);design.gap(box,12);}
         if(!compact && body instanceof LinearLayout content){for(int i=0;i<content.getChildCount();i++){View child=content.getChildAt(i);if(child instanceof ListView||child instanceof ScrollView)child.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));}}
         box.addView(body,compact?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(-1,0,1));
         dialog.setContentView(box,new ViewGroup.LayoutParams(-1,-1));
