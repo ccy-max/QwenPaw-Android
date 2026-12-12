@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mirrors activity_close_enter: the page being revealed slides in from 96dp on the left. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
+    <alpha android:fromAlpha="1.0" android:toAlpha="1.0" android:duration="450" />
+    <translate android:fromXDelta="-96dp" android:toXDelta="0"
+        android:duration="450" android:interpolator="@interpolator/paw_page_slide" />
+</set>

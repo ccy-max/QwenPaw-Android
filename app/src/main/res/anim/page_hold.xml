@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The outgoing/incoming page underneath does not move; only the top page animates. -->
-<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="190">
+<!-- The page underneath does not move while the other one slides. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="450">
     <alpha android:fromAlpha="1.0" android:toAlpha="1.0" />
 </set>

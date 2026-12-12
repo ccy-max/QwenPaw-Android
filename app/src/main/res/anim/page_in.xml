@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Shared page transition: fade in while sliding a hair to the right, matching the in-app
-     screen swap (26dp ≈ 6% of a phone width) so Activity and in-place navigation feel identical. -->
-<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:interpolator="@android:anim/decelerate_interpolator"
-    android:duration="190">
-    <alpha android:fromAlpha="0.0" android:toAlpha="1.0" />
-    <translate android:fromXDelta="6%" android:toXDelta="0%" />
+<!-- Mirrors the platform's activity_open_enter: the page comes in from 96dp to the right while
+     fading in quickly, over 450ms. This is the transition the inbox page already used. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
+    <alpha android:fromAlpha="0.0" android:toAlpha="1.0"
+        android:startOffset="50" android:duration="83"
+        android:interpolator="@android:interpolator/linear" />
+    <translate android:fromXDelta="96dp" android:toXDelta="0"
+        android:duration="450" android:interpolator="@interpolator/paw_page_slide" />
 </set>

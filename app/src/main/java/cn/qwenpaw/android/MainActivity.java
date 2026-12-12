@@ -198,14 +198,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         drawer.addView(drawerPanel,panelParams);
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
         setContentView(drawer);
-        // Screens swap in place inside one Activity, so without this the change looks like a hard cut.
+        // Screens swap in place inside one Activity. Reuse the platform's own activity open/close
+        // animations (96dp slide over 450ms) so this matches pushing a real Activity like 收件箱.
         if(nextTransition!=0){
-            // Same numbers as res/anim/page_in.xml (6% slide, 190ms, decelerate) so an in-place
-            // screen swap and an Activity push look like one and the same transition.
-            int offset=nextTransition*Math.round(getResources().getDisplayMetrics().widthPixels*0.06f);nextTransition=0;
-            drawer.setAlpha(0f);drawer.setTranslationX(offset);
-            drawer.animate().alpha(1f).translationX(0f).setDuration(Ui.DUR_PAGE)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(1f)).start();
+            int direction=nextTransition;nextTransition=0;
+            drawer.startAnimation(android.view.animation.AnimationUtils.loadAnimation(
+                this,direction>0?R.anim.page_in:R.anim.page_close_in));
         }
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int left=insets.getSystemWindowInsetLeft(),right=insets.getSystemWindowInsetRight();
