@@ -631,7 +631,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);
-        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(48));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
+        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(46));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
         // Search moved out of its own toggle button and into the empty space right of the tabs;
         // the button it used to live in now opens the inbox.
         homeSearch=field("","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);

@@ -228,6 +228,9 @@ final class Ui {
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
     MaterialButton pill(String label,String icon,boolean selected,View.OnClickListener click){
         MaterialButton b=button(label,icon,selected,click);b.setTextSize(12);b.setSingleLine(true);
+        // MaterialButton insets its background by 4dp for elevation, so a 46dp pill painted only
+        // 38dp tall and looked shorter than the adjacent search field. Let the shape fill the view.
+        b.setInsetTop(0);b.setInsetBottom(0);
         b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(23));b.setPadding(dp(14),0,dp(14),0);
         b.setIconSize(dp(16));b.setIconPadding(dp(6));
         if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
