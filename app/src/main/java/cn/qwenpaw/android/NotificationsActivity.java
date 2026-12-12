@@ -48,6 +48,7 @@ public final class NotificationsActivity extends AppCompatActivity {
         head.addView(words,new LinearLayout.LayoutParams(0,ui.dp(52),1));
         root.addView(head,new LinearLayout.LayoutParams(-1,ui.dp(58)));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         body=ui.column();body.setPadding(0,ui.dp(4),0,ui.dp(24));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);

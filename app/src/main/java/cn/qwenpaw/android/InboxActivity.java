@@ -81,7 +81,7 @@ public final class InboxActivity extends AppCompatActivity {
         root.addView(chips,new LinearLayout.LayoutParams(-1,ui.dp(46)));
 
         list=new ListView(this);list.setDivider(null);list.setDividerHeight(0);
-        list.setPadding(0,ui.dp(4),0,ui.dp(24));list.setClipToPadding(false);
+        list.setPadding(0,ui.dp(4),0,ui.dp(24));list.setClipToPadding(false);list.setVerticalScrollBarEnabled(false);
         list.setSelector(ui.ripple(Ui.SOFT,12));
         footer=ui.text("正在加载…",11,Ui.MUTED);footer.setGravity(Gravity.CENTER);
         footer.setPadding(0,ui.dp(14),0,ui.dp(14));footer.setVisibility(View.GONE);

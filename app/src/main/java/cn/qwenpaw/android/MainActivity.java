@@ -200,10 +200,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         setContentView(drawer);
         // Screens swap in place inside one Activity, so without this the change looks like a hard cut.
         if(nextTransition!=0){
-            int offset=nextTransition*dp(26);nextTransition=0;
+            // Same numbers as res/anim/page_in.xml (6% slide, 190ms, decelerate) so an in-place
+            // screen swap and an Activity push look like one and the same transition.
+            int offset=nextTransition*Math.round(getResources().getDisplayMetrics().widthPixels*0.06f);nextTransition=0;
             drawer.setAlpha(0f);drawer.setTranslationX(offset);
             drawer.animate().alpha(1f).translationX(0f).setDuration(Ui.DUR_PAGE)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(Ui.EASE_PAGE_DECEL)).start();
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1f)).start();
         }
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int left=insets.getSystemWindowInsetLeft(),right=insets.getSystemWindowInsetRight();
@@ -606,7 +608,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         top.addView(design.circleButton("打开侧边栏","menu",false,v->openDrawer()));
         // The account name used to sit here; the agent picker is the thing worth one tap, so it
         // takes that slot and the account moves fully into the drawer.
-        homeWorkspacePill=design.pill(agentName(),"folder",false,v->agents());
+        homeWorkspacePill=design.pill(agentName(),"robot",false,v->agents());
         homeWorkspacePill.setSingleLine(true);homeWorkspacePill.setEllipsize(TextUtils.TruncateAt.END);
         // Reserve room for menu/inbox/plus first; a long agent name must never push the composer
         // button off screen (it used to).
@@ -906,7 +908,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
     }
     @Override public void changed(){
-        if(activePanel!=null&&panelScope!=c.scope()){activePanel.dismiss();}else if(panelRefresh!=null)panelRefresh.run();
+        if((activePanel!=null||activePopup!=null)&&panelScope!=c.scope()){if(activePanel!=null)activePanel.dismiss();if(activePopup!=null)activePopup.dismiss();}
+        else if(panelRefresh!=null)panelRefresh.run();
         if(screen.equals("login")){
             if(c.loggedIn && c.signIns!=connectFrom){showHome();return;}
             if(status!=null){status.setText(loginStatus());status.setTextColor(c.statusError?Ui.DANGER:MUTED);}return;
@@ -1229,6 +1232,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         return tag;
     }
     private void loopModes(){
+        hideKeyboard();
         if(c.loopActive){notice("当前 Loop 正在运行，可在对话中继续或使用命令按钮控制");return;}
         ArrayList<JSONObject> values=new ArrayList<>();values.add(Json.obj("id","default","source","builtin","slash_command",""));
         for(int i=0;i<c.loops.length();i++){JSONObject m=c.loops.optJSONObject(i);if(!m.optString("id").equals("default"))values.add(m);}
@@ -1242,14 +1246,26 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
             LinearLayout wrapper=column();boolean start=p==0||builtin!=values.get(p-1).optString("source","builtin").equals("builtin");if(start){TextView group=text(builtin?"内置模式":"扩展模式",11,MUTED);group.setPadding(dp(8),dp(8),0,dp(8));wrapper.addView(group);}wrapper.addView(item);return wrapper;
         }});
-        BottomSheetDialog dialog=sheet("Loop 模式","为这次对话选择工作方式",choices);choices.setOnItemClickListener((p,v,i,id)->{dialog.dismiss();c.selectedLoop=values.get(i);c.emit();});
+        LinearLayout box=column();box.setPadding(dp(16),dp(14),dp(16),dp(8));
+        box.addView(design.heading("Loop 模式",16));
+        TextView sub=text("为这次对话选择工作方式",11,MUTED);sub.setPadding(0,dp(4),0,dp(10));box.addView(sub);
+        box.addView(choices,new LinearLayout.LayoutParams(-1,dp(300)));
+        android.widget.PopupWindow dialog=anchoredPanel(box,loopButton);
+        trackPanel(dialog,null);
+        choices.setOnItemClickListener((p,v,i,id)->{dialog.dismiss();c.selectedLoop=values.get(i);c.emit();});
     }
     private void approvalModes(){
         String[] levels={"STRICT","SMART","AUTO","OFF"};String[] descriptions={"每次工具调用和外部文件访问前均需审批","低风险工具调用和外部文件访问操作自动执行，中高风险需审批","仅命中工具和文件审批规则的操作需审批（默认）","关闭工具和文件审批"};
         String[] labels=new String[4];for(int i=0;i<4;i++)labels[i]=levelName(levels[i])+"\n"+descriptions[i];
         hideKeyboard();ListView choices=panelList();BaseAdapter base=choiceAdapter(Arrays.asList(labels));
         choices.setAdapter(new BaseAdapter(){public int getCount(){return 4;}public Object getItem(int p){return levels[p];}public long getItemId(int p){return p;}public View getView(int p,View convert,ViewGroup parent){LinearLayout item=(LinearLayout)base.getView(p,convert,parent);item.setBackground(design.shape(levelBackground(levels[p]),16,0));ImageView icon=design.icon(levelGlyph(levels[p]),levelAccent(levels[p]),22);LinearLayout.LayoutParams iconParams=new LinearLayout.LayoutParams(dp(22),dp(22));iconParams.rightMargin=dp(12);item.addView(icon,0,iconParams);LinearLayout words=(LinearLayout)item.getChildAt(1);((TextView)words.getChildAt(0)).setTextColor(levelInk(levels[p]));return item;}});
-        BottomSheetDialog dialog=sheet("工具审批模式","决定智能体何时需要你的确认",choices);choices.setOnItemClickListener((p,v,index,id)->{dialog.dismiss();c.setApprovalLevel(levels[index]);});
+        LinearLayout box=column();box.setPadding(dp(16),dp(14),dp(16),dp(8));
+        box.addView(design.heading("工具审批模式",16));
+        TextView sub=text("决定智能体何时需要你的确认",11,MUTED);sub.setPadding(0,dp(4),0,dp(10));box.addView(sub);
+        box.addView(choices,new LinearLayout.LayoutParams(-1,dp(300)));
+        android.widget.PopupWindow dialog=anchoredPanel(box,levelButton);
+        trackPanel(dialog,null);
+        choices.setOnItemClickListener((p,v,index,id)->{dialog.dismiss();c.setApprovalLevel(levels[index]);});
     }
     private int levelAccent(String level){return switch(level){case "STRICT"->Ui.DANGER;case "SMART"->Ui.WARNING;case "OFF"->MUTED;default->Ui.ACCENT;};}
     private int levelInk(String level){return INK;}
@@ -1512,16 +1528,23 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         usageBadge.setContentDescription((known?"上下文用量 "+UsageSnapshot.ratio(value):"上下文用量未知")+(cacheKnown?"，缓存命中率 "+UsageSnapshot.ratio(cache):"，缓存命中率未知"));
     }
     private void contextUsage(){
-        hideKeyboard();LinearLayout content=column();ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.addView(content);
+        hideKeyboard();LinearLayout content=column();content.setPadding(0,dp(12),0,0);
         Runnable populate=()->{content.removeAllViews();UsageSnapshot data=c.transcript.metrics;long limit=data==null?c.activeContextLimit:data.limit(c.activeContextLimit);boolean known=data!=null&&data.hasContext();double ratio=known?data.percent(c.activeContextLimit):0;
             LinearLayout card=column();card.setPadding(dp(20),dp(20),dp(20),dp(20));card.setBackground(design.shape(Ui.SURFACE,20,Ui.LINE));LinearLayout headline=row();TextView big=design.heading(known&&limit>0?UsageSnapshot.ratio(ratio):"等待上报",30);headline.addView(big,new LinearLayout.LayoutParams(0,-2,1));ImageView ring=new ImageView(this);ring.setImageDrawable(new Ui.UsageRing(known&&limit>0?ratio:-1,ratio>=90?Ui.DANGER:ratio>=75?Ui.WARNING:ACCENT));headline.addView(ring,new LinearLayout.LayoutParams(dp(40),dp(40)));card.addView(headline);design.gap(card,10);
             card.addView(text((known?UsageSnapshot.count(data.tokens()):"—")+" / "+(limit>0?UsageSnapshot.count(limit):"—")+" Tokens",14,INK));design.gap(card,8);card.addView(text("当前上下文占用 · 服务端估算",11,MUTED));content.addView(card);design.gap(content,18);
             content.addView(design.heading("会话缓存命中率",13));design.gap(content,6);content.addView(text(data!=null&&data.hasCache()?UsageSnapshot.ratio(data.cachePercent())+"  ·  "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"session_cache_read_tokens"))+" / "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"session_cache_eligible_input_tokens"))+" Tokens":"模型未上报",14,MUTED));
             if(data!=null&&UsageSnapshot.number(data.usage,"total_tokens")>0){design.gap(content,14);content.addView(text("最近一轮"+(data.usage.optBoolean("estimated")?"（估算）":"")+" · 输入 "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"prompt_tokens"))+" / 输出 "+UsageSnapshot.count(UsageSnapshot.number(data.usage,"completion_tokens")),12,MUTED));}
             design.gap(content,16);TextView note=text(c.running?"任务正在进行，用量会随服务端上报更新。":"压缩会整理上下文，保留继续对话所需的信息。结果以服务端回复为准。",12,MUTED);note.setLineSpacing(dp(3),1);content.addView(note);design.gap(content,12);
-            MaterialButton compact=design.button(c.running?"任务执行中":"压缩上下文","compress",true,v->{if(activePanel!=null)activePanel.dismiss();c.contextCommand("/compact");});compact.setEnabled(c.chat!=null&&!c.running&&!c.busy);content.addView(compact,new LinearLayout.LayoutParams(-1,dp(52)));
-            MaterialButton fresh=design.button("开始新上下文","new",false,v->{if(activePanel!=null)activePanel.dismiss();runContextCommand("/new");});fresh.setEnabled(c.chat!=null&&!c.running&&!c.busy);content.addView(fresh,new LinearLayout.LayoutParams(-1,dp(52)));};
-        populate.run();BottomSheetDialog dialog=sheet("上下文用量","随当前对话更新",scroll);trackPanel(dialog,populate);
+            MaterialButton compact=design.button(c.running?"任务执行中":"压缩上下文","compress",true,v->{if(activePopup!=null)activePopup.dismiss();c.contextCommand("/compact");});compact.setEnabled(c.chat!=null&&!c.running&&!c.busy);content.addView(compact,new LinearLayout.LayoutParams(-1,dp(52)));
+            MaterialButton fresh=design.button("开始新上下文","new",false,v->{if(activePopup!=null)activePopup.dismiss();runContextCommand("/new");});fresh.setEnabled(c.chat!=null&&!c.running&&!c.busy);content.addView(fresh,new LinearLayout.LayoutParams(-1,dp(52)));};
+        populate.run();
+        LinearLayout box=column();box.setPadding(dp(16),dp(14),dp(16),dp(12));
+        box.addView(design.heading("上下文用量",16));
+        box.addView(text("随当前对话更新",11,MUTED));
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(content);
+        box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(380)));
+        android.widget.PopupWindow dialog=anchoredPanel(box,usageBadge);
+        trackPanel(dialog,populate);
     }
     private void renderAttachments(){
         String signature=c.attachments.toString();if(signature.equals(attachmentSignature))return;attachmentSignature=signature;attachmentBox.removeAllViews();

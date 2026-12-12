@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared page transition: fade in while sliding a hair to the right, matching the in-app
+     screen swap (26dp ≈ 6% of a phone width) so Activity and in-place navigation feel identical. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:anim/decelerate_interpolator"
+    android:duration="190">
+    <alpha android:fromAlpha="0.0" android:toAlpha="1.0" />
+    <translate android:fromXDelta="6%" android:toXDelta="0%" />
+</set>

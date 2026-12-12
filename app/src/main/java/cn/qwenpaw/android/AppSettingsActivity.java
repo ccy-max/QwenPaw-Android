@@ -46,6 +46,8 @@ public final class AppSettingsActivity extends AppCompatActivity {
         head.addView(words,new LinearLayout.LayoutParams(0,ui.dp(52),1));
         root.addView(head,new LinearLayout.LayoutParams(-1,ui.dp(58)));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
+        // No scrollbar on the settings sheet: the hairline competed with the card borders.
+        scroll.setVerticalScrollBarEnabled(false);scroll.setHorizontalScrollBarEnabled(false);
         body=ui.column();body.setPadding(0,ui.dp(4),0,ui.dp(24));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);

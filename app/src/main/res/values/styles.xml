@@ -31,6 +31,7 @@
         <item name="android:statusBarColor">#FAFBFC</item>
         <item name="android:navigationBarColor">#FAFBFC</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowAnimationStyle">@style/PawWindowAnimation</item>
         <item name="shapeAppearanceLargeComponent">@style/PawShape.Large</item>
         <item name="shapeAppearanceMediumComponent">@style/PawShape.Medium</item>
     </style>
@@ -42,6 +43,14 @@
     </style>
     <!-- MaterialAlertDialogBuilder resolves its own theme; pin the container and window background
          there as well so no dialog can come out tinted by the library default. -->
+    <!-- Every Activity uses the same enter/exit so settings, inbox and chat do not look like
+         three different apps. Values mirror Ui.DUR_PAGE and the 26dp in-app slide. -->
+    <style name="PawWindowAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/page_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/page_hold</item>
+        <item name="android:activityCloseEnterAnimation">@anim/page_hold</item>
+        <item name="android:activityCloseExitAnimation">@anim/page_out</item>
+    </style>
     <style name="AppTheme" parent="AppTheme.Base">
         <item name="materialAlertDialogTheme">@style/PawDialog</item>
     </style>
@@ -73,6 +82,7 @@
         <item name="android:statusBarColor">#11151A</item>
         <item name="android:navigationBarColor">#11151A</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowAnimationStyle">@style/PawWindowAnimation</item>
         <item name="shapeAppearanceLargeComponent">@style/PawShape.Large</item>
         <item name="shapeAppearanceMediumComponent">@style/PawShape.Medium</item>
         <item name="materialAlertDialogTheme">@style/PawDialog.Dark</item>
