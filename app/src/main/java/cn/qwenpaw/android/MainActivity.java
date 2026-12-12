@@ -692,9 +692,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         homeList.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)openChat(row.chat);}});
         homeList.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<homeAdapter.rows().size()){ChatHistory.HomeRow row=homeAdapter.rows().get(i);if(row.chat!=null)chatActions(row.chat);}return true;});
         updateHomeHeader();updateStatus();refreshInboxUnread();
-        // Fill the list after the screen transition starts: building ~48 rows costs ~20 ms and
-        // used to freeze the first frame of the back gesture.
-        page.post(this::renderHomeRows);
+        // Render before the screen is attached: posting this one frame later showed the empty
+        // "还没有对话" state during the back transition and read as a flash.
+        renderHomeRows();
         // A cold start has no agent list yet: start() loads the catalog and chats. Asking here too
         // would race it, wiping the list and firing a second identical request.
         if(c.agents.length()>0)loadHomeChats();
