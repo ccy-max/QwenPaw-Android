@@ -101,6 +101,12 @@ final class ProcessGroups {
         return false;
     }
     static void freeze(List<Transcript.Row> rows,boolean running,Map<String,Boolean> expanded){
-        for(Transcript.Row r:project(rows,running,expanded))if(r.kind.equals("process"))expanded.putIfAbsent(r.id,Boolean.parseBoolean(r.params));
+        for(Transcript.Row r:project(rows,running,expanded))if(r.kind.equals("process")){
+            if(!expanded.containsKey(r.id)&&expanded.size()>512){
+                Iterator<String> it=expanded.keySet().iterator();
+                for(int i=0;i<128&&it.hasNext();i++){it.next();it.remove();}
+            }
+            expanded.putIfAbsent(r.id,Boolean.parseBoolean(r.params));
+        }
     }
 }
