@@ -18,7 +18,7 @@ final class AppPrefs {
         ENTER_SEND="app.enterSend", FOLLOW_BUTTON="app.followButton",
         KEEP_AWAKE="app.keepAwake", LAUNCH_LAST="app.launchLast", LAST_SCREEN="app.lastScreen",
         NOTIFY_APPROVAL="app.notifyApproval", NOTIFY_CHAT="app.notifyChat",
-        NOTIFY_MAIL="app.notifyMail", NOTIFY_TASK="app.notifyTask";
+        NOTIFY_MAIL="app.notifyMail", NOTIFY_TASK="app.notifyTask", CACHE_DAYS="app.cacheDays";
 
     /** Theme modes match AppCompatDelegate values plus FOLLOW=0 used as "follow system". */
     static final int THEME_FOLLOW=0, THEME_LIGHT=1, THEME_DARK=2;
@@ -26,10 +26,13 @@ final class AppPrefs {
     static final float[] FONT_SCALES={1f,0.9f,1f,1.1f,1.2f};
     static final String[] ACCENT_LABELS={"蓝","青","紫","橙"};
     static final int[] ACCENT_COLORS={0xff2563eb,0xff0891b2,0xff7c3aed,0xffea580c};
+    /** Conversation cache retention; 0 disables the disk copy (the in-memory LRU still works). */
+    static final String[] CACHE_DAYS_LABELS={"关闭","7 天","30 天","90 天","180 天"};
+    static final int[] CACHE_DAYS_VALUES={0,7,30,90,180};
 
     private final Context context;
     private final SharedPreferences prefs;
-    private int theme,fontIndex,accentIndex,density;
+    private int theme,fontIndex,accentIndex,density,cacheDays=30;
     private boolean autoFollow=true,sendConfirm,enterSend,followButton=true,keepAwake=true,launchLast=true;
     private boolean notifyApproval=true,notifyChat=true,notifyMail=true,notifyTask=true;
     private String lastScreen="home";
@@ -45,6 +48,7 @@ final class AppPrefs {
         fontIndex=clamp(prefs.getInt(FONT,2),0,FONT_LABELS.length-1);
         accentIndex=clamp(prefs.getInt(ACCENT,0),0,ACCENT_COLORS.length-1);
         density=clamp(prefs.getInt(DENSITY,1),0,1);
+        cacheDays=clamp(prefs.getInt(CACHE_DAYS,30),0,3650);
         autoFollow=prefs.getBoolean(AUTO_FOLLOW,true);
         sendConfirm=prefs.getBoolean(SEND_CONFIRM,false);
         enterSend=prefs.getBoolean(ENTER_SEND,true);
@@ -73,6 +77,7 @@ final class AppPrefs {
     int accentIndex(){return accentIndex;}
     int accentColor(){return ACCENT_COLORS[accentIndex];}
     int density(){return density;}
+    int cacheDays(){return cacheDays;}
     boolean dense(){return density==0;}
     boolean autoFollow(){return autoFollow;}
     boolean sendConfirm(){return sendConfirm;}
@@ -91,6 +96,8 @@ final class AppPrefs {
     void fontIndex(int value){fontIndex=clamp(value,0,FONT_LABELS.length-1);prefs.edit().putInt(FONT,fontIndex).apply();}
     void accentIndex(int value){accentIndex=clamp(value,0,ACCENT_COLORS.length-1);prefs.edit().putInt(ACCENT,accentIndex).apply();}
     void density(int value){density=clamp(value,0,1);prefs.edit().putInt(DENSITY,density).apply();}
+    void cacheDays(int value){cacheDays=clamp(value,0,3650);prefs.edit().putInt(CACHE_DAYS,cacheDays).apply();}
+    static int cacheDaysIndex(int days){for(int i=0;i<CACHE_DAYS_VALUES.length;i++)if(CACHE_DAYS_VALUES[i]==days)return i;return 2;}
     void autoFollow(boolean value){autoFollow=value;prefs.edit().putBoolean(AUTO_FOLLOW,value).apply();}
     void sendConfirm(boolean value){sendConfirm=value;prefs.edit().putBoolean(SEND_CONFIRM,value).apply();}
     void enterSend(boolean value){enterSend=value;prefs.edit().putBoolean(ENTER_SEND,value).apply();}

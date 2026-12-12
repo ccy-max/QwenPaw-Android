@@ -80,6 +80,18 @@ public final class AppSettingsActivity extends AppCompatActivity {
                 v->startActivity(new Intent(this,NotificationsActivity.class)));
         });
         section("数据与隐私",()->{
+            choice("会话缓存有效期","本地保存最近打开过的会话，过期自动清理；关闭则只保留本次运行",
+                AppPrefs.CACHE_DAYS_LABELS,AppPrefs.cacheDaysIndex(prefs.cacheDays()),v->{
+                    prefs.cacheDays(AppPrefs.CACHE_DAYS_VALUES[v]);
+                    if(AppPrefs.CACHE_DAYS_VALUES[v]==0)app.chat.clearHistoryCache();
+                    render();
+                });
+            long chatBytes=ChatCache.bytes(this);
+            action("清除会话缓存",chatBytes<=0?"当前没有会话缓存":String.format("占用 %.1f MB",chatBytes/1048576f),false,v->{
+                app.chat.clearHistoryCache();
+                new MaterialAlertDialogBuilder(this).setTitle("已清除").setMessage("本地会话缓存已清理。").setPositiveButton("好",null).show();
+                render();
+            });
             long bytes=cacheSize();
             action("清除预览缓存",bytes<=0?"当前没有缓存":String.format("占用 %.1f MB",bytes/1048576f),false,v->{
                 deleteContents(new File(getCacheDir(),"previews"));

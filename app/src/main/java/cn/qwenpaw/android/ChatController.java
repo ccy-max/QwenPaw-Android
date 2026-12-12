@@ -76,10 +76,14 @@ public final class ChatController {
     /**
      * Last server history per chat (LRU, 8 chats). Re-entering a conversation renders from here
      * immediately and refreshes in the background; without it every tap waited on the network and
-     * showed "正在读取对话…" even for a chat the user had just left.
+     * showed "正在读取对话…" even for a chat the user had just left. Backed by {@link ChatCache}.
      */
     /** Cheap fingerprint per chat so a refresh does not stringify megabytes just to compare. */
     private final java.util.HashMap<String,String> historyStamp=new java.util.HashMap<>();
+    /** When each memory entry was fetched, so the same retention window applies before disk. */
+    private final java.util.HashMap<String,Long> historySavedAt=new java.util.HashMap<>();
+    /** Guards the disk preload: a slow read must not overwrite the live network answer. */
+    private long detailGen,detailLoaded;
     private String openChatId="";
     private static JSONArray copyHistory(JSONArray source){
         try{return new JSONArray(source.toString());}catch(Exception e){return source;}
@@ -145,7 +149,7 @@ public final class ChatController {
     public boolean signedIn(JSONObject account) {return account.optBoolean("anonymous") || vault.hasToken(Json.str(account,"id"));}
     public void switchAccount(String id) {
         JSONObject account=Accounts.find(accounts,id);if(account==null || id.equals(accountId) && loggedIn)return;
-        saveDraft();invalidate();historyCache.clear();historyStamp.clear();resetWorkspace();load(account);saveAccounts();reauthAt=-1;loginAttempt++;signingIn=false;loginStatus="";
+        saveDraft();invalidate();historyCache.clear();historyStamp.clear();historySavedAt.clear();resetWorkspace();load(account);saveAccounts();reauthAt=-1;loginAttempt++;signingIn=false;loginStatus="";
         statusError=false;status=loggedIn?"正在加载工作区…":"未连接";emit();if(loggedIn)start();
     }
     public void renameAccount(String id,String name) {JSONObject account=Accounts.find(accounts,id);if(account==null)return;Json.put(account,"name",name.trim());saveAccounts();emit();}
@@ -287,7 +291,7 @@ public final class ChatController {
     private void signOut(boolean forgetPassword) {
         invalidate();
         if(!accountId.isEmpty()){vault.clearToken(accountId);if(forgetPassword){vault.clearPassword(accountId);remember("remember",false);}remember("anonymous",false);}
-        token="";loggedIn=false;historyCache.clear();historyStamp.clear();resetWorkspace();statusError=false;status="未连接";emit();
+        token="";loggedIn=false;historyCache.clear();historyStamp.clear();historySavedAt.clear();resetWorkspace();statusError=false;status="未连接";emit();
     }
     public void selectAgent(String id,boolean restore) {
         saveDraft();invalidate();agent=id;remember("agent",id);chat=null;draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
@@ -383,7 +387,12 @@ public final class ChatController {
         saveDraft();invalidate();chat=Json.copy(spec);attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
         draft=setting("draft","");remember("lastChat",chat.optString("id"));
         String chatId=chat.optString("id");
+        int days=appPrefs().cacheDays();
         JSONArray cached=chatId.isEmpty()?null:historyCache.get(chatId);
+        Long savedAt=historySavedAt.get(chatId);
+        if(cached!=null&&days>0&&savedAt!=null&&System.currentTimeMillis()-savedAt>days*86400000L){
+            historyCache.remove(chatId);historyStamp.remove(chatId);historySavedAt.remove(chatId);cached=null;
+        }
         // Coming back to the chat that is already in memory: keep its transcript, do not re-parse.
         boolean reuse=!chatId.isEmpty()&&chatId.equals(openChatId)&&transcript.hasHistory();
         if(!reuse){
@@ -392,8 +401,12 @@ public final class ChatController {
         }
         openChatId=chatId;
         // A cached chat paints right away; only a cold chat shows the loading banner.
-        busy=cached==null;statusError=false;status=cached==null?"正在读取对话…":"已连接";
+        boolean paint=cached!=null||reuse;
+        busy=!paint;statusError=false;status=paint?"已连接":"正在读取对话…";
         emit();
+        final long req=++detailGen;
+        final boolean cold=cached==null;
+        if(cold&&!chatId.isEmpty()&&days>0)loadFromDisk(chatId,days,req);
         String path=ChatHistory.detailPath(chatId);
         task(a->Json.object(a.call("GET",path,null)),r->{
             busy=false;
@@ -408,12 +421,20 @@ public final class ChatController {
             // Only rebuild the list when the server actually has something new, otherwise the
             // cached transcript would flash and re-layout for nothing. Compare a cheap stamp
             // (count + last id) instead of serialising the whole history on the main thread.
-            String stamp=history.length()+":"+Json.str(history.optJSONObject(history.length()-1),"id");
-            boolean unchanged=cached!=null&&stamp.equals(historyStamp.get(chatId));
+            String stamp=historyStamp(history);
+            boolean unchanged=transcript.hasHistory()&&stamp.equals(historyStamp.get(chatId));
             if(!unchanged){
                 historyCache.put(chatId,copyHistory(history));
                 historyStamp.put(chatId,stamp);
                 transcript.history(history);
+            }
+            detailLoaded=req;
+            historySavedAt.put(chatId,System.currentTimeMillis());
+            // Refresh the disk copy off the main thread; an unchanged chat only bumps its mtime.
+            if(days>0&&!chatId.isEmpty()){
+                JSONArray snapshot=history;
+                if(unchanged)io.execute(()->ChatCache.touch(context,chatId,System.currentTimeMillis()));
+                else io.execute(()->ChatCache.write(context,chatId,snapshot));
             }
             if(active){
                 // The chat is still running server-side: keep its last turn open instead of retiring it.
@@ -425,9 +446,37 @@ public final class ChatController {
         },e->{
             busy=false;
             // With cache on screen an offline blip should not blank the conversation.
-            if(cached!=null){statusError=true;status="离线 · 正在显示缓存";emit();}
+            if(transcript.hasHistory()){statusError=true;status="离线 · 正在显示缓存";emit();}
             else failure(e);
         });refreshCatalog();refreshLoop();pollApprovals();
+    }
+    private static String historyStamp(JSONArray history){
+        return history.length()+":"+Json.str(history.optJSONObject(history.length()-1),"id");
+    }
+    /** Cold open: paint the on-disk copy if the network has not answered yet. */
+    private void loadFromDisk(String chatId,int days,long req){
+        long target=generation;
+        io.execute(()->{
+            ChatCache.Entry entry=ChatCache.read(context,chatId,days);
+            if(entry==null)return;
+            main.post(()->{
+                if(target!=generation||req!=detailGen||detailLoaded==req||!chatId.equals(openChatId))return;
+                if(transcript.hasHistory())return;
+                historyCache.put(chatId,entry.messages);
+                historyStamp.put(chatId,historyStamp(entry.messages));
+                historySavedAt.put(chatId,entry.savedAt);
+                transcript.history(entry.messages);
+                busy=false;statusError=false;status="已连接";emit();
+            });
+        });
+    }
+    /** Drops both cache layers (settings: clear cache, or retention turned off). */
+    public void clearHistoryCache(){
+        historyCache.clear();historyStamp.clear();historySavedAt.clear();
+        io.execute(()->ChatCache.clear(context));
+    }
+    private AppPrefs appPrefs(){
+        return ((PawApplication)context.getApplicationContext()).appPrefs;
     }
     /** Opens a chat from an id (notification tap, deep link) using the cached row when available. */
     public void openById(String id){
