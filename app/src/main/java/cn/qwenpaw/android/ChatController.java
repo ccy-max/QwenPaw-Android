@@ -611,6 +611,9 @@ public final class ChatController {
     }
     public void chooseModel(JSONObject model) {
         if(running || busy || thinkingLoading){notice("请等待当前任务或模型加载结束后切换模型");return;}
+        // This write supersedes any in-flight thinking read; its stale callback will bail on the
+        // revision check, so clear the loading latch here instead of leaving it stuck true.
+        thinkingLoading=false;
         int revision=++thinkingRevision;
         if(!sessionModels) {
             JSONObject body=Json.copy(model);Json.put(body,"scope","agent");Json.put(body,"agent_id",agent);busy=true;emit();
@@ -624,6 +627,7 @@ public final class ChatController {
         if(running || busy || thinkingLoading)return;
         if(!ThinkingOptions.accepts(sessionModels,thinking,value)){notice("当前模型不支持此思考选项，请重新选择");return;}
         if(chat==null){ensureChat(()->chooseThinking(value));return;}
+        thinkingLoading=false;
         int revision=++thinkingRevision;busy=true;emit();
         String path="/chats/"+ApiClient.enc(chat.optString("id"))+"/thinking?model_key="+ApiClient.enc(thinking.optString("model_key"));
         task(a->Json.object(a.call("PUT",path,value)),r->{busy=false;if(revision!=thinkingRevision){refreshThinking();return;}thinking=r;emit();},e->{busy=false;refreshThinking();failure(e);});

@@ -1356,8 +1356,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      * the model picker as a second layer.
      */
     private void thinking(){
+        if(c.thinkingLoading||c.busy||c.running)return;
         List<String> levels=ThinkingOptions.levels(c.sessionModels,c.thinking);
-        if(c.thinkingLoading||c.busy||c.running||levels.isEmpty())return;
+        // The model picker lives inside this sheet. A model without a thinking control leaves
+        // `levels` empty, and returning here used to make the model choice one-way: after picking
+        // such a model the chip could not open anything again. Fall straight through to the list.
+        if(levels.isEmpty()){models();return;}
         long scope=c.scope();String modelKey=c.thinking.optString("model_key");
         JSONObject control=Json.copy(Json.object(c.thinking.opt("control")));
         JSONObject value=Json.object(c.thinking.opt("value"));
