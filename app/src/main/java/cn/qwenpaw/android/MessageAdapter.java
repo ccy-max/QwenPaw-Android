@@ -238,37 +238,29 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(user){
             boolean pending=r.delivery==Transcript.Delivery.PENDING, failed=r.delivery==Transcript.Delivery.FAILED;
             // No "你" author line: the right-aligned bubble already makes the sender obvious.
-            LinearLayout author=ui.row();author.setGravity(Gravity.END);
-            if(pending||failed){
-                int mark=failed?Ui.DANGER:Ui.MUTED;
-                LinearLayout state=ui.row();
-                // One spinner everywhere: the platform indeterminate drawable collapsed to a block
-                // at these sizes, and mixing two looks made the same state read differently.
-                if(pending)state.addView(new SpinRing(activity,Ui.MUTED),new LinearLayout.LayoutParams(activity.dp(13),activity.dp(13)));
-                else state.addView(ui.icon("warning",mark,14));
-                TextView label=ui.text(pending?"发送中…":"发送失败",11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);author.addView(state);
-            }
-            if(author.getChildCount()>0)h.box.addView(author,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout bubble=ui.column();bubble.setBackground(ui.shape(pending?Ui.SOFT:failed?Ui.DANGER_BG:Ui.TINT,20,pending?Ui.LINE:failed?Ui.DANGER_LINE:0));
             bubble.setPadding(activity.dp(12),activity.dp(8),activity.dp(12),activity.dp(8));
-            LinearLayout.LayoutParams bubbleParams=new LinearLayout.LayoutParams(-2,-2);bubbleParams.gravity=Gravity.END;h.box.addView(bubble,bubbleParams);
+            // A wrapped TextView containing a table/code block can measure to a very narrow column
+            // when nested in a wrap_content bubble. Long content gets the available width instead.
+            boolean wide=r.text.length()>80||r.text.indexOf('\n')>=0||r.text.contains("```")||r.text.contains("|");
+            // MATCH_PARENT (not a computed pixel width) keeps the prose exactly inside the bubble;
+            // an oversized wrap child was clipped on the left by the list padding.
+            LinearLayout.LayoutParams bubbleParams=new LinearLayout.LayoutParams(wide?-1:-2,-2);
+            bubbleParams.gravity=Gravity.END;h.box.addView(bubble,bubbleParams);
             markdown(bubble,r.text,false,r.done||pending||failed);
-            if(r.time>0){
-                LinearLayout stamp=ui.row();stamp.setGravity(Gravity.END);
-                TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
-                clock.setPadding(0,activity.dp(4),activity.dp(2),0);
-                stamp.addView(clock);h.box.addView(stamp);
-            }
+            LinearLayout meta=messageMeta(r,true,pending,failed);
+            if(meta.getChildCount()>0)h.box.addView(meta,new LinearLayout.LayoutParams(-1,-2));
             if(failed){
                 LinearLayout retryRow=ui.row();retryRow.setGravity(Gravity.END);retryRow.setPadding(0,activity.dp(4),0,0);
                 MaterialButton retry=activity.design.chip("发送失败 · 点按重试","loop",v->activity.retrySend(r));
                 activity.design.tone(retry,Color.TRANSPARENT,Ui.DANGER);retryRow.addView(retry);
                 h.box.addView(retryRow,new LinearLayout.LayoutParams(-1,-2));
             }
-            LinearLayout userActions=actionBar(r,true);if(userActions!=null&&!pending&&!failed)h.box.addView(userActions);
             h.box.setOnLongClickListener(v->{activity.copy(r.text);return true;});
             h.box.setContentDescription(r.text+(pending?"，发送中":failed?"，发送失败，可点按重试":""));
             return;
+        }
+        if(r.kind.equals("typing")){            return;
         }
         if(r.kind.equals("typing")){
             h.box.setPadding(activity.dp(8),activity.dp(6),activity.dp(8),activity.dp(10));h.box.setBackground(null);
@@ -321,10 +313,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             end=matcher.end();
         }
         if(!liveText)markdown(h.box,r.text.substring(end),intermediate,r.done);
-        if(!user && r.done&&!intermediate){LinearLayout actions=actionBar(r,false);if(actions!=null)h.box.addView(actions);}
-        if(!user && !intermediate && r.outputPhase.equals("final") && r.time>0){
-            TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
-            clock.setPadding(activity.dp(2),activity.dp(2),0,0);h.box.addView(clock);
+        if(!user && r.done&&!intermediate){
+            LinearLayout meta=messageMeta(r,false,false,false);
+            if(meta.getChildCount()>0)h.box.addView(meta,new LinearLayout.LayoutParams(-1,-2));
         }
         h.box.setOnLongClickListener(v->{activity.copy(r.text);return true;});
         // A live answer with a single prose block is the only shape that can be updated in place;
@@ -426,6 +417,10 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         h.box.setPadding(activity.dp(12),activity.dp(14),activity.dp(8),activity.dp(14));
         h.box.setBackground(ui.shape(Ui.SURFACE,20,Ui.LINE));
+        // Cards are separate RecyclerView items; give each one breathing room outside its background.
+        RecyclerView.LayoutParams fileParams=new RecyclerView.LayoutParams(-1,-2);
+        fileParams.topMargin=activity.dp(3);fileParams.bottomMargin=activity.dp(3);
+        h.box.setLayoutParams(fileParams);
         LinearLayout row=ui.row();ImageView file=ui.icon("file",Ui.ACCENT,44);file.setPadding(activity.dp(10),activity.dp(10),activity.dp(10),activity.dp(10));file.setBackground(ui.shape(Ui.TINT,12,0));row.addView(file);
         String name=r.title==null||r.title.isBlank()?"文件":r.title;
         LinearLayout copy=ui.column();TextView title=ui.heading(name,14);title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);ui.gap(copy,8);copy.addView(ui.text(user?"你发送的文件":"智能体发来的文件",11,Ui.MUTED));LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1);copyParams.leftMargin=activity.dp(12);row.addView(copy,copyParams);
@@ -744,6 +739,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(source.isBlank())return;TextView text=activity.text("",15,MainActivity.INK);text.setTextIsSelectable(true);text.setLinkTextColor(Ui.ACCENT);text.setLineSpacing(activity.dp(4),1);text.setPadding(0,activity.dp(2),0,activity.dp(2));
         Spanned parsed=parsedMarkdown.get(source);if(parsed==null){parsed=(stream?streamMarkdown:markdown).toMarkdown(source);if(cache)parsedMarkdown.put(source,parsed);}
         markdown.setParsedMarkdown(text,parsed);
+        text.setHorizontallyScrolling(false);text.setGravity(Gravity.START|Gravity.TOP);
+        text.post(()->text.scrollTo(0,0));
         watchSelection(text);parent.addView(text);proseCreated=text;
     }
     private void pauseReading(){c.pauseFollow();activity.followChanged();}
@@ -760,6 +757,24 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         /** Live thinking row: its two-line preview can be swapped without rebuilding the spinner. */
         String thinkingId="";String thinkingSource="";TextView thinkingText;boolean streamFlat;
         Holder(LinearLayout box){super(box);this.box=box;}
+    }
+
+    /** Copy/retry state and the timestamp share one line under the bubble. */
+    private LinearLayout messageMeta(Transcript.Row r,boolean user,boolean pending,boolean failed){
+        Ui ui=activity.design;LinearLayout meta=ui.row();
+        meta.setGravity(user?Gravity.END:Gravity.START);meta.setPadding(0,activity.dp(2),0,0);
+        if(user&&(pending||failed)){
+            int mark=failed?Ui.DANGER:Ui.MUTED;LinearLayout state=ui.row();
+            if(pending)state.addView(new SpinRing(activity,Ui.MUTED),new LinearLayout.LayoutParams(activity.dp(13),activity.dp(13)));
+            else state.addView(ui.icon("warning",mark,14));
+            TextView label=ui.text(pending?"发送中…":"发送失败",11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);meta.addView(state);
+        }
+        if(!pending&&!failed){LinearLayout actions=actionBar(r,user);if(actions!=null)meta.addView(actions);}
+        if(r.time>0&&(user||r.outputPhase.equals("final"))){
+            TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
+            clock.setPadding(activity.dp(6),activity.dp(5),activity.dp(2),0);meta.addView(clock);
+        }
+        return meta;
     }
 
     private LinearLayout actionBar(Transcript.Row row,boolean user){

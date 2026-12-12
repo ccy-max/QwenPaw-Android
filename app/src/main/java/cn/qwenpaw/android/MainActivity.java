@@ -1732,7 +1732,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             name.setPadding(dp(10),0,dp(6),0);
             chip.addView(name,new LinearLayout.LayoutParams(0,-2,1));
             chip.addView(design.iconButton("移除附件："+item.optString("file_name"),"close",v->{c.attachments.remove(item);c.emit();}),new LinearLayout.LayoutParams(dp(32),dp(32)));
-            attachmentBox.addView(chip,new LinearLayout.LayoutParams(-1,dp(56)));
+            LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-1,dp(56));
+            chipParams.bottomMargin=dp(6);attachmentBox.addView(chip,chipParams);
         }
     }
     private void renderApprovals(){
@@ -2095,10 +2096,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     /** Shared full-screen viewer: the picture, tappable to dismiss. */
     private void showBitmap(Bitmap bitmap,String name){
-        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setAdjustViewBounds(true);image.setMaxHeight(dp(480));
-        new MaterialAlertDialogBuilder(this).setTitle(name).setView(image).setNegativeButton("关闭",null)
-            .setOnDismissListener(d->bitmap.recycle()).show();
+        PhotoViewer.open(this,bitmap,name,bitmap::recycle,null,null);
     }
     /** Decodes an image off the main thread, caching by URL so rebinding never refetches. */
     private void cacheImage(long scope,String url,int maxDimension,Consumer<Bitmap> ready){
@@ -2231,12 +2229,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         },"image-preview").start();
     }
     private void showImagePreviewBody(Bitmap bitmap,File file,String name){
-        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setAdjustViewBounds(true);image.setMaxHeight(dp(480));
         final boolean[] external={false};
-        new MaterialAlertDialogBuilder(this).setTitle(name).setView(image).setNegativeButton("关闭",null)
-            .setPositiveButton("使用系统应用打开",(d,w)->{external[0]=true;openExternalPreview(file,name);})
-            .setOnDismissListener(d->{bitmap.recycle();if(!external[0])file.delete();}).show();
+        PhotoViewer.open(this,bitmap,name,()->{bitmap.recycle();if(!external[0])file.delete();},"打开",()->{external[0]=true;openExternalPreview(file,name);});
     }
     private void openExternalPreview(File file,String name){
         try{
