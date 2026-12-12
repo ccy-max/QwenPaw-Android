@@ -55,6 +55,8 @@ public final class ChatController {
     private final java.util.concurrent.atomic.AtomicBoolean sending=new java.util.concurrent.atomic.AtomicBoolean(false);
     /** False until the current turn's stream delivers its first event; a turn that never does failed to send. */
     private boolean streamReachedServer;
+    /** Last stream died on a permanent 4xx; retrying would loop forever (bad spec/route). */
+    private boolean streamHardReject;
     private boolean compacting=false;
     public long activeContextLimit=0;
     public int commandsLoading=0;
@@ -511,7 +513,14 @@ public final class ChatController {
     private AppPrefs appPrefs(){
         return ((PawApplication)context.getApplicationContext()).appPrefs;
     }
-    /** Opens a chat from an id (notification tap, deep link) using the cached row when available. */
+    /**
+     * Opens a chat from an id (notification tap, deep link) using the cached row when available.
+     *
+     * <p>A cold start from a notification has no chat list yet, and the detail endpoint returns
+     * messages only, not the spec. Opening an id-only spec left {@code session_id} empty, so a
+     * running chat could be read but never reconnected: every retry was rejected and the banner
+     * looped forever. Resolve the persisted spec first, then open it.
+     */
     public void openById(String id){
         if(id==null||id.isEmpty())return;
         for(int i=0;i<chats.length();i++){
@@ -519,7 +528,15 @@ public final class ChatController {
             if(item==null)continue;
             if(id.equals(Json.str(item,"id"))||id.equals(Json.str(item,"session_id"))){open(item);return;}
         }
-        JSONObject spec=new JSONObject();Json.put(spec,"id",id);open(spec);
+        String path="/chats/resolve?chat_id="+ApiClient.enc(id)+"&current_agent_id="+ApiClient.enc(agent);
+        task(a->Json.object(a.call("GET",path,null)),r->{
+            JSONObject spec=Json.object(r.opt("chat"));
+            if(Json.str(spec,"id").isEmpty())Json.put(spec,"id",id);
+            open(spec);
+        },e->{
+            // Older servers lack /resolve: fall back to the id-only spec, which still reads history.
+            JSONObject spec=new JSONObject();Json.put(spec,"id",id);open(spec);
+        });
     }
     public void refreshThinking() {
         String path=chat==null?"/chats/thinking-default":"/chats/"+ApiClient.enc(chat.optString("id"))+"/thinking";
@@ -614,7 +631,7 @@ public final class ChatController {
         cancelRecovery();settleRevision++;
         if(!reconnecting || !turn.active())turn.begin();
         long turnId=turn.id();
-        long target=generation;ApiClient client=api();Call call=client.stream(body);stream=call;running=true;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";emit();
+        long target=generation;ApiClient client=api();Call call=client.stream(body);stream=call;running=true;streamHardReject=false;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";emit();
         recovery.streamStarted(reconnecting,SystemClock.elapsedRealtime());startWatchdog(turnId,call);
         final boolean[] received={false};
         io.execute(()->{Exception error=null;try{client.consume(call,data->{Object parsed=Json.parse(data);if(!(parsed instanceof JSONObject event))throw new IOException("无法解析服务器流事件");
@@ -626,6 +643,7 @@ public final class ChatController {
             catch(Exception e){error=e;}
             Exception endError=error;main.post(()->{if(target!=generation || !turn.current(turnId) || stream!=call)return;stream=null;stopWatchdog();
                 if(endError instanceof ApiClient.ApiException a && (a.status==401 || a.status==403)){transcript.markDelivery(pendingReceipt,Transcript.Delivery.FAILED);running=false;failure(endError);return;}
+                if(endError instanceof ApiClient.ApiException a && a.status>=400 && a.status<500 && a.status!=408 && a.status!=429)streamHardReject=true;
                 // No event at all means the request never reached the model, so the message is not delivered.
                 if(!reconnecting && !received[0])transcript.markDelivery(pendingReceipt,Transcript.Delivery.FAILED);
                 settle(turnId,endError);
@@ -731,6 +749,11 @@ public final class ChatController {
             transcript.markDelivery(failedReceipt,Transcript.Delivery.FAILED);
             turn.finish(turnId);cancelRecovery();pendingReceipt="";clearPending();
             running=false;statusError=true;status="发送失败，请检查网络后重试";transcript.finish(false);emit();
+            return;
+        }
+        if(streamHardReject){
+            turn.finish(turnId);cancelRecovery();pendingReceipt="";clearPending();
+            running=false;statusError=true;status="无法恢复连接：会话信息不完整或被服务器拒绝";transcript.finish(false);emit();
             return;
         }
         // After the fast attempts, keep retrying slowly: long runs outlive short network outages.
