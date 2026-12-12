@@ -73,6 +73,21 @@ public final class ChatController {
     public JSONArray agents=new JSONArray(),chats=new JSONArray(),loops=new JSONArray(),skills=new JSONArray(),providers=new JSONArray(),approvals=new JSONArray();
     public final ArrayList<JSONObject> attachments=new ArrayList<>();
     public final Transcript transcript=new Transcript();
+    /**
+     * Last server history per chat (LRU, 8 chats). Re-entering a conversation renders from here
+     * immediately and refreshes in the background; without it every tap waited on the network and
+     * showed "正在读取对话…" even for a chat the user had just left.
+     */
+    /** Cheap fingerprint per chat so a refresh does not stringify megabytes just to compare. */
+    private final java.util.HashMap<String,String> historyStamp=new java.util.HashMap<>();
+    private String openChatId="";
+    private static JSONArray copyHistory(JSONArray source){
+        try{return new JSONArray(source.toString());}catch(Exception e){return source;}
+    }
+    private final java.util.LinkedHashMap<String,JSONArray> historyCache=
+        new java.util.LinkedHashMap<String,JSONArray>(8,0.75f,true){
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,JSONArray> eldest){return size()>8;}
+        };
     public boolean loggedIn=false,busy=false,running=false,autoFollow=true,archived=false,loopActive=false,sessionModels=true;
     public int uploads=0;
     public final Map<String,Boolean> expanded=new HashMap<>();
@@ -130,7 +145,7 @@ public final class ChatController {
     public boolean signedIn(JSONObject account) {return account.optBoolean("anonymous") || vault.hasToken(Json.str(account,"id"));}
     public void switchAccount(String id) {
         JSONObject account=Accounts.find(accounts,id);if(account==null || id.equals(accountId) && loggedIn)return;
-        saveDraft();invalidate();resetWorkspace();load(account);saveAccounts();reauthAt=-1;loginAttempt++;signingIn=false;loginStatus="";
+        saveDraft();invalidate();historyCache.clear();historyStamp.clear();resetWorkspace();load(account);saveAccounts();reauthAt=-1;loginAttempt++;signingIn=false;loginStatus="";
         statusError=false;status=loggedIn?"正在加载工作区…":"未连接";emit();if(loggedIn)start();
     }
     public void renameAccount(String id,String name) {JSONObject account=Accounts.find(accounts,id);if(account==null)return;Json.put(account,"name",name.trim());saveAccounts();emit();}
@@ -272,7 +287,7 @@ public final class ChatController {
     private void signOut(boolean forgetPassword) {
         invalidate();
         if(!accountId.isEmpty()){vault.clearToken(accountId);if(forgetPassword){vault.clearPassword(accountId);remember("remember",false);}remember("anonymous",false);}
-        token="";loggedIn=false;resetWorkspace();statusError=false;status="未连接";emit();
+        token="";loggedIn=false;historyCache.clear();historyStamp.clear();resetWorkspace();statusError=false;status="未连接";emit();
     }
     public void selectAgent(String id,boolean restore) {
         saveDraft();invalidate();agent=id;remember("agent",id);chat=null;draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
@@ -361,13 +376,25 @@ public final class ChatController {
     private void clearPending() {if(chat!=null)prefs.edit().remove(settingKey("pending")).apply();}
     public void newChat() {
         refreshWelcomePrompts();
-        saveDraft();invalidate();chat=null;transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
+        saveDraft();invalidate();chat=null;openChatId="";transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
         draft=setting("draft","");remember("lastChat","");statusError=false;status="新建任务";refreshCatalog();emit();
     }
     public void open(JSONObject spec) {
-        saveDraft();invalidate();chat=Json.copy(spec);transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
-        draft=setting("draft","");remember("lastChat",chat.optString("id"));busy=true;statusError=false;status="正在读取对话…";emit();
-        String path=ChatHistory.detailPath(chat.optString("id"));
+        saveDraft();invalidate();chat=Json.copy(spec);attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
+        draft=setting("draft","");remember("lastChat",chat.optString("id"));
+        String chatId=chat.optString("id");
+        JSONArray cached=chatId.isEmpty()?null:historyCache.get(chatId);
+        // Coming back to the chat that is already in memory: keep its transcript, do not re-parse.
+        boolean reuse=!chatId.isEmpty()&&chatId.equals(openChatId)&&transcript.hasHistory();
+        if(!reuse){
+            transcript.clear();
+            if(cached!=null)transcript.history(cached);
+        }
+        openChatId=chatId;
+        // A cached chat paints right away; only a cold chat shows the loading banner.
+        busy=cached==null;statusError=false;status=cached==null?"正在读取对话…":"已连接";
+        emit();
+        String path=ChatHistory.detailPath(chatId);
         task(a->Json.object(a.call("GET",path,null)),r->{
             busy=false;
             // Notifications open a chat by id, without its list row; take the real title from the
@@ -378,9 +405,16 @@ public final class ChatController {
             // Prefer the fresh detail status; the list entry may be stale if the run just ended.
             boolean active="running".equals(Json.str(r,"status",Json.str(spec,"status")));
             JSONArray history=Json.array(r.opt("messages"));
-            // The server persists a running turn only after it ends, so history holds completed turns only.
-            // Keep all of them, append the locally cached prompt, and let the reconnect replay the response.
-            transcript.history(history);
+            // Only rebuild the list when the server actually has something new, otherwise the
+            // cached transcript would flash and re-layout for nothing. Compare a cheap stamp
+            // (count + last id) instead of serialising the whole history on the main thread.
+            String stamp=history.length()+":"+Json.str(history.optJSONObject(history.length()-1),"id");
+            boolean unchanged=cached!=null&&stamp.equals(historyStamp.get(chatId));
+            if(!unchanged){
+                historyCache.put(chatId,copyHistory(history));
+                historyStamp.put(chatId,stamp);
+                transcript.history(history);
+            }
             if(active){
                 // The chat is still running server-side: keep its last turn open instead of retiring it.
                 transcript.resumeTurn();
@@ -388,7 +422,12 @@ public final class ChatController {
                 if(pending!=null){pendingReceipt=Json.str(pending,"id");transcript.addUser(pendingReceipt,Json.array(pending.opt("content")),Transcript.Delivery.PENDING);}
             } else {transcript.finish(false);clearPending();}
             statusError=false;status="已连接";emit();if(active)reconnect();
-        },e->{busy=false;failure(e);});refreshCatalog();refreshLoop();pollApprovals();
+        },e->{
+            busy=false;
+            // With cache on screen an offline blip should not blank the conversation.
+            if(cached!=null){statusError=true;status="离线 · 正在显示缓存";emit();}
+            else failure(e);
+        });refreshCatalog();refreshLoop();pollApprovals();
     }
     /** Opens a chat from an id (notification tap, deep link) using the cached row when available. */
     public void openById(String id){

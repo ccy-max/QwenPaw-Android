@@ -30,6 +30,8 @@ public final class Transcript {
     private List<Row> rowsCache;
     private int rowsRevision=-1;
     private String rowsError=null;
+    /** True when a previously opened chat still has its messages in memory. */
+    public boolean hasHistory() {return !messages.isEmpty();}
     public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
     private int lastTurn() {int turn=-1;for(JSONObject message:messages.values())if(Json.str(message,"role").equals("user"))turn++;return turn;}
     public void beginTurn() {revision++;if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
