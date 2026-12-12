@@ -116,6 +116,9 @@ public final class ChatController {
     /** Coalesces the five catalog requests that open() starts into one visible render. */
     private final Runnable catalogEmit=()->emit();
     private void scheduleCatalogEmit(){main.removeCallbacks(catalogEmit);main.postDelayed(catalogEmit,70);}
+    /** Model/Loop/Skill catalogs change rarely; a quick chat re-entry should not refetch all five. */
+    private static final long CATALOG_TTL_MS=30_000;
+    private long modelsLoadedAt,commandsLoadedAt;
     final List<WelcomePrompts.Prompt> promptCatalog=new ArrayList<>();
     List<WelcomePrompts.Prompt> welcomePrompts=new ArrayList<>();
     private final Random promptRandom=new Random();
@@ -189,7 +192,7 @@ public final class ChatController {
     }
     private void resetWorkspace() {
         chat=null;draft="";attachments.clear();approvals=new JSONArray();transcript.clear();expanded.clear();agents=new JSONArray();chats=new JSONArray();chatsVersion++;groupsVersion++;
-        loops=new JSONArray();skills=new JSONArray();providers=new JSONArray();chatGroups=new JSONArray();chatGroupsLoading=false;selectedLoop=new JSONObject();loopActive=false;archived=false;autoFollow=followPrefEnabled();
+        loops=new JSONArray();skills=new JSONArray();providers=new JSONArray();modelsLoadedAt=0;commandsLoadedAt=0;chatGroups=new JSONArray();chatGroupsLoading=false;selectedLoop=new JSONObject();loopActive=false;archived=false;autoFollow=followPrefEnabled();
     }
     public String accountLabel() {return Accounts.label(Accounts.find(accounts,accountId));}
     public boolean signedIn(JSONObject account) {return account.optBoolean("anonymous") || vault.hasToken(Json.str(account,"id"));}
@@ -409,15 +412,21 @@ public final class ChatController {
         });
     }
     public void refreshCatalog() {
-        task(a->Json.object(a.call("GET","/workspace/running-config",null)),r->{approvalLevel=setting("level",r.optString("approval_level","AUTO"));scheduleCatalogEmit();});
+        long now=SystemClock.elapsedRealtime();
+        if(providers.length()==0||now-modelsLoadedAt>CATALOG_TTL_MS){
+            task(a->Json.object(a.call("GET","/workspace/running-config",null)),r->{approvalLevel=setting("level",r.optString("approval_level","AUTO"));scheduleCatalogEmit();});
+            task(a->Json.array(a.call("GET","/models",null)),r->{providers=r;modelsLoadedAt=SystemClock.elapsedRealtime();scheduleCatalogEmit();});
+        }else approvalLevel=setting("level",approvalLevel);
         refreshCommands();
-        task(a->Json.array(a.call("GET","/models",null)),r->{providers=r;scheduleCatalogEmit();});
         refreshThinking();
     }
     public void refreshCommands() {
-        if(commandsLoading>0)return;commandsLoading=2;commandsError="";scheduleCatalogEmit();
-        task(a->Json.array(a.call("GET","/loops",null)),r->{loops=r;commandsLoading--;scheduleCatalogEmit();},e->commandLoadFailed("Loop / 插件",e));
-        task(a->Json.array(a.call("GET","/skills",null)),r->{skills=r;commandsLoading--;scheduleCatalogEmit();},e->commandLoadFailed("技能",e));
+        if(commandsLoading>0)return;
+        long now=SystemClock.elapsedRealtime();
+        if(loops.length()>0&&skills.length()>0&&now-commandsLoadedAt<CATALOG_TTL_MS)return;
+        commandsLoading=2;commandsError="";scheduleCatalogEmit();
+        task(a->Json.array(a.call("GET","/loops",null)),r->{loops=r;commandsLoading--;if(commandsLoading==0)commandsLoadedAt=SystemClock.elapsedRealtime();scheduleCatalogEmit();},e->commandLoadFailed("Loop / 插件",e));
+        task(a->Json.array(a.call("GET","/skills",null)),r->{skills=r;commandsLoading--;if(commandsLoading==0)commandsLoadedAt=SystemClock.elapsedRealtime();scheduleCatalogEmit();},e->commandLoadFailed("技能",e));
     }
     private void commandLoadFailed(String name,Exception e){commandsLoading=Math.max(0,commandsLoading-1);commandsError+=(commandsError.isEmpty()?"":"、")+name;if(e instanceof ApiClient.ApiException a&&a.status==401){failure(e);return;}scheduleCatalogEmit();}
     private String settingKey(String kind) {return Accounts.settingPrefix(accountId)+agent+"|"+(chat==null?"draft":chat.optString("id"))+"|"+kind;}
@@ -883,7 +892,7 @@ public final class ChatController {
                     if(!keepFresh)transcript.metrics=liveUsage;
                     transcript.usage=transcript.metrics==null?"":transcript.metrics.usage.toString();
                 }
-                if(!autoFollow)for(Transcript.Row row:transcript.rows()){Boolean value=preserved.get(row.kind+row.text+row.title);if(value!=null)expanded.put(row.id,value);}
+                if(!autoFollow)for(Transcript.Row row:transcript.rows()){Boolean value=preserved.get(row.kind+row.text+row.title);if(value!=null)setExpanded(row.id,value);}
             }
             turn.finish(turnId);cancelRecovery();pendingReceipt="";compacting=false;transcript.error=streamError;transcript.finish(false);running=false;statusError=!streamError.isEmpty();status=!streamError.isEmpty()?"生成失败，请查看错误信息":error==null?"已完成":"连接中断，已读取服务器历史；请核对发送结果";
             if(error!=null)notice(status);emit();refreshLoop();refreshChats(false);pollApprovals();
@@ -1013,7 +1022,7 @@ public final class ChatController {
 
     public void pauseFollow() {
         if(autoFollow)ProcessGroups.freeze(transcript.rows(),running,expanded);
-        if(autoFollow)for(Transcript.Row row:transcript.rows())if(row.kind.equals("tool") || row.kind.equals("thinking"))expanded.putIfAbsent(row.id,!row.done);
+        if(autoFollow)for(Transcript.Row row:transcript.rows())if(row.kind.equals("tool") || row.kind.equals("thinking")){if(!expanded.containsKey(row.id))setExpanded(row.id,!row.done);}
         autoFollow=false;
     }
 }

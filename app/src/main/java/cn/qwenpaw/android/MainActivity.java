@@ -2060,7 +2060,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // endpoint as a path and the request died with "Connection reset".
         String url=path!=null&&path.startsWith("data:")?path:api.fileUrl(path);
         target.setTag(url);
-        cacheImage(scope,url,bitmap->{
+        // Decode only what this row can show: a 400px bubble must not hold a 10 MB 1600px bitmap.
+        int width=target.getWidth();
+        int maxDimension=width>0?Math.max(320,Math.min(1600,width*2)):1280;
+        cacheImage(scope,url,maxDimension,bitmap->{
             if(scope!=c.scope()||isFinishing()||isDestroyed())return;
             // The holder may have been recycled onto another row while this decode ran.
             if(!url.equals(target.getTag()))return;
@@ -2098,17 +2101,18 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             .setOnDismissListener(d->bitmap.recycle()).show();
     }
     /** Decodes an image off the main thread, caching by URL so rebinding never refetches. */
-    private void cacheImage(long scope,String url,Consumer<Bitmap> ready){
-        Bitmap cached=imageCache.get(url);
+    private void cacheImage(long scope,String url,int maxDimension,Consumer<Bitmap> ready){
+        String cacheKey=url+"#"+maxDimension;
+        Bitmap cached=imageCache.get(cacheKey);
         if(cached!=null&&!cached.isRecycled()){ready.accept(cached);return;}
         List<Consumer<Bitmap>> waiting;
         synchronized(imageWaiters){
-            List<Consumer<Bitmap>> existing=imageWaiters.get(url);
+            List<Consumer<Bitmap>> existing=imageWaiters.get(cacheKey);
             if(existing!=null){existing.add(ready);return;}
-            waiting=new ArrayList<>();waiting.add(ready);imageWaiters.put(url,waiting);
+            waiting=new ArrayList<>();waiting.add(ready);imageWaiters.put(cacheKey,waiting);
         }
         imagePool.execute(()->{
-            if(scope!=c.scope()){synchronized(imageWaiters){imageWaiters.remove(url);}return;}
+            if(scope!=c.scope()){synchronized(imageWaiters){imageWaiters.remove(cacheKey);}return;}
             File file=null;
             try{
                 File dir=new File(getCacheDir(),"tools");if(!dir.exists()&&!dir.mkdirs())throw new IOException("无法创建图片缓存");
@@ -2126,22 +2130,22 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("无法识别图片");
                 BitmapFactory.Options options=new BitmapFactory.Options();
                 options.inSampleSize=1;
-                while(bounds.outWidth/options.inSampleSize>1600||bounds.outHeight/options.inSampleSize>1600)options.inSampleSize*=2;
+                while(bounds.outWidth/options.inSampleSize>maxDimension||bounds.outHeight/options.inSampleSize>maxDimension)options.inSampleSize*=2;
                 Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);
                 if(bitmap==null)throw new IOException("无法打开图片");
                 final Bitmap decoded=bitmap;
                 c.main.post(()->{
-                    if(scope!=c.scope()){synchronized(imageWaiters){imageWaiters.remove(url);}return;}
-                    rememberImage(url,decoded);
+                    if(scope!=c.scope()){synchronized(imageWaiters){imageWaiters.remove(cacheKey);}return;}
+                    rememberImage(cacheKey,decoded);
                     List<Consumer<Bitmap>> callbacks;
-                    synchronized(imageWaiters){callbacks=imageWaiters.remove(url);}
+                    synchronized(imageWaiters){callbacks=imageWaiters.remove(cacheKey);}
                     if(callbacks!=null)for(Consumer<Bitmap> callback:callbacks)callback.accept(decoded);
                 });
             }catch(Exception e){
                 String logged=url.startsWith("data:")?"<inline image>":url;
                 android.util.Log.w("qwenpaw-image","load failed for "+logged,e);
                 c.main.post(()->{
-                    synchronized(imageWaiters){imageWaiters.remove(url);}
+                    synchronized(imageWaiters){imageWaiters.remove(cacheKey);}
                     if(scope==c.scope())notice("图片加载失败："+e.getMessage());
                 });
             }finally{if(file!=null)file.delete();}
