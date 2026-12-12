@@ -1355,13 +1355,37 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      * floating card, a rail drags across the model's declared stops, and the model name below opens
      * the model picker as a second layer.
      */
+    /** Minimal variant of the thinking sheet for models that expose no effort/budget control. */
+    private void unsupportedThinking(){
+        LinearLayout box=column();box.setPadding(dp(16),dp(16),dp(16),dp(18));
+        TextView title=design.heading("思考强度",19);title.setTextColor(ACCENT);box.addView(title);
+        design.gap(box,10);
+        LinearLayout modelRow=row();
+        TextView modelLine=text(currentModelLabel(),12,MUTED);
+        modelLine.setMaxLines(1);modelLine.setEllipsize(TextUtils.TruncateAt.END);
+        modelRow.addView(modelLine,new LinearLayout.LayoutParams(-2,-2));
+        modelRow.addView(design.icon("chevron",MUTED,14));
+        box.addView(modelRow);
+        modelRow.setContentDescription("更换模型");
+        design.gap(box,8);
+        TextView note=text("当前模型没有提供思考档位，可在上方更换模型。",12,MUTED);
+        note.setLineSpacing(dp(3),1);box.addView(note);
+        design.gap(box,10);
+        MaterialButton change=design.outlineButton("更换模型","right",v->models());
+        box.addView(change,new LinearLayout.LayoutParams(-1,dp(48)));
+        android.widget.PopupWindow dialog=anchoredPanel(box,modelButton);
+        trackPanel(dialog,()->{});
+        modelRow.setOnClickListener(v->{dialog.dismiss();models();});
+        change.setOnClickListener(v->{dialog.dismiss();models();});
+    }
+
     private void thinking(){
         if(c.thinkingLoading||c.busy||c.running)return;
         List<String> levels=ThinkingOptions.levels(c.sessionModels,c.thinking);
-        // The model picker lives inside this sheet. A model without a thinking control leaves
-        // `levels` empty, and returning here used to make the model choice one-way: after picking
-        // such a model the chip could not open anything again. Fall straight through to the list.
-        if(levels.isEmpty()){models();return;}
+        // A model without a thinking control still gets the sheet: it shows the model row and a
+        // "change model" action. Jumping straight to the model list made the thinking popup look
+        // like it had disappeared.
+        if(levels.isEmpty()){unsupportedThinking();return;}
         long scope=c.scope();String modelKey=c.thinking.optString("model_key");
         JSONObject control=Json.copy(Json.object(c.thinking.opt("control")));
         JSONObject value=Json.object(c.thinking.opt("value"));
