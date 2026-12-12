@@ -47,6 +47,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     /** Pull-to-refresh host on the home screen; null outside it. */
     private PullToRefreshLayout homeRefresh;
     private MessageAdapter adapter;
+    private boolean loadingEarlier;
     private TextView status,title,accountLine;
     private LinearLayout titleBox;
     /** Direction of the next screen change: +1 forward (home→chat), -1 back, 0 none. Consumed by setRoot. */
@@ -507,6 +508,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // Re-arming at the bottom must respect the setting; otherwise turning the
                 // "auto follow" toggle off would silently switch itself back on on scroll.
                 else if(!below&&!c.autoFollow&&appPrefs().autoFollow()){c.autoFollow=true;adapter.followProcessDetails(v);}
+                if(dy<0&&!v.canScrollVertically(-1))loadEarlierRows();
                 followChanged();
             }
         });
@@ -960,6 +962,30 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // the list container, and that pause was visible while the floating button appeared.
         if(followShown!=show){followShown=show;followHolder.setVisibility(show?View.VISIBLE:View.GONE);}
         if(c.autoFollow&&adapter!=null)adapter.followProcessDetails(list);
+    }
+    /**
+     * Reveals one more page when the user reaches the very top. RecyclerView is anchored to the
+     * row that was visible, so the page appears above without moving the text being read.
+     */
+    private void loadEarlierRows(){
+        if(loadingEarlier||adapter==null||list==null||c.autoFollow||!screen.equals("chat"))return;
+        Object manager=list.getLayoutManager();
+        if(!(manager instanceof LinearLayoutManager layout))return;
+        if(layout.findFirstVisibleItemPosition()>0||!adapter.canLoadEarlier())return;
+        loadingEarlier=true;
+        list.post(()->{
+            try{
+                if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>0)return;
+                int before=adapter.getItemCount();
+                View first=layout.findViewByPosition(0);
+                int offset=first==null?0:first.getTop()-list.getPaddingTop();
+                if(!adapter.expandWindow(MessageAdapter.PAGE))return;
+                adapter.update(c.transcript.rows());
+                int added=adapter.getItemCount()-before;
+                if(added>0)layout.scrollToPositionWithOffset(added,offset);
+                followChanged();
+            }finally{loadingEarlier=false;}
+        });
     }
     private void scrollBottom(){
         if(!c.autoFollow||list==null||tailScrollQueued)return;
@@ -1769,12 +1795,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void jumpToQuestion(QuestionNavigator.Question question,long scope){
         if(scope!=c.scope()||list==null||adapter==null)return;
-        userScrolling=false;c.pauseFollow();list.stopScroll();adapter.update(c.transcript.rows());
+        userScrolling=false;c.pauseFollow();list.stopScroll();
+        // The target may sit above the rendered window; reveal it first or the jump would claim
+        // the question no longer exists.
+        adapter.revealMessageId(question.messageId());
+        adapter.update(c.transcript.rows());
         int position=QuestionNavigator.position(adapter.rows(),question);
         if(position<0){notice("这次提问已不在当前对话中");return;}
         ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(position,0);followChanged();
     }
-    private void searchMessages(){if(adapter==null){notice("先打开一个对话再搜索");return;}List<Transcript.Row> rows=adapter.rows();ArrayList<String> texts=new ArrayList<>();ArrayList<Integer> positions=new ArrayList<>();for(int i=0;i<rows.size();i++){Transcript.Row r=rows.get(i);if(r.kind.equals("text")){texts.add((r.role.equals("user")?"你：":"QwenPaw：")+r.text);positions.add(i);}}showSearchList("搜索当前对话",texts,index->{c.autoFollow=false;list.scrollToPosition(positions.get(index));followChanged();});}
+    private void searchMessages(){if(adapter==null){notice("先打开一个对话再搜索");return;}List<Transcript.Row> rows=adapter.allRows();ArrayList<String> texts=new ArrayList<>();ArrayList<String> ids=new ArrayList<>();for(Transcript.Row r:rows){if(r.kind.equals("text")){texts.add((r.role.equals("user")?"你：":"QwenPaw：")+r.text);ids.add(r.id);}}showSearchList("搜索当前对话",texts,index->{c.autoFollow=false;String id=ids.get(index);int row=adapter.visibleIndexById(id);if(row<0){adapter.revealRowId(id);adapter.update(c.transcript.rows());row=adapter.visibleIndexById(id);}if(row>=0)list.scrollToPosition(row);followChanged();});}
     public void copy(String text){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("QwenPaw",text));notice("已复制");}
     public void diagram(String source){
         LinearLayout box=column();DiagramView diagram=new DiagramView(this,source);box.addView(diagram,new LinearLayout.LayoutParams(-1,dp(380)));TextView code=text(source,13,MUTED);code.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(code);box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(120)));

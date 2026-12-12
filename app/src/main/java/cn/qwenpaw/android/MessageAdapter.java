@@ -16,7 +16,17 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     private final MainActivity activity;
     private final ChatController c;
     private final Markwon markdown,streamMarkdown;
+    /** Rows actually bound; the transcript may hold thousands more above this window. */
     private List<Transcript.Row> rows=new ArrayList<>();
+    /** First bound row inside the projected transcript, and its id for stable anchoring. */
+    private int windowStart;
+    private String windowStartId="";
+    private String windowScope="";
+    /** Full projected transcript (with tail), kept so jumps and search can reveal hidden rows. */
+    private List<Transcript.Row> allRows=new ArrayList<>();
+    /** Set by expandWindow so the next update keeps the deliberately smaller start. */
+    private boolean keepStartOnNextUpdate;
+    static final int INITIAL_PAGE=80, PAGE=40;
     private final Map<String,Integer> processScrollPositions=new HashMap<>();
     // Rebinding on scroll, grouping or follow changes must not re-parse unchanged Markdown.
     private final Map<String,Spanned> parsedMarkdown=new LinkedHashMap<>(64,0.75f,true){
@@ -35,8 +45,17 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     @Override public void onAttachedToRecyclerView(RecyclerView view){attached=view;}
     @Override public void onDetachedFromRecyclerView(RecyclerView view){if(attached==view)attached=null;}
     public void update(List<Transcript.Row> source) {
-        List<Transcript.Row> next=ProcessGroups.project(source,c.running,c.expanded);
-        next.add(new Transcript.Row("list:tail","tail","system"));
+        List<Transcript.Row> all=ProcessGroups.project(source,c.running,c.expanded);
+        all.add(new Transcript.Row("list:tail","tail","system"));
+        String scope=c.chat==null?"":Json.str(c.chat,"id");
+        if(scope.equals(windowScope)){
+            windowStart=resolveStart(all,windowStart,windowStartId,c.autoFollow,keepStartOnNextUpdate);
+        }else{windowScope=scope;windowStart=Math.max(0,all.size()-INITIAL_PAGE);windowStartId="";}
+        keepStartOnNextUpdate=false;
+        allRows=all;
+        List<Transcript.Row> next=new ArrayList<>(all.subList(windowStart,all.size()));
+        // A window that is nothing but the tail spacer has no meaningful anchor.
+        windowStartId=next.isEmpty()||next.get(0).kind.equals("tail")?"":next.get(0).id;
         List<Transcript.Row> previous=rows;
         boolean followChanged=following!=c.autoFollow;following=c.autoFollow;
         Set<String> liveIds=new HashSet<>();for(Transcript.Row row:source)liveIds.add(row.id);
@@ -89,6 +108,64 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             &&a.outputPhase.equals(b.outputPhase)&&a.mediaType.equals(b.mediaType);
     }
     public List<Transcript.Row> rows(){return rows;}
+    List<Transcript.Row> allRows(){return allRows;}
+    /** Brings a hidden row back into the window; caller re-runs update() to rebind. */
+    boolean revealMessageId(String messageId){
+        if(messageId==null||messageId.isEmpty())return false;
+        for(int i=0;i<allRows.size();i++){
+            Transcript.Row row=allRows.get(i);
+            if(row.role.equals("user")&&messageId.equals(row.messageId)){
+                windowStart=Math.max(0,i-2);windowStartId="";keepStartOnNextUpdate=true;return true;
+            }
+        }
+        return false;
+    }
+    boolean revealRowId(String rowId){
+        if(rowId==null||rowId.isEmpty())return false;
+        for(int i=0;i<allRows.size();i++)if(allRows.get(i).id.equals(rowId)){
+            windowStart=Math.max(0,i-2);windowStartId="";keepStartOnNextUpdate=true;return true;
+        }
+        return false;
+    }
+    int visibleIndexById(String rowId){
+        for(int i=0;i<rows.size();i++)if(rows.get(i).id.equals(rowId))return i;
+        return -1;
+    }
+    int visibleIndex(String messageId){
+        for(int i=0;i<rows.size();i++)if(rows.get(i).messageId.equals(messageId))return i;
+        return -1;
+    }
+    /**
+     * Picks the first bound row. The id anchor keeps the row the user is reading stable when rows
+     * appear above (server history after the local page) or vanish (compaction); the size rules
+     * then keep the window bounded and never smaller than the initial page.
+     */
+    static int resolveStart(List<Transcript.Row> all,int start,String firstId,boolean autoFollow,boolean keepStart){
+        boolean anchored=false;
+        if(firstId!=null&&!firstId.isEmpty()){
+            int at=rowIndex(all,firstId);
+            if(at>=0&&!all.get(at).kind.equals("tail")){start=at;anchored=true;}
+        }
+        // No usable anchor (first paint, nothing but the tail, or the row vanished): show the tail
+        // page. An explicit expand carries keepStart so it is not immediately undone.
+        if(!anchored&&!keepStart)start=Math.max(0,all.size()-INITIAL_PAGE);
+        start=Math.max(0,Math.min(start,Math.max(0,all.size()-1)));
+        return start;
+    }
+    private static int rowIndex(List<Transcript.Row> rows,String id){
+        for(int i=0;i<rows.size();i++)if(rows.get(i).id.equals(id))return i;
+        return -1;
+    }
+    /** True when rows sit above the current window and can be revealed. */
+    boolean canLoadEarlier(){return windowStart>0;}
+    /** Reveals one more page above; the caller re-runs update() to rebind. */
+    boolean expandWindow(int count){
+        if(windowStart<=0)return false;
+        windowStart=Math.max(0,windowStart-count);
+        windowStartId="";
+        keepStartOnNextUpdate=true;
+        return true;
+    }
     void followProcessDetails(ViewGroup group){
         if(!c.autoFollow)return;
         for(int i=0;i<group.getChildCount();i++){
