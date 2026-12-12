@@ -1744,7 +1744,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             else new MaterialAlertDialogBuilder(this).setTitle("删除此对话？").setMessage("服务端对话记录将被删除，无法在 App 中撤销。").setNegativeButton("取消",null).setPositiveButton("删除",(x,n)->updateChat("DELETE",path,null,chat)).show();
         });
     }
-    private void updateChat(String method,String path,Object body,JSONObject spec){c.task(a->a.call(method,path,body),r->{if(c.chat!=null && c.chat.optString("id").equals(spec.optString("id"))){if(method.equals("DELETE"))c.newChat();else if(r instanceof JSONObject o)c.chat=o;}c.refreshChats(false);c.emit();});}
+    private void updateChat(String method,String path,Object body,JSONObject spec){c.task(a->a.call(method,path,body),r->{if(method.equals("DELETE"))c.clearLocalChat(spec.optString("id"));if(c.chat!=null && c.chat.optString("id").equals(spec.optString("id"))){if(method.equals("DELETE"))c.newChat();else if(r instanceof JSONObject o)c.chat=o;}c.refreshChats(false);c.emit();});}
     private void questionNavigation(){
         hideKeyboard();List<QuestionNavigator.Question> questions=QuestionNavigator.questions(c.transcript.rows());
         long scope=c.scope();ListView choices=panelList();choices.setVerticalScrollBarEnabled(true);choices.setContentDescription("本对话提问列表");

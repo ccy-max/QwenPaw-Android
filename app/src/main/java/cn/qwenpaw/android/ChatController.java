@@ -82,8 +82,11 @@ public final class ChatController {
     private final java.util.HashMap<String,String> historyStamp=new java.util.HashMap<>();
     /** When each memory entry was fetched, so the same retention window applies before disk. */
     private final java.util.HashMap<String,Long> historySavedAt=new java.util.HashMap<>();
-    /** Guards the disk preload: a slow read must not overwrite the live network answer. */
+    /** Guards the store preload: a slow read must not overwrite the live network answer. */
     private long detailGen,detailLoaded;
+    /** True while the transcript came from the local page and no server detail has landed yet. */
+    private boolean localOnly;
+    private ChatStore store;
     private String openChatId="";
     private static JSONArray copyHistory(JSONArray source){
         try{return new JSONArray(source.toString());}catch(Exception e){return source;}
@@ -399,14 +402,14 @@ public final class ChatController {
             transcript.clear();
             if(cached!=null)transcript.history(cached);
         }
-        openChatId=chatId;
+        openChatId=chatId;localOnly=false;
         // A cached chat paints right away; only a cold chat shows the loading banner.
         boolean paint=cached!=null||reuse;
         busy=!paint;statusError=false;status=paint?"已连接":"正在读取对话…";
         emit();
         final long req=++detailGen;
         final boolean cold=cached==null;
-        if(cold&&!chatId.isEmpty()&&days>0)loadFromDisk(chatId,days,req);
+        if(cold&&!chatId.isEmpty()&&days>0)loadFromStore(chatId,days,req);
         String path=ChatHistory.detailPath(chatId);
         task(a->Json.object(a.call("GET",path,null)),r->{
             busy=false;
@@ -428,13 +431,13 @@ public final class ChatController {
                 historyStamp.put(chatId,stamp);
                 transcript.history(history);
             }
-            detailLoaded=req;
+            detailLoaded=req;localOnly=false;
             historySavedAt.put(chatId,System.currentTimeMillis());
             // Refresh the disk copy off the main thread; an unchanged chat only bumps its mtime.
             if(days>0&&!chatId.isEmpty()){
                 JSONArray snapshot=history;
-                if(unchanged)io.execute(()->ChatCache.touch(context,chatId,System.currentTimeMillis()));
-                else io.execute(()->ChatCache.write(context,chatId,snapshot));
+                if(unchanged)io.execute(()->{store().touch(chatId,System.currentTimeMillis());store().prune(days);});
+                else io.execute(()->{store().save(chatId,snapshot,System.currentTimeMillis());store().prune(days);});
             }
             if(active){
                 // The chat is still running server-side: keep its last turn open instead of retiring it.
@@ -446,34 +449,64 @@ public final class ChatController {
         },e->{
             busy=false;
             // With cache on screen an offline blip should not blank the conversation.
-            if(transcript.hasHistory()){statusError=true;status="离线 · 正在显示缓存";emit();}
-            else failure(e);
+            if(transcript.hasHistory()){
+                statusError=true;status="离线 · 正在显示本地消息";emit();
+                // The cold page is short on purpose; offline is when the full local copy matters.
+                if(localOnly)expandLocal(chatId,req);
+            }else failure(e);
         });refreshCatalog();refreshLoop();pollApprovals();
     }
     private static String historyStamp(JSONArray history){
-        return history.length()+":"+Json.str(history.optJSONObject(history.length()-1),"id");
+        JSONObject first=history.optJSONObject(0),last=history.optJSONObject(history.length()-1);
+        return history.length()+":"+Json.str(first,"id")+":"+Json.str(last,"id");
     }
-    /** Cold open: paint the on-disk copy if the network has not answered yet. */
-    private void loadFromDisk(String chatId,int days,long req){
+    private synchronized ChatStore store(){
+        if(store==null)store=new ChatStore(context);
+        return store;
+    }
+    /** Deleted on the server: drop the local copy too, or it would reappear offline. */
+    public void clearLocalChat(String chatId){
+        historyCache.remove(chatId);historyStamp.remove(chatId);historySavedAt.remove(chatId);
+        if(chatId!=null&&!chatId.isEmpty())io.execute(()->store().clearChat(chatId));
+    }
+    /** Cold open: paint the latest local page if the network has not answered yet. */
+    private void loadFromStore(String chatId,int days,long req){
         long target=generation;
         io.execute(()->{
-            ChatCache.Entry entry=ChatCache.read(context,chatId,days);
-            if(entry==null)return;
+            store().prune(days);
+            JSONArray cached=store().load(chatId,ChatStore.COLD_PAGE);
+            if(cached==null)return;
             main.post(()->{
                 if(target!=generation||req!=detailGen||detailLoaded==req||!chatId.equals(openChatId))return;
                 if(transcript.hasHistory())return;
-                historyCache.put(chatId,entry.messages);
-                historyStamp.put(chatId,historyStamp(entry.messages));
-                historySavedAt.put(chatId,entry.savedAt);
-                transcript.history(entry.messages);
-                busy=false;statusError=false;status="已连接";emit();
+                historyCache.put(chatId,cached);
+                historyStamp.put(chatId,historyStamp(cached));
+                historySavedAt.put(chatId,System.currentTimeMillis());
+                transcript.history(cached);
+                localOnly=true;busy=false;statusError=false;status="已连接";emit();
+            });
+        });
+    }
+    /** Offline: replace the short cold page with everything the local store holds. */
+    private void expandLocal(String chatId,long req){
+        long target=generation;
+        io.execute(()->{
+            JSONArray all=store().load(chatId,Integer.MAX_VALUE/2);
+            if(all==null)return;
+            main.post(()->{
+                if(target!=generation||req!=detailGen||chatId==null||!chatId.equals(openChatId))return;
+                if(running||detailLoaded==req)return;
+                transcript.history(all);
+                historyCache.put(chatId,all);
+                historyStamp.put(chatId,historyStamp(all));
+                emit();
             });
         });
     }
     /** Drops both cache layers (settings: clear cache, or retention turned off). */
     public void clearHistoryCache(){
         historyCache.clear();historyStamp.clear();historySavedAt.clear();
-        io.execute(()->ChatCache.clear(context));
+        io.execute(()->store().clear());
     }
     private AppPrefs appPrefs(){
         return ((PawApplication)context.getApplicationContext()).appPrefs;
