@@ -634,6 +634,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // Search moved out of its own toggle button and into the empty space right of the tabs;
         // the button it used to live in now opens the inbox.
         homeSearch=field("","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
+        // The row is a set of pills (46–48dp, fully rounded); a 14dp field radius read as a
+        // different component. Match the pill curvature at this height.
+        homeSearch.setBackground(design.shape(Ui.SURFACE,23,Ui.LINE));
         // 52dp of vertical padding inside a 40dp row clipped the text; centre it instead.
         homeSearch.setPadding(dp(14),0,dp(14),0);homeSearch.setGravity(Gravity.CENTER_VERTICAL);
         homeSearch.setMinHeight(0);homeSearch.setMinimumHeight(0);
@@ -657,7 +660,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         searchBox.addView(searchHint,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout tabs=row();tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(50)));
-        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(42),1);searchParams.leftMargin=dp(8);
+        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(46),1);searchParams.leftMargin=dp(8);
         tabs.addView(searchBox,searchParams);
         LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(50));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
         addStatusBanner(page);
