@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -30,22 +31,23 @@ import java.util.List;
  * nobody was watching a chat. Rows mark themselves read when opened; the header can clear the
  * whole list at once, and an event can be deleted from its detail sheet.
  *
- * <p>Filtering is client-side on the fetched page (the server caps a page at 500 events), which
- * keeps chip switching instant and lets the unread count stay consistent with what is on screen.
+ * <p>Paged like the console: each page asks the server for 30 events with the active filter, so a
+ * 5000-event mailbox costs one page instead of a full download. The server also returns the
+ * filtered total and unread count, which is what the header and the "load more" trigger use.
  */
 public final class InboxActivity extends AppCompatActivity {
-    private static final int PAGE=500;
+    private static final int PAGE=30;
     private Ui ui;
     private ChatController c;
     private ListView list;
-    private TextView empty,summary;
+    private TextView empty,summary,footer;
     private MaterialButton markAll;
-    private final List<JSONObject> all=new ArrayList<>();
-    private final List<JSONObject> shown=new ArrayList<>();
+    private final List<JSONObject> items=new ArrayList<>();
     private Adapter adapter;
     private String source="all";
     private boolean unreadOnly;
-    private boolean loading;
+    private boolean loading,more=true;
+    private int total,unread,offset,requestId;
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -81,17 +83,27 @@ public final class InboxActivity extends AppCompatActivity {
         list=new ListView(this);list.setDivider(null);list.setDividerHeight(0);
         list.setPadding(0,ui.dp(4),0,ui.dp(24));list.setClipToPadding(false);
         list.setSelector(ui.ripple(Ui.SOFT,12));
+        footer=ui.text("正在加载…",11,Ui.MUTED);footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0,ui.dp(14),0,ui.dp(14));footer.setVisibility(View.GONE);
+        list.addFooterView(footer,null,false);
         adapter=new Adapter();list.setAdapter(adapter);
-        list.setOnItemClickListener((p,v,i,id)->openEvent(shown.get(i)));
-        list.setOnItemLongClickListener((p,v,i,id)->{confirmDelete(shown.get(i));return true;});
+        list.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<items.size())openEvent(items.get(i));});
+        list.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<items.size())confirmDelete(items.get(i));return true;});
+        list.setOnScrollListener(new AbsListView.OnScrollListener(){
+            public void onScrollStateChanged(AbsListView v,int state){}
+            public void onScroll(AbsListView v,int first,int visible,int count){
+                // count includes the footer; a page is requested when the last real row is near.
+                if(more&&!loading&&first+visible>=items.size())load(false);
+            }
+        });
         android.widget.FrameLayout center=new android.widget.FrameLayout(this);
         center.addView(list,new android.widget.FrameLayout.LayoutParams(-1,-1));
         empty=ui.text("收件箱是空的",13,Ui.MUTED);empty.setGravity(Gravity.CENTER);
-        empty.setOnClickListener(v->load());
+        empty.setOnClickListener(v->{if(items.isEmpty())load(true);});
         center.addView(empty,new android.widget.FrameLayout.LayoutParams(-1,-1));
         root.addView(center,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
-        load();
+        load(true);
     }
 
     private MaterialButton chip(String label,String value){
@@ -103,71 +115,85 @@ public final class InboxActivity extends AppCompatActivity {
         p.rightMargin=ui.dp(8);b.setLayoutParams(p);
         b.setOnClickListener(v->{
             if("unread".equals(value)){unreadOnly=!unreadOnly;}
-            else{source=value;if(!value.equals("all"))unreadOnly=false;}
+            else{source=value;unreadOnly=false;}
+            // A filter change invalidates the page window: drop in-flight work and start over.
+            requestId++;loading=false;
             renderChips(v);
-            applyFilter();
+            load(true);
+            list.setSelection(0);
         });
         return b;
     }
 
-    /** Re-tints every chip; the row is small enough that rebuilding is unnecessary. */
     private void renderChips(View any){
         ViewGroup row=(ViewGroup)any.getParent();
+        String[] values={"all","unread","cron","heartbeat","mail","memory"};
         for(int i=0;i<row.getChildCount();i++){
             MaterialButton b=(MaterialButton)row.getChildAt(i);
-            boolean on=false;
-            if(i==0)on="all".equals(source)&&!unreadOnly;
-            else if(i==1)on=unreadOnly;
-            else{
-                String[] values={"all","unread","cron","heartbeat","mail","memory"};
-                on=values[i].equals(source);
-            }
+            boolean on=i==1?unreadOnly:(i==0?"all".equals(source)&&!unreadOnly:values[i].equals(source)&&!unreadOnly);
             ui.tone(b,on?Ui.TINT:Ui.SURFACE,on?Ui.ACCENT:Ui.MUTED);
             b.setStrokeColor(android.content.res.ColorStateList.valueOf(on?Ui.ACCENT:Ui.LINE));
         }
     }
 
-    private void load(){
+    /** Fetches one page; reset clears the list first (first load and every filter change). */
+    private void load(boolean reset){
         if(c==null){finish();return;}
-        loading=true;summary.setText("正在加载…");
-        c.task(a->Json.object(a.call("GET","/console/inbox/events?limit="+PAGE,null)),r->{
+        if(reset){items.clear();offset=0;more=true;unread=0;total=0;requestId++;loading=false;adapter.notifyDataSetChanged();}
+        if(loading||!more)return;
+        final int id=++requestId;
+        loading=true;
+        if(reset){empty.setVisibility(View.VISIBLE);empty.setText("正在加载…");}
+        updateFooter();
+        String path="/console/inbox/events?limit="+PAGE+"&offset="+offset
+            +("all".equals(source)?"":"&source_type="+source)
+            +(unreadOnly?"&unread_only=true":"");
+        c.task(a->Json.object(a.call("GET",path,null)),r->{
+            if(id!=requestId)return;
             loading=false;
-            all.clear();
             JSONArray events=Json.array(r.opt("events"));
             for(int i=0;i<events.length();i++){
-                JSONObject e=events.optJSONObject(i);if(e!=null)all.add(e);
+                JSONObject e=events.optJSONObject(i);if(e!=null)items.add(e);
             }
-            applyFilter();
+            offset=items.size();
+            total=r.optInt("total",items.size());
+            unread=r.optInt("unread_count",0);
+            more=items.size()<total;
+            applyState();
         },e->{
-            loading=false;
-            summary.setText("加载失败");
-            shown.clear();adapter.notifyDataSetChanged();
-            empty.setVisibility(View.VISIBLE);
-            empty.setText("加载失败 · 点击重试");
+            if(id!=requestId)return;
+            loading=false;updateFooter();
+            if(items.isEmpty()){
+                empty.setVisibility(View.VISIBLE);empty.setText("加载失败 · 点击重试");
+                summary.setText("加载失败");
+            }else{
+                android.widget.Toast.makeText(this,"加载失败 · "+StatusText.friendly(e),android.widget.Toast.LENGTH_SHORT).show();
+            }
         });
     }
 
-    private void applyFilter(){
-        shown.clear();
-        for(JSONObject e:all){
-            if(unreadOnly&&e.optBoolean("read",false))continue;
-            if(!"all".equals(source)&&!source.equals(Json.str(e,"source_type")))continue;
-            shown.add(e);
-        }
-        int unread=0;for(JSONObject e:all)if(!e.optBoolean("read",false))unread++;
-        summary.setText(unread==0?all.size()+" 条 · 全部已读":unread+" 条未读 · 共 "+all.size()+" 条");
+    private void applyState(){
+        if(unreadOnly)summary.setText(unread+" 条未读");
+        else summary.setText(unread>0?unread+" 条未读 · 共 "+total+" 条":total+" 条 · 全部已读");
         markAll.setVisibility(unread>0?View.VISIBLE:View.GONE);
-        adapter.notifyDataSetChanged();
-        boolean blank=shown.isEmpty();
+        boolean blank=items.isEmpty();
         empty.setVisibility(blank?View.VISIBLE:View.GONE);
         if(blank)empty.setText(loading?"正在加载…":"没有符合条件的消息");
+        adapter.notifyDataSetChanged();
+        updateFooter();
+    }
+
+    private void updateFooter(){
+        if(footer==null)return;
+        footer.setVisibility(loading&&!items.isEmpty()?View.VISIBLE:View.GONE);
     }
 
     private void openEvent(JSONObject event){
         if(!event.optBoolean("read",false)){
             Json.put(event,"read",true);
             postRead(Json.arr(Json.str(event,"id")));
-            applyFilter();
+            unread=Math.max(0,unread-1);
+            applyState();
         }
         LinearLayout card=ui.column();
         card.setBackground(ui.shape(Ui.SURFACE,20,0));
@@ -182,7 +208,6 @@ public final class InboxActivity extends AppCompatActivity {
         card.addView(line,lineParams);
         TextView body=ui.text(Json.str(event,"body","（无内容）"),13,Ui.INK);
         body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1f);
-        // Measure first so short messages do not float in a fixed-height sheet.
         int width=Math.max(1,(int)(getResources().getDisplayMetrics().widthPixels*0.9f)-ui.dp(36));
         body.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.AT_MOST),View.MeasureSpec.UNSPECIFIED);
         int height=Math.min(body.getMeasuredHeight(),ui.dp(340));
@@ -219,9 +244,13 @@ public final class InboxActivity extends AppCompatActivity {
 
     private void markEverythingRead(){
         JSONObject payload=new JSONObject();Json.put(payload,"all",true);
+        if(!"all".equals(source)){
+            JSONArray sources=new JSONArray();sources.put(source);Json.put(payload,"source_types",sources);
+        }
         c.task(a->a.call("POST","/console/inbox/read",payload),r->{
-            for(JSONObject e:all)Json.put(e,"read",true);
-            applyFilter();
+            for(JSONObject e:items)Json.put(e,"read",true);
+            unread=0;
+            if(unreadOnly)load(true);else applyState();
         },e->android.widget.Toast.makeText(this,"操作失败 · "+StatusText.friendly(e),android.widget.Toast.LENGTH_SHORT).show());
     }
 
@@ -258,7 +287,9 @@ public final class InboxActivity extends AppCompatActivity {
     private void deleteEvent(JSONObject event){
         String id=Json.str(event,"id");
         c.task(a->a.call("DELETE","/console/inbox/events/"+id,null),r->{
-            all.remove(event);applyFilter();
+            items.remove(event);total=Math.max(0,total-1);more=items.size()<total;
+            if(!event.optBoolean("read",false))unread=Math.max(0,unread-1);
+            applyState();
         },e->android.widget.Toast.makeText(this,"删除失败 · "+StatusText.friendly(e),android.widget.Toast.LENGTH_SHORT).show());
     }
 
@@ -289,12 +320,12 @@ public final class InboxActivity extends AppCompatActivity {
     }
 
     private final class Adapter extends BaseAdapter {
-        @Override public int getCount(){return shown.size();}
-        @Override public Object getItem(int i){return shown.get(i);}
+        @Override public int getCount(){return items.size();}
+        @Override public Object getItem(int i){return items.get(i);}
         @Override public long getItemId(int i){return i;}
         @Override public View getView(int index,View reused,ViewGroup parent){
             LinearLayout row=ui.column();row.setPadding(ui.dp(6),ui.dp(10),ui.dp(6),ui.dp(10));
-            JSONObject e=shown.get(index);
+            JSONObject e=items.get(index);
             LinearLayout head=ui.row();
             View dot=new View(InboxActivity.this);
             dot.setBackground(ui.shape(e.optBoolean("read",false)?Ui.BG:Ui.ACCENT,99,0));
