@@ -62,7 +62,12 @@ android {
             if (System.getenv('QWENPAW_SIGN_STORE')) signingConfig signingConfigs.delivery
         }
         release {
-            minifyEnabled false
+            // R8 + resource shrinking trim the unused AndroidX/Material surface. The app's own
+            // classes are kept by proguard-rules.pro so reflection-free code cannot be renamed
+            // out from under WebView URLs or manifest entry points.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),'proguard-rules.pro'
             if (System.getenv('QWENPAW_SIGN_STORE')) signingConfig signingConfigs.delivery
         }
     }

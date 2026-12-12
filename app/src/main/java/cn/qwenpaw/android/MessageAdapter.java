@@ -2,6 +2,8 @@ package cn.qwenpaw.android;
 
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Spanned;
 import android.text.TextUtils;
 import com.google.android.material.button.MaterialButton;
@@ -35,6 +37,13 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     private boolean following=true;
     /** The prose view the current bind produced, so streaming can reuse exactly that TextView. */
     private TextView proseCreated;
+    /** Debounces the expensive Markdown parse until the stream pauses, not on every delta. */
+    private final Handler streamHandler=new Handler(Looper.getMainLooper());
+    private Runnable pendingStreamParse;
+    /** Projecting the full transcript is O(n); reuse it when revision/running/expanded are unchanged. */
+    private int projectionRevision=-1,projectionExpanded=0;
+    private boolean projectionRunning;
+    private List<Transcript.Row> projectionCache;
     private static final Pattern MERMAID=Pattern.compile("(?m)^\\s*```mermaid[^\\n]*\\n([\\s\\S]*?)^\\s*```\\s*$");
     public MessageAdapter(MainActivity activity,ChatController controller) {
         this.activity=activity;c=controller;
@@ -45,7 +54,14 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     @Override public void onAttachedToRecyclerView(RecyclerView view){attached=view;}
     @Override public void onDetachedFromRecyclerView(RecyclerView view){if(attached==view)attached=null;}
     public void update(List<Transcript.Row> source) {
-        List<Transcript.Row> all=ProcessGroups.project(source,c.running,c.expanded);
+        int revision=c.transcript.revision(),expandedHash=c.expanded.hashCode();
+        List<Transcript.Row> all;
+        if(projectionCache!=null&&revision==projectionRevision&&expandedHash==projectionExpanded&&c.running==projectionRunning){
+            all=new ArrayList<>(projectionCache);
+        }else{
+            all=ProcessGroups.project(source,c.running,c.expanded);
+            projectionCache=new ArrayList<>(all);projectionRevision=revision;projectionExpanded=expandedHash;projectionRunning=c.running;
+        }
         all.add(new Transcript.Row("list:tail","tail","system"));
         String scope=c.chat==null?"":Json.str(c.chat,"id");
         if(scope.equals(windowScope)){
@@ -108,6 +124,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             &&a.outputPhase.equals(b.outputPhase)&&a.mediaType.equals(b.mediaType);
     }
     public List<Transcript.Row> rows(){return rows;}
+    /** Drops parsed spans when the process is under memory pressure; they rebuild on demand. */
+    void trimMemory(){parsedMarkdown.clear();projectionCache=null;}
     List<Transcript.Row> allRows(){return allRows;}
     /** Brings a hidden row back into the window; caller re-runs update() to rebind. */
     boolean revealMessageId(String messageId){
@@ -270,7 +288,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             TextView title=ui.text(r.title,13,r.failed?Ui.DANGER:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
             pill.addView(ui.icon(open?"chevron":"right",Ui.MUTED,16));
             pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+(open?"，点击收起":"，点击展开"));
-            pill.setOnClickListener(v->{c.pauseFollow();c.expanded.put(r.id,!open);update(c.transcript.rows());activity.followChanged();});
+            pill.setOnClickListener(v->{c.pauseFollow();c.setExpanded(r.id,!open);update(c.transcript.rows());activity.followChanged();});
             h.box.addView(pill,new LinearLayout.LayoutParams(-2,activity.dp(38)));return;
         }
 
@@ -324,8 +342,27 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** Swaps only the prose inside a bound live row. */
     private void patchStream(Holder h,Transcript.Row r){
         h.streamSource=r.text;
-        Spanned parsed=(h.streamFlat?streamMarkdown:markdown).toMarkdown(r.text);
-        markdown.setParsedMarkdown(h.streamText,parsed);
+        // A token arrives much faster than a person can read. Re-parsing the whole Markdown
+        // document on every tick is O(n) per delta and reflows every span; keep the live view as
+        // plain text and only format it once the text has been quiet for a moment. Completion
+        // rebinds the row through the normal (full) Markdown path.
+        h.streamText.setText(r.text);
+        scheduleStreamParse(h,r);
+    }
+    private void scheduleStreamParse(Holder h,Transcript.Row r){
+        if(pendingStreamParse!=null)streamHandler.removeCallbacks(pendingStreamParse);
+        final String id=r.id,source=r.text;
+        pendingStreamParse=()->{
+            pendingStreamParse=null;
+            if(attached==null||h.streamText==null)return;
+            int position=h.getBindingAdapterPosition();
+            if(position==RecyclerView.NO_POSITION||position>=rows.size())return;
+            Transcript.Row current=rows.get(position);
+            if(!current.id.equals(id)||!current.text.equals(source)||!h.streamId.equals(id))return;
+            Spanned parsed=(h.streamFlat?streamMarkdown:markdown).toMarkdown(source);
+            markdown.setParsedMarkdown(h.streamText,parsed);
+        };
+        streamHandler.postDelayed(pendingStreamParse,260);
     }
     /**
      * Patches the bound view for {@code position} instead of rebinding it. Streaming used to go
@@ -432,7 +469,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             LinearLayout body=ui.column();body.setBackground(ui.shape(Ui.SOFT,14,0));
             body.setPadding(activity.dp(10),activity.dp(8),activity.dp(10),activity.dp(10));h.box.addView(body);
             body.addView(mediaHeader(r,open,()->{
-                c.pauseFollow();c.expanded.put(r.id,!open);
+                c.pauseFollow();c.setExpanded(r.id,!open);
                 if(h.getBindingAdapterPosition()!=RecyclerView.NO_POSITION)notifyItemChanged(h.getBindingAdapterPosition());
                 activity.followChanged();
             }));
@@ -458,7 +495,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(expandable)header.addView(ui.icon(open?"chevron":"right",Ui.MUTED,15));
         header.setContentDescription((expandable?(open?"收起":"展开"):"")+processLabel(r));
         if(expandable)header.setOnClickListener(v->{
-            c.pauseFollow();c.expanded.put(r.id,!open);
+            c.pauseFollow();c.setExpanded(r.id,!open);
             if(h.getBindingAdapterPosition()!=RecyclerView.NO_POSITION)notifyItemChanged(h.getBindingAdapterPosition());
             activity.followChanged();
         });

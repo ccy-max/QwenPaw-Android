@@ -5,6 +5,7 @@ import java.time.*;
 import java.util.*;
 
 final class ChatHistory {
+    private static final java.time.format.DateTimeFormatter CLOCK=java.time.format.DateTimeFormatter.ofPattern("HH:mm");
     static JSONObject newConsoleChat(String sessionId) {
         // The server upgrades this explicit placeholder on the first textual turn, then generates a title.
         return Json.obj("name","New Chat","session_id",sessionId,"user_id","default","channel","console",
@@ -51,9 +52,11 @@ final class ChatHistory {
     }
     static List<JSONObject> sorted(JSONArray source) {
         List<JSONObject> result=new ArrayList<>();
-        for(int i=0;i<source.length();i++)if(source.optJSONObject(i)!=null)result.add(source.optJSONObject(i));
+        Map<JSONObject,Long> times=new IdentityHashMap<>();
+        for(int i=0;i<source.length();i++){JSONObject chat=source.optJSONObject(i);if(chat!=null){result.add(chat);times.put(chat,time(chat));}}
+        // Parsing every ISO timestamp inside the comparator made sorting O(n log n) parses.
         result.sort(Comparator.<JSONObject,Boolean>comparing(x->x.optBoolean("pinned")).reversed()
-                .thenComparing(Comparator.comparingLong(ChatHistory::time).reversed()));
+                .thenComparing(Comparator.comparingLong((JSONObject x)->times.getOrDefault(x,Long.MIN_VALUE)).reversed()));
         return result;
     }
     private static long time(JSONObject chat) {
@@ -214,7 +217,7 @@ final class ChatHistory {
         }
         if(at==null) return iso;
         java.time.ZonedDateTime now=java.time.ZonedDateTime.now();
-        String clock=at.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+        String clock=at.format(CLOCK);
         if(at.toLocalDate().equals(now.toLocalDate())) return "今天 "+clock;
         if(at.toLocalDate().equals(now.toLocalDate().plusDays(1))) return "明天 "+clock;
         if(at.getYear()==now.getYear()) return at.getMonthValue()+"月"+at.getDayOfMonth()+"日 "+clock;
@@ -227,9 +230,8 @@ final class ChatHistory {
         long minutes=Math.max(0,java.time.Duration.between(at,now).toMinutes());
         if(minutes<1)return "刚刚";
         if(minutes<60)return minutes+" 分钟前";
-        java.time.format.DateTimeFormatter clock=java.time.format.DateTimeFormatter.ofPattern("HH:mm");
-        if(at.toLocalDate().equals(now.toLocalDate()))return at.format(clock);
-        if(at.toLocalDate().equals(now.toLocalDate().minusDays(1)))return "昨天 "+at.format(clock);
+        if(at.toLocalDate().equals(now.toLocalDate()))return at.format(CLOCK);
+        if(at.toLocalDate().equals(now.toLocalDate().minusDays(1)))return "昨天 "+at.format(CLOCK);
         if(at.getYear()==now.getYear())return (at.getMonthValue())+"月"+(at.getDayOfMonth())+"日";
         return at.getYear()+"年"+(at.getMonthValue())+"月"+(at.getDayOfMonth())+"日";
     }

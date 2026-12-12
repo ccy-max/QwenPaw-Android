@@ -71,18 +71,21 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private Runnable panelRefresh;
     private BottomSheetDialog activePanel;
     /** Tool-produced images, keyed by preview URL, so scrolling never re-downloads them. */
-    private final Map<String,Bitmap> imageCache=new java.util.LinkedHashMap<>(16,0.75f,true){
-        @Override protected boolean removeEldestEntry(Map.Entry<String,Bitmap> eldest){
-            if(size()>24){Bitmap old=eldest.getValue();if(old!=null&&!old.isRecycled())old.recycle();return true;}
-            return false;
-        }
-    };
+    private final java.util.LinkedHashMap<String,Bitmap> imageCache=new java.util.LinkedHashMap<>(16,0.75f,true);
+    /** Byte budget, not a picture count: one 1600px photo can be ~10 MB. */
+    private static final long IMAGE_CACHE_BUDGET=36L*1024*1024;
+    private long imageCacheBytes;
+    /** Shared pool + one in-flight decode per URL; a thread per image used to stampede on scroll. */
+    private final java.util.concurrent.ExecutorService imagePool=java.util.concurrent.Executors.newFixedThreadPool(3);
+    private final Map<String,List<Consumer<Bitmap>>> imageWaiters=new HashMap<>();
     private android.widget.PopupWindow activePopup;
     private long panelScope;
     private String screen="",approvalSignature="",attachmentSignature="";
     /** Orientation the chat layout was built for, so config changes only rebuild on real rotation. */
     private int builtOrientation=0;
     private DrawerLayout drawer;
+    private FrameLayout contentHost;
+    private String drawerSignature="";
     private LinearLayout drawerPanel;
     private boolean syncing=false;
     private String downloadUrl="",downloadName="";
@@ -92,11 +95,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private boolean tailScrollQueued,rowsPending;
     private long lastChatPaint;
     private boolean userScrolling;
+    private long lastFollowDetailAt=0;
     private final Map<String,Long> lastNavigation=new HashMap<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Parcelable listState;
     private ListView homeList;
     private HomeAdapter homeAdapter;
+    /** The home screen is kept alive across chat visits: its adapter, scroll and search survive. */
+    private LinearLayout homePage;
+    private String homePageAccount="";
     private EditText homeSearch;
     private View homeEmpty;
     private TextView emptyHeadline, emptyIntro;
@@ -106,12 +113,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private TextView statusText,statusRetry;
     private ImageView statusIcon;
     private String homeSignature="";
+    private String statusSignature="";
+    private String usageSignature="";
+    private Ui.UsageBadge usageDrawable;
     private int homeScrollIndex=-1,homeScrollTop=0;
     private String homeScrollAnchor=null;
     private boolean homeScrollPending=false;
     private View inboxDot;
     private boolean homeError=false;
     private String homeMessage="";
+    private long homeRefreshedAt=0,homeGroupsRefreshedAt=0;
     private final MessageActions.Registry messageActions=new MessageActions.Registry();
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);design=new Ui(this);updater=new AppUpdater(this);
@@ -194,28 +205,46 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void label(LinearLayout parent,String label){TextView t=text(label,11,MUTED);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(2),dp(10),0,dp(6));parent.addView(t,p);}
     private void setRoot(LinearLayout content){
         root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
-        drawer=new DrawerLayout(this);drawer.setScrimColor(0x66000000);
-        drawer.addView(root,new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
-        
-        drawerPanel=sidePanel();
-        DrawerLayout.LayoutParams panelParams=new DrawerLayout.LayoutParams(dp(304),ViewGroup.LayoutParams.MATCH_PARENT);panelParams.gravity=GravityCompat.START;
-        drawer.addView(drawerPanel,panelParams);
-        drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
-        setContentView(drawer);
-        // Screens swap in place inside one Activity. Reuse the platform's own activity open/close
-        // animations (96dp slide over 450ms) so this matches pushing a real Activity like 收件箱.
+        // The drawer and its navigation panel are part of the Activity, not of each screen. They
+        // used to be recreated (and the whole content view replaced) on every home/chat switch.
+        if(drawer==null){
+            drawer=new DrawerLayout(this);drawer.setScrimColor(0x66000000);
+            contentHost=new FrameLayout(this);
+            drawer.addView(contentHost,new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+            drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+            setContentView(drawer);
+            contentHost.setOnApplyWindowInsetsListener((v,insets)->{
+                v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;
+            });contentHost.requestApplyInsets();
+        }else{
+            contentHost.removeAllViews();
+        }
+        contentHost.addView(root,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        String sideSignature=c.accountLabel()+"|"+c.loggedIn+"|"+updater.version();
+        if(drawerPanel==null||!sideSignature.equals(drawerSignature)){
+            if(drawerPanel!=null)drawer.removeView(drawerPanel);
+            drawerPanel=sidePanel();
+            DrawerLayout.LayoutParams panelParams=new DrawerLayout.LayoutParams(dp(304),ViewGroup.LayoutParams.MATCH_PARENT);panelParams.gravity=GravityCompat.START;
+            drawer.addView(drawerPanel,panelParams);
+            drawerPanel.setOnApplyWindowInsetsListener((v,insets)->{
+                v.setPadding(dp(16),dp(16)+insets.getSystemWindowInsetTop(),dp(16),dp(16));return insets;
+            });drawerPanel.requestApplyInsets();
+            drawerSignature=sideSignature;
+        }
+        // Screens swap in place inside one Activity. Animate only the content host; the old
+        // startAnimation(drawer) repainted the drawer, its scrim and the whole list underneath.
         if(nextTransition!=0){
             int direction=nextTransition;nextTransition=0;
-            drawer.startAnimation(android.view.animation.AnimationUtils.loadAnimation(
-                this,direction>0?R.anim.page_in:R.anim.page_close_in));
+            // Property animation on one hardware layer; the old View Animation re-rendered the
+            // entire drawer hierarchy for 450 ms on every screen swap.
+            contentHost.animate().cancel();
+            contentHost.setLayerType(View.LAYER_TYPE_HARDWARE,null);
+            contentHost.setTranslationX(dp(18)*(direction>0?1:-1));
+            contentHost.setAlpha(0.72f);
+            contentHost.animate().translationX(0f).alpha(1f).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                .withEndAction(()->contentHost.setLayerType(View.LAYER_TYPE_NONE,null)).start();
         }
-        root.setOnApplyWindowInsetsListener((v,insets)->{
-            int left=insets.getSystemWindowInsetLeft(),right=insets.getSystemWindowInsetRight();
-            v.setPadding(dp(16)+left,insets.getSystemWindowInsetTop(),dp(16)+right,dp(8)+insets.getSystemWindowInsetBottom());return insets;
-        });root.requestApplyInsets();
-        drawerPanel.setOnApplyWindowInsetsListener((v,insets)->{
-            v.setPadding(dp(16),dp(16)+insets.getSystemWindowInsetTop(),dp(16),dp(16));return insets;
-        });drawerPanel.requestApplyInsets();
     }
     private LinearLayout sidePanel(){
         LinearLayout panel=column();panel.setBackgroundColor(Ui.SURFACE);
@@ -447,7 +476,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The home list is rebuilt from scratch on the way back, so remember where the user was
         // before tearing it down; showHome() re-applies it once rows exist again.
         if("home".equals(screen))captureHomeScroll();
-        screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
+        screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
         titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->{if(c.chat==null)showHome();else chatActions(c.chat);});
@@ -559,7 +588,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         modelButton=design.modeChip(currentModelLabel(),"chevron",v->thinking());modelButton.setContentDescription("思考强度与模型");modeRow.addView(modelButton,new LinearLayout.LayoutParams(-2,dp(48)));design.gapRow(modeRow,6);
         levelButton=design.modeChip("自动","shield",v->approvalModes());modeRow.addView(levelButton,new LinearLayout.LayoutParams(-2,dp(48)));
         modes.addView(modeScroll,new LinearLayout.LayoutParams(0,dp(48),1));
-        usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));
+        usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));usageSignature="";usageDrawable=null;
         LinearLayout badgeTap=row();badgeTap.setPadding(dp(7),0,dp(7),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(24),dp(24)));
         badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
@@ -609,12 +638,23 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(topFade.getVisibility()!=want)topFade.setVisibility(want);
     }
     private void showHome(){
-        screen="home";lastRowsKey=0;appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeError=false;homeMessage="";
+        screen="home";lastRowsKey=0;appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
-        tailScrollQueued=false;list=null;adapter=null;empty=null;homeRefresh=null;homeRowsKey="";
+        tailScrollQueued=false;list=null;adapter=null;empty=null;
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
+        // Reattach the existing home tree instead of rebuilding 48 rows, the search box and the
+        // pills; adapter, scroll position and query survive a trip into a conversation.
+        if(homePage!=null&&homePageAccount.equals(c.accountId)){
+            setRoot(homePage);if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+            updateHomeHeader();updateStatus();refreshInboxUnread();renderHomeRows();
+            long now=android.os.SystemClock.uptimeMillis();
+            if(c.agents.length()>0&&now-homeRefreshedAt>5000){homeRefreshedAt=now;loadHomeChats();}
+            if(now-homeGroupsRefreshedAt>5000){homeGroupsRefreshedAt=now;c.refreshChatGroups();}
+            return;
+        }
+        homeSignature="";homeRowsKey="";
         LinearLayout page=column();setRoot(page);
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
@@ -697,8 +737,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         renderHomeRows();
         // A cold start has no agent list yet: start() loads the catalog and chats. Asking here too
         // would race it, wiping the list and firing a second identical request.
-        if(c.agents.length()>0)loadHomeChats();
-        c.refreshChatGroups();
+        // Returning from a chat within a few seconds is usually a no-op; the cached list is
+        // already on screen and a second request only adds work after the transition.
+        long now=android.os.SystemClock.uptimeMillis();
+        if(c.agents.length()>0&&now-homeRefreshedAt>5000){homeRefreshedAt=now;loadHomeChats();}
+        if(now-homeGroupsRefreshedAt>5000){homeGroupsRefreshedAt=now;c.refreshChatGroups();}
+        homePage=page;homePageAccount=c.accountId;
     }
     private View homeEmptyView(){
         LinearLayout box=column();box.setGravity(Gravity.CENTER);box.setPadding(dp(16),dp(16),dp(16),dp(16));
@@ -758,7 +802,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         nextTransition=1;c.newChat();showChat();
     }
     private void addStatusBanner(LinearLayout parent){
-        statusBanner=row();statusBanner.setPadding(dp(10),dp(8),dp(10),dp(8));statusBanner.setBackground(design.shape(Ui.SOFT,12,0));statusBanner.setVisibility(View.GONE);
+        statusSignature="";statusBanner=row();statusBanner.setPadding(dp(10),dp(8),dp(10),dp(8));statusBanner.setBackground(design.shape(Ui.SOFT,12,0));statusBanner.setVisibility(View.GONE);
         statusIcon=design.icon("clock",MUTED,16);statusBanner.addView(statusIcon);
         statusText=text("",11,MUTED);statusText.setMaxLines(3);LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(0,-2,1);textParams.leftMargin=dp(8);statusBanner.addView(statusText,textParams);
         statusRetry=text("重试",11,Ui.DANGER);statusRetry.setPadding(dp(10),dp(6),dp(2),dp(6));statusRetry.setClickable(true);statusRetry.setOnClickListener(v->retryConnection());statusBanner.addView(statusRetry);
@@ -785,10 +829,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 ||value.startsWith("连接中断")||value.startsWith("网络中断")||value.startsWith("登录已过期")||c.uploads>0;
             visible=error||important;
         }
+        // changed() runs on every stream tick; most of these values did not move.
+        int statusLevel=StatusText.level(value,error,c.uploads);
+        String statusKey=value+"|"+error+"|"+statusLevel+"|"+c.uploads;
+        if(statusKey.equals(statusSignature))return;
+        statusSignature=statusKey;
         statusText.setText(value);
         // Three semantic levels, so a dropped connection no longer looks like a routine "正在加载…":
         // failure = red, link trouble = amber (with retry), progress = accent, idle info = muted.
-        int level=StatusText.level(value,error,c.uploads);
+        int level=statusLevel;
         boolean link=level==StatusText.LEVEL_LINK;
         int tone=level==StatusText.LEVEL_ERROR?Ui.DANGER:link?Ui.WARNING
             :level==StatusText.LEVEL_PROGRESS?Ui.ACCENT:Ui.MUTED;
@@ -877,30 +926,42 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(entry.isHint()){TextView empty=text(entry.hint,11,MUTED);empty.setPadding(dp(30),dp(2),dp(4),dp(10));return empty;}
             JSONObject chat=entry.chat;boolean running=Json.str(chat,"status").equals("running");
             boolean current=c.chat!=null&&Json.str(c.chat,"id").equals(Json.str(chat,"id"));
-            LinearLayout item=row();int vpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);item.setPadding(dp(4),vpad,dp(4),vpad);item.setBackground(design.ripple(BG,12));
-            LinearLayout words=column();LinearLayout first=row();
-            TextView name=design.heading(Json.str(chat,"name","New Chat"),14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-            if(chat.optBoolean("pinned")){
-                // A 12dp outline pin was too faint next to 14sp text; give it a soft blue chip
-                // so the pinned state reads at a glance without shouting.
-                LinearLayout pinChip=column();pinChip.setBackground(design.shape(Ui.TINT,9,0));
-                pinChip.setPadding(dp(3),dp(3),dp(3),dp(3));
+            // Scrolling a 48-row list used to allocate a whole view tree per pixel-row. Recycle
+            // the row and only swap the text/visibility that actually changed.
+            HomeHolder h=convert instanceof LinearLayout && convert.getTag() instanceof HomeHolder
+                ?(HomeHolder)convert.getTag():null;
+            if(h==null){
+                LinearLayout item=row();int vpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);
+                item.setPadding(dp(4),vpad,dp(4),vpad);item.setBackground(design.ripple(BG,12));
+                LinearLayout words=column();LinearLayout first=row();
+                TextView name=design.heading("",14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+                LinearLayout pinChip=column();pinChip.setBackground(design.shape(Ui.TINT,9,0));pinChip.setPadding(dp(3),dp(3),dp(3),dp(3));
                 pinChip.addView(design.icon("pin",Ui.ACCENT,14));
-                LinearLayout.LayoutParams pinParams=new LinearLayout.LayoutParams(dp(22),dp(22));
-                pinParams.leftMargin=dp(6);pinChip.setLayoutParams(pinParams);
-                pinChip.setContentDescription("已置顶");first.addView(pinChip);
+                LinearLayout.LayoutParams pinParams=new LinearLayout.LayoutParams(dp(22),dp(22));pinParams.leftMargin=dp(6);first.addView(pinChip,pinParams);
+                View dot=new View(MainActivity.this);dot.setBackground(design.shape(ACCENT,4,0));LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.leftMargin=dp(8);first.addView(dot,dotParams);
+                words.addView(first);design.gap(words,4);
+                TextView detail=text("",11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
+                item.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+                MaterialButton manage=design.iconButton("管理对话","more",v->{});manage.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));item.addView(manage);
+                h=new HomeHolder(item,name,pinChip,dot,detail,manage);item.setTag(h);
             }
-            if(running){View dot=new View(MainActivity.this);dot.setBackground(design.shape(ACCENT,4,0));LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.leftMargin=dp(8);first.addView(dot,dotParams);}
-            words.addView(first);design.gap(words,4);
-            TextView detail=text(ChatHistory.displayTime(chat)+(running?" · 运行中":""),11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
-            item.addView(words,new LinearLayout.LayoutParams(0,-2,1));
-            // The accented row background already marks the current chat; no check mark needed.
-            MaterialButton manage=design.iconButton("管理对话","more",v->chatActions(chat));manage.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));item.addView(manage);
-            item.setOnClickListener(v->openChat(chat));
-            item.setOnLongClickListener(v->{chatActions(chat);return true;});
-            item.setClickable(true);item.setFocusable(true);
-            item.setContentDescription(Json.str(chat,"name","New Chat")+(running?"，运行中":"")+(current?"，当前对话":"")+"，长按管理");
-            return item;
+            h.name.setText(Json.str(chat,"name","New Chat"));
+            h.pin.setVisibility(chat.optBoolean("pinned")?View.VISIBLE:View.GONE);
+            h.pin.setContentDescription("已置顶");
+            h.dot.setVisibility(running?View.VISIBLE:View.GONE);
+            h.detail.setText(ChatHistory.displayTime(chat)+(running?" · 运行中":""));
+            h.item.setOnClickListener(v->openChat(chat));
+            h.item.setOnLongClickListener(v->{chatActions(chat);return true;});
+            h.manage.setOnClickListener(v->chatActions(chat));
+            h.item.setClickable(true);h.item.setFocusable(true);
+            h.item.setContentDescription(Json.str(chat,"name","New Chat")+(running?"，运行中":"")+(current?"，当前对话":"")+"，长按管理");
+            return h.item;
+        }
+    }
+    private static final class HomeHolder {
+        final LinearLayout item;final TextView name,detail;final View pin,dot;final MaterialButton manage;
+        HomeHolder(LinearLayout item,TextView name,View pin,View dot,TextView detail,MaterialButton manage){
+            this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.manage=manage;
         }
     }
     private View welcome(){
@@ -936,15 +997,17 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(!c.loggedIn){showLogin(c.accountId);return;}
         if(screen.equals("home")){updateHomeHeader();updateStatus();renderHomeRows();return;}
         if(!screen.equals("chat"))return;
-        title.setText(c.chat==null?"QwenPaw":Json.str(c.chat,"name","新对话"));titleBox.setContentDescription(title.getText()+"，点击打开对话操作");
-        updateStatus();modelButton.setText(currentModelLabel());
+        String header=c.chat==null?"QwenPaw":Json.str(c.chat,"name","新对话");
+        if(!title.getText().toString().equals(header)){title.setText(header);titleBox.setContentDescription(header+"，点击打开对话操作");}
+        updateStatus();String modelLabel=currentModelLabel();if(!modelButton.getText().toString().equals(modelLabel))modelButton.setText(modelLabel);
         boolean modelLocked=c.running||c.busy||c.thinkingLoading;modelButton.setEnabled(!modelLocked);
         // The chip icon mirrors the active Loop mode, matching what the Loop panel shows.
-        loopButton.setText(loopShortName(c.selectedLoop));loopButton.setContentDescription("Loop · "+loopName(c.selectedLoop));
-        loopButton.setIcon(new Ui.Glyph(loopGlyph(c.selectedLoop),INK));
-        int levelTint=levelAccent(c.approvalLevel);
-        levelButton.setText(levelShort(c.approvalLevel));levelButton.setContentDescription("审批模式 · "+levelName(c.approvalLevel));
-        design.tone((MaterialButton)levelButton,Ui.SOFT,INK);((MaterialButton)levelButton).setIcon(new Ui.Glyph(levelGlyph(c.approvalLevel),levelTint));
+        String loopLabel=loopShortName(c.selectedLoop);
+        if(!loopButton.getText().toString().equals(loopLabel)){loopButton.setText(loopLabel);loopButton.setIcon(new Ui.Glyph(loopGlyph(c.selectedLoop),INK));}
+        loopButton.setContentDescription("Loop · "+loopName(c.selectedLoop));
+        int levelTint=levelAccent(c.approvalLevel);String levelLabel=levelShort(c.approvalLevel);
+        if(!levelButton.getText().toString().equals(levelLabel)){levelButton.setText(levelLabel);design.tone((MaterialButton)levelButton,Ui.SOFT,INK);((MaterialButton)levelButton).setIcon(new Ui.Glyph(levelGlyph(c.approvalLevel),levelTint));}
+        levelButton.setContentDescription("审批模式 · "+levelName(c.approvalLevel));
         updateUsage();updateSend();
         if(!input.getText().toString().equals(c.draft)){syncing=true;input.setText(c.draft);input.setSelection(input.length());syncing=false;}
         updateSlashPanel(input.getText().toString());
@@ -995,7 +1058,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // onScrolled fires for every pixel; rewriting visibility each time forced a full relayout of
         // the list container, and that pause was visible while the floating button appeared.
         if(followShown!=show){followShown=show;followHolder.setVisibility(show?View.VISIBLE:View.GONE);}
-        if(c.autoFollow&&adapter!=null)adapter.followProcessDetails(list);
+        long now=android.os.SystemClock.uptimeMillis();
+        if(c.autoFollow&&adapter!=null&&now-lastFollowDetailAt>80){lastFollowDetailAt=now;adapter.followProcessDetails(list);}
     }
     /**
      * Reveals one more page when the user reaches the very top. RecyclerView is anchored to the
@@ -1610,7 +1674,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // context estimate was absent, so the same session showed a ring on PC and a dash on mobile.
         double cache=snapshot!=null&&snapshot.hasCache()?snapshot.cachePercent():Double.NaN;
         boolean cacheKnown=Double.isFinite(cache);
-        usageBadge.setImageDrawable(new Ui.UsageBadge(known?value:0,cacheKnown?(int)Math.round(cache):0,cacheKnown));
+        String signature=known+"|"+Math.round(value*10)+"|"+cacheKnown+"|"+(cacheKnown?Math.round(cache):-1);
+        if(signature.equals(usageSignature))return;usageSignature=signature;
+        int percent=cacheKnown?(int)Math.round(cache):0;
+        // Reuse one drawable: a fresh one allocated a Paint, RectF and FontMetrics on every emit.
+        if(usageDrawable==null){usageDrawable=new Ui.UsageBadge(known?value:0,percent,cacheKnown);usageBadge.setImageDrawable(usageDrawable);}
+        else usageDrawable.set(known?value:0,percent,cacheKnown);
         usageBadge.setContentDescription((known?"上下文用量 "+UsageSnapshot.ratio(value):"上下文用量未知")+(cacheKnown?"，缓存命中率 "+UsageSnapshot.ratio(cache):"，缓存命中率未知"));
     }
     private void contextUsage(){
@@ -1977,8 +2046,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // Inline data URIs are already the picture; fileUrl() would ship them to the preview
         // endpoint as a path and the request died with "Connection reset".
         String url=path!=null&&path.startsWith("data:")?path:api.fileUrl(path);
+        target.setTag(url);
         cacheImage(scope,url,bitmap->{
-            if(scope!=c.scope()||isFinishing()||isDestroyed()){return;}
+            if(scope!=c.scope()||isFinishing()||isDestroyed())return;
+            // The holder may have been recycled onto another row while this decode ran.
+            if(!url.equals(target.getTag()))return;
             target.setImageBitmap(bitmap);
         });
     }
@@ -2016,8 +2088,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void cacheImage(long scope,String url,Consumer<Bitmap> ready){
         Bitmap cached=imageCache.get(url);
         if(cached!=null&&!cached.isRecycled()){ready.accept(cached);return;}
-        new Thread(()->{
-            if(scope!=c.scope())return;
+        List<Consumer<Bitmap>> waiting;
+        synchronized(imageWaiters){
+            List<Consumer<Bitmap>> existing=imageWaiters.get(url);
+            if(existing!=null){existing.add(ready);return;}
+            waiting=new ArrayList<>();waiting.add(ready);imageWaiters.put(url,waiting);
+        }
+        imagePool.execute(()->{
+            if(scope!=c.scope()){synchronized(imageWaiters){imageWaiters.remove(url);}return;}
             File file=null;
             try{
                 File dir=new File(getCacheDir(),"tools");if(!dir.exists()&&!dir.mkdirs())throw new IOException("无法创建图片缓存");
@@ -2034,20 +2112,46 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
                 if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("无法识别图片");
                 BitmapFactory.Options options=new BitmapFactory.Options();
-                // inSampleSize defaults to 0, not 1: dividing by it throws ArithmeticException.
                 options.inSampleSize=1;
                 while(bounds.outWidth/options.inSampleSize>1600||bounds.outHeight/options.inSampleSize>1600)options.inSampleSize*=2;
                 Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);
                 if(bitmap==null)throw new IOException("无法打开图片");
-                imageCache.put(url,bitmap);
-                c.main.post(()->ready.accept(bitmap));
+                final Bitmap decoded=bitmap;
+                c.main.post(()->{
+                    if(scope!=c.scope()){synchronized(imageWaiters){imageWaiters.remove(url);}return;}
+                    rememberImage(url,decoded);
+                    List<Consumer<Bitmap>> callbacks;
+                    synchronized(imageWaiters){callbacks=imageWaiters.remove(url);}
+                    if(callbacks!=null)for(Consumer<Bitmap> callback:callbacks)callback.accept(decoded);
+                });
             }catch(Exception e){
-                // Keep the URL out of the log only when it is an inline data URI (it is megabytes of base64).
                 String logged=url.startsWith("data:")?"<inline image>":url;
                 android.util.Log.w("qwenpaw-image","load failed for "+logged,e);
-                c.main.post(()->{if(scope==c.scope())notice("图片加载失败："+e.getMessage());});
+                c.main.post(()->{
+                    synchronized(imageWaiters){imageWaiters.remove(url);}
+                    if(scope==c.scope())notice("图片加载失败："+e.getMessage());
+                });
             }finally{if(file!=null)file.delete();}
-        },"tool-image").start();
+        });
+    }
+    /** Adds a decoded bitmap and evicts by bytes, without recycling a picture still on screen. */
+    private void rememberImage(String url,Bitmap bitmap){
+        Bitmap previous=imageCache.put(url,bitmap);
+        if(previous!=null)imageCacheBytes-=previous.getByteCount();
+        imageCacheBytes+=bitmap.getByteCount();
+        Iterator<Map.Entry<String,Bitmap>> it=imageCache.entrySet().iterator();
+        while(imageCacheBytes>IMAGE_CACHE_BUDGET&&it.hasNext()){
+            Map.Entry<String,Bitmap> eldest=it.next();
+            if(eldest.getKey().equals(url))continue;
+            imageCacheBytes-=eldest.getValue().getByteCount();it.remove();
+        }
+    }
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(level>=TRIM_MEMORY_RUNNING_LOW){
+            imageCache.clear();imageCacheBytes=0;
+            if(adapter!=null)adapter.trimMemory();
+        }
     }
     private void openLargeText(String url,String name,long scope,ApiClient api){
         notice("正在下载："+name);
@@ -2058,43 +2162,64 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }catch(Exception e){if(file!=null)file.delete();c.main.post(()->{if(scope==c.scope())c.failure(e);});}},"large-text-open").start();
     }
     private void showTextPreview(File file,String name){
-        try{
-            byte[] bytes=new byte[(int)file.length()];try(InputStream in=new FileInputStream(file)){
-                int offset=0,n;while(offset<bytes.length&&(n=in.read(bytes,offset,bytes.length-offset))!=-1)offset+=n;
-                if(offset!=bytes.length)throw new IOException("文本读取不完整");
-            }
-            String body=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);file.delete();
-            boolean isMarkdown=AttachmentPreview.markdown(name);
-            io.noties.markwon.Markwon previewMarkdown=isMarkdown?ChatMarkdown.create(this):null;
-            // Parse the entire Markdown document before paging, preserving fences and references.
-            CharSequence display=isMarkdown?previewMarkdown.toMarkdown(body):AttachmentPreview.formatText(name,body);
-            final int pageSize=32768;int pages=Math.max(1,(display.length()+pageSize-1)/pageSize);final int[] page={0};
-            LinearLayout box=column();box.setPadding(dp(16),0,dp(16),0);
-            TextView filename=text(name,13,MUTED);box.addView(filename);
-            TextView count=text("",12,MUTED);box.addView(count);
-            ScrollView scroll=new ScrollView(this);TextView content=text("",isMarkdown?15:13,INK);if(!isMarkdown)content.setTypeface(Typeface.MONOSPACE);content.setTextIsSelectable(true);content.setLinkTextColor(Ui.ACCENT);content.setLineSpacing(dp(4),1);scroll.addView(content);
-            box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(400)));
-            LinearLayout controls=row();MaterialButton previous=design.button("上一页",null,false,v->{}),next=design.button("下一页",null,false,v->{});controls.addView(previous);controls.addView(next);box.addView(controls);
-            controls.setVisibility(pages>1?View.VISIBLE:View.GONE);count.setVisibility(pages>1?View.VISIBLE:View.GONE);
-            Runnable render=()->{int start=page[0]*pageSize;CharSequence slice=display.subSequence(start,Math.min(display.length(),start+pageSize));if(isMarkdown)previewMarkdown.setParsedMarkdown(content,new android.text.SpannedString(slice));else content.setText(slice);count.setText("第 "+(page[0]+1)+" / "+pages+" 页");previous.setEnabled(page[0]>0);next.setEnabled(page[0]<pages-1);scroll.scrollTo(0,0);};
-            previous.setOnClickListener(v->{page[0]--;render.run();});next.setOnClickListener(v->{page[0]++;render.run();});render.run();
-            new MaterialAlertDialogBuilder(this).setTitle("预览").setView(box).setPositiveButton("关闭",null).show();
-        }catch(Exception e){file.delete();c.failure(e);}
+        // Reading and parsing a multi-megabyte document on the main thread froze the transition
+        // before the dialog even appeared. Do both on IO, then only build views here.
+        new Thread(()->{
+            try{
+                byte[] bytes=new byte[(int)file.length()];try(InputStream in=new FileInputStream(file)){
+                    int offset=0,n;while(offset<bytes.length&&(n=in.read(bytes,offset,bytes.length-offset))!=-1)offset+=n;
+                    if(offset!=bytes.length)throw new IOException("文本读取不完整");
+                }
+                final String body=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);file.delete();
+                final boolean isMarkdown=AttachmentPreview.markdown(name);
+                final String display=isMarkdown?body:AttachmentPreview.formatText(name,body);
+                runOnUiThread(()->{if(isFinishing()||isDestroyed())return;showTextPreviewBody(display,isMarkdown,name);});
+            }catch(Exception e){file.delete();runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())c.failure(e);});}
+        },"text-preview").start();
+    }
+    private void showTextPreviewBody(String display,boolean isMarkdown,String name){
+        io.noties.markwon.Markwon previewMarkdown=isMarkdown?ChatMarkdown.create(this):null;
+        // Parse one page at a time: a 3 MB Markdown document used to be laid out in full before
+        // the dialog showed, and every page carried all of those spans.
+        final int pageSize=isMarkdown?12000:24000;
+        int pages=Math.max(1,(display.length()+pageSize-1)/pageSize);final int[] page={0};
+        LinearLayout box=column();box.setPadding(dp(16),0,dp(16),0);
+        TextView filename=text(name,13,MUTED);box.addView(filename);
+        TextView count=text("",12,MUTED);box.addView(count);
+        ScrollView scroll=new ScrollView(this);TextView content=text("",isMarkdown?15:13,INK);if(!isMarkdown)content.setTypeface(Typeface.MONOSPACE);content.setTextIsSelectable(true);content.setLinkTextColor(Ui.ACCENT);content.setLineSpacing(dp(4),1);scroll.addView(content);
+        box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(400)));
+        LinearLayout controls=row();MaterialButton previous=design.button("上一页",null,false,v->{}),next=design.button("下一页",null,false,v->{});controls.addView(previous);controls.addView(next);box.addView(controls);
+        controls.setVisibility(pages>1?View.VISIBLE:View.GONE);count.setVisibility(pages>1?View.VISIBLE:View.GONE);
+        Runnable render=()->{
+            int start=page[0]*pageSize;int end=Math.min(display.length(),start+pageSize);
+            CharSequence slice=display.subSequence(start,end);
+            if(isMarkdown)previewMarkdown.setParsedMarkdown(content,previewMarkdown.toMarkdown(slice.toString()));else content.setText(slice);
+            count.setText("第 "+(page[0]+1)+" / "+pages+" 页");previous.setEnabled(page[0]>0);next.setEnabled(page[0]<pages-1);scroll.scrollTo(0,0);
+        };
+        previous.setOnClickListener(v->{page[0]--;render.run();});next.setOnClickListener(v->{page[0]++;render.run();});render.run();
+        new MaterialAlertDialogBuilder(this).setTitle("预览").setView(box).setPositiveButton("关闭",null).show();
     }
     private void showImagePreview(File file,String name){
-        try{
-            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
-            if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("无法识别图片");
-            BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=1;
-            while(bounds.outWidth/options.inSampleSize>2048||bounds.outHeight/options.inSampleSize>2048)options.inSampleSize*=2;
-            Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);if(bitmap==null)throw new IOException("无法打开图片");
-            ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setAdjustViewBounds(true);image.setMaxHeight(dp(480));
-            final boolean[] external={false};
-            new MaterialAlertDialogBuilder(this).setTitle(name).setView(image).setNegativeButton("关闭",null)
-                .setPositiveButton("使用系统应用打开",(d,w)->{external[0]=true;openExternalPreview(file,name);})
-                .setOnDismissListener(d->{bitmap.recycle();if(!external[0])file.delete();}).show();
-        }catch(Exception e){file.delete();c.failure(e);}
+        // Decoding a 2048px JPEG on the main thread stalls the transition; keep the dialog itself
+        // cheap and do the sampling on a worker.
+        new Thread(()->{
+            try{
+                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
+                if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("无法识别图片");
+                BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=1;
+                while(bounds.outWidth/options.inSampleSize>2048||bounds.outHeight/options.inSampleSize>2048)options.inSampleSize*=2;
+                Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);if(bitmap==null)throw new IOException("无法打开图片");
+                runOnUiThread(()->{if(isFinishing()||isDestroyed()){bitmap.recycle();file.delete();return;}showImagePreviewBody(bitmap,file,name);});
+            }catch(Exception e){file.delete();runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())c.failure(e);});}
+        },"image-preview").start();
+    }
+    private void showImagePreviewBody(Bitmap bitmap,File file,String name){
+        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setAdjustViewBounds(true);image.setMaxHeight(dp(480));
+        final boolean[] external={false};
+        new MaterialAlertDialogBuilder(this).setTitle(name).setView(image).setNegativeButton("关闭",null)
+            .setPositiveButton("使用系统应用打开",(d,w)->{external[0]=true;openExternalPreview(file,name);})
+            .setOnDismissListener(d->{bitmap.recycle();if(!external[0])file.delete();}).show();
     }
     private void openExternalPreview(File file,String name){
         try{

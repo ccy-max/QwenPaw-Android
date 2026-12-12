@@ -32,6 +32,18 @@ public class ProtocolTest {
     }
     private JSONObject delta(long sequence,String value){return Json.obj("object","content","type","text","msg_id","a","index",0,"delta",true,"text",value,"sequence_number",sequence);}
     @Test public void replayDeltasAreDeduplicated(){Transcript t=new Transcript();t.accept(delta(1,"你"));t.accept(delta(2,"好"));t.accept(delta(1,"你"));assertEquals("你好",t.rows().get(0).text);}
+    @Test public void deltaPatchesRowsInPlace(){
+        Transcript t=new Transcript();t.accept(delta(1,"你"));List<Transcript.Row> first=t.rows();Transcript.Row before=first.get(0);t.accept(delta(2,"好"));
+        List<Transcript.Row> second=t.rows();
+        assertSame(first,second);assertEquals("你好",second.get(0).text);assertNotSame(before,second.get(0));
+    }
+    @Test public void deliveryStateOnlyInvalidatesWhenItChanges(){
+        Transcript t=new Transcript();t.addUser("u",Json.arr(Json.obj("type","text","text","hi")),Transcript.Delivery.PENDING);
+        int before=t.revision();t.markDelivery("u",Transcript.Delivery.SENT);int sent=t.revision();
+        assertTrue(sent>before);
+        t.markDelivery("u",Transcript.Delivery.SENT);
+        assertEquals(sent,t.revision());
+    }
     @Test public void snapshotReplacesAccumulatedDelta(){Transcript t=new Transcript();t.accept(delta(1,"hello"));t.accept(Json.obj("object","message","id","a","role","assistant","content",Json.arr(Json.obj("type","text","text","hello world")),"status","completed"));assertEquals(1,t.rows().size());assertEquals("hello world",t.rows().get(0).text);}
     @Test public void nestedToolArgumentsAreAccumulated(){
         Transcript t=new Transcript();t.accept(Json.obj("object","message","id","m","type","plugin_call","role","assistant","content",new JSONArray()));

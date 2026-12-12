@@ -12,6 +12,22 @@ public final class Transcript {
     private final Map<String,String> toolTexts=new LinkedHashMap<>(64,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,String> eldest){return size()>256;}
     };
+    /**
+     * Live deltas append to a per-block builder instead of rebuilding Json.str(block)+delta on
+     * every token (O(n²) for a long answer). The JSON block keeps its first value; rows() and the
+     * tool parsers read the builder while the stream is running, and a full server snapshot drops it.
+     */
+    private final Map<String,StringBuilder> liveTexts=new HashMap<>();
+    private static String liveKey(String messageId,int index,String field){return messageId+'\u0000'+index+'\u0000'+field;}
+    private String liveText(JSONObject block,String field,String messageId,int index,String prefix){
+        StringBuilder buffer=liveTexts.get(liveKey(messageId,index,(prefix.isEmpty()?"":prefix+".")+field));
+        return buffer==null?Json.str(block,field):buffer.toString();
+    }
+    private void dropLive(String messageId){
+        if(liveTexts.isEmpty()||messageId==null||messageId.isEmpty())return;
+        String prefix=messageId+'\u0000';
+        liveTexts.keySet().removeIf(key->key.startsWith(prefix));
+    }
     public String error="", usage="";
     public UsageSnapshot metrics;
     public boolean liveMetrics;
@@ -32,7 +48,7 @@ public final class Transcript {
     private String rowsError=null;
     /** True when a previously opened chat still has its messages in memory. */
     public boolean hasHistory() {return !messages.isEmpty();}
-    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
+    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();liveTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
     private int lastTurn() {int turn=-1;for(JSONObject message:messages.values())if(Json.str(message,"role").equals("user"))turn++;return turn;}
     public void beginTurn() {revision++;if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
     /**
@@ -79,17 +95,29 @@ public final class Transcript {
         return m==null?null:m.optJSONArray("content");
     }
     public void markDelivery(String messageId,Delivery delivery) {
-        if(messageId==null || messageId.isEmpty())return;revision++;
-        if(delivery==Delivery.SENT)deliveries.remove(messageId);else deliveries.put(messageId,delivery);
+        if(messageId==null || messageId.isEmpty())return;
+        Delivery previous=deliveries.get(messageId);
+        // startStream calls this on every SSE event. Bumping the revision each time invalidated
+        // rows() for a delivery state that had not changed since the first event.
+        if(delivery==Delivery.SENT){
+            if(previous==null)return;
+            deliveries.remove(messageId);
+        }else{
+            if(previous==delivery)return;
+            deliveries.put(messageId,delivery);
+        }
+        revision++;
     }
     /** Marks every still-pending user message as sent once the server has echoed it. */
     public void confirmDelivery(Set<String> receipts) {
-        if(receipts==null || deliveries.isEmpty())return;revision++;
-        for(String id:new ArrayList<>(deliveries.keySet())) if(receipts.contains(id) && deliveries.get(id)==Delivery.PENDING) deliveries.remove(id);
+        if(receipts==null || deliveries.isEmpty())return;
+        boolean changed=false;
+        for(String id:new ArrayList<>(deliveries.keySet())) if(receipts.contains(id) && deliveries.get(id)==Delivery.PENDING){deliveries.remove(id);changed=true;}
+        if(changed)revision++;
     }
     private String id(JSONObject m,String fallback) { String id=Json.str(m,"id"); if(id.isEmpty()) id=Json.str(m,"msg_id",fallback); return id; }
     private void snapshot(JSONObject message,String fallback) {
-        revision++;String key=id(message,fallback); JSONObject existing=messages.get(key);
+        revision++;String key=id(message,fallback); dropLive(key); JSONObject existing=messages.get(key);
         JSONObject next=existing==null?new JSONObject():Json.copy(existing);
         for(Iterator<String> it=message.keys();it.hasNext();) { String k=it.next(); if(!message.isNull(k)) Json.put(next,k,message.opt(k)); }
         Json.put(next,"id",key); messages.put(key,next);
@@ -124,6 +152,7 @@ public final class Transcript {
         int index=e.optInt("index",0); if(index<0 || index>10000) { error="内容索引超出限制"; return; }
         while(content.length()<=index) content.put(new JSONObject());
         JSONObject block=Json.object(content.opt(index)); boolean delta=e.optBoolean("delta",false);
+        String patchedField=null,patchedText=null;
         for(Iterator<String> it=e.keys();it.hasNext();) {
             String k=it.next(); if(Arrays.asList("object","msg_id","index","delta","sequence_number").contains(k) || e.isNull(k)) continue;
             Object value=e.opt(k);
@@ -131,18 +160,50 @@ public final class Transcript {
                 JSONObject merged=Json.copy(Json.object(block.opt("data")));
                 for(Iterator<String> fields=incoming.keys();fields.hasNext();) {
                     String field=fields.next();Object v=incoming.opt(field);if(v==JSONObject.NULL)continue;
-                    if(v instanceof String && Arrays.asList("arguments","output").contains(field))v=Json.str(merged,field)+v;
+                    if(v instanceof String && Arrays.asList("arguments","output").contains(field)){
+                        String bufferKey=liveKey(key,index,"data."+field);
+                        StringBuilder buffer=liveTexts.get(bufferKey);
+                        if(buffer==null){buffer=new StringBuilder(Json.str(merged,field));liveTexts.put(bufferKey,buffer);}
+                        buffer.append(v);
+                        continue;
+                    }
                     Json.put(merged,field,v);
                 }
                 value=merged;
-            } else if(delta && value instanceof String && Arrays.asList("text","thinking","arguments","partial_json","output").contains(k)) value=Json.str(block,k)+value;
-            Json.put(block,k,value);
+            } else if(delta && value instanceof String && Arrays.asList("text","thinking","arguments","partial_json","output").contains(k)) {
+                String bufferKey=liveKey(key,index,k);
+                StringBuilder buffer=liveTexts.get(bufferKey);
+                if(buffer==null){buffer=new StringBuilder(Json.str(block,k));liveTexts.put(bufferKey,buffer);}
+                buffer.append(value);
+                if(Arrays.asList("text","thinking","reasoning").contains(k)){patchedField=k;patchedText=buffer.toString();}
+                value=null;
+            }
+            if(value!=null)Json.put(block,k,value);
         }
         try { content.put(index,block); } catch(JSONException ex) { throw new IllegalArgumentException(ex); }
         // A content delta mutates a message in place. Without bumping the revision the cached
         // rows() kept serving the pre-delta text, so long reasoning looked frozen until the next
         // whole-message snapshot arrived.
         revision++;
+        // The common streaming case is one growing text/thinking block. Patch that Row in the
+        // cached list instead of re-parsing every message; otherwise every token rebuilt the whole
+        // transcript (48–90 ms on a long chat).
+        if(patchedField!=null && patchStreamRow(key,index,patchedText))return;
+    }
+    /** Updates one already-built row in place; returns false when the shape changed and rows() must rebuild. */
+    private boolean patchStreamRow(String messageId,int index,String text){
+        if(rowsCache==null)return false;
+        String id=messageId+":"+index;
+        for(int i=0;i<rowsCache.size();i++){
+            Row row=rowsCache.get(i);
+            if(row.id.equals(id)){
+                // Replace the Row instead of mutating it: the adapter still holds the previous
+                // object and compares text to decide whether the bound TextView needs a patch.
+                Row next=row.copy();next.text=text;rowsCache.set(i,next);
+                rowsRevision=revision;rowsError=error;return true;
+            }
+        }
+        return false;
     }
     public List<Row> rows() {
         if(rowsCache!=null&&rowsRevision==revision&&java.util.Objects.equals(rowsError,error))return rowsCache;
@@ -159,14 +220,15 @@ public final class Transcript {
                 JSONObject b=Json.object(blocks.opt(i)); String type=Json.str(b,"type","text"); String key=entry.getKey()+":"+i;
                 String envelope=Json.str(m,"type");
                 String deliveryStatus=Json.str(b,"status",messageStatus);
-                if(type.equals("data") && b.optJSONObject("data")!=null && envelope.contains("call")) {b=b.optJSONObject("data");type=envelope;}
+                String blockPrefix="";
+                if(type.equals("data") && b.optJSONObject("data")!=null && envelope.contains("call")) {b=b.optJSONObject("data");type=envelope;blockPrefix="data";}
                 String callId=Json.str(b,"call_id",Json.str(b,"id",Json.str(m,"call_id")));
                 if(type.equals("tool_call") || type.equals("tool_use") || type.equals("function_call") || type.equals("plugin_call") || type.equals("component_call") || type.equals("mcp_tool_call") || type.equals("mcp_call")) {
                     JSONObject f=b.optJSONObject("function"); if(f==null) f=b;
                     String kind=type.equals("plugin_call")?"plugin":type.equals("component_call")?"component":"tool";
                     Row r=calls.get(callId);
                     if(r==null) {r=new Row(callId.isEmpty()?key:"call:"+callId,kind,"assistant");result.add(r);if(!callId.isEmpty()) calls.put(callId,r);}
-                    r.title=Json.str(f,"name",Json.str(b,"name","工具")); r.params=Json.text(f.opt("arguments"));
+                    r.title=Json.str(f,"name",Json.str(b,"name","工具"));r.params=liveText(f,"arguments",entry.getKey(),i,blockPrefix);
                     if(r.params.isEmpty()) r.params=Json.text(b.opt("input"));
                     if(!kind.equals("tool"))r.raw=b.toString();
                     // A completed call message only means its arguments arrived, not that the tool finished.
@@ -175,7 +237,7 @@ public final class Transcript {
                     continue;
                 }
                 if(type.equals("tool_result") || type.equals("function_call_output") || type.equals("plugin_call_output") || type.equals("component_call_output") || type.equals("mcp_tool_call_output") || type.equals("mcp_call_output") || (role.equals("tool") && !callId.isEmpty())) {
-                    Object output=b.has("output")?b.opt("output"):b.has("content")?b.opt("content"):b.opt("text");
+                    Object output=b.has("output")?liveText(b,"output",entry.getKey(),i,blockPrefix):b.has("content")?b.opt("content"):b.opt("text");
                     Row r=calls.get(callId);
                     String kind=type.equals("plugin_call_output")?"plugin":type.equals("component_call_output")?"component":"tool";
                     if(r==null) {r=new Row("call:"+callId,kind,"assistant");result.add(r);if(!callId.isEmpty())calls.put(callId,r);}
@@ -192,7 +254,9 @@ public final class Transcript {
                 Row r=new Row(key,type.equals("thinking") || type.equals("reasoning") || envelope.equals("reasoning")?"thinking":"text",role);
                 r.messageId=entry.getKey();
                 r.time=role.equals("user")?sentAt:(finishedAt>0?finishedAt:sentAt);
-                r.text=Json.str(b,"text",Json.str(b,"thinking",Json.str(b,"reasoning")));
+                r.text=liveText(b,"text",entry.getKey(),i,blockPrefix);
+                if(r.text.isEmpty())r.text=liveText(b,"thinking",entry.getKey(),i,blockPrefix);
+                if(r.text.isEmpty())r.text=liveText(b,"reasoning",entry.getKey(),i,blockPrefix);
                 // A reasoning block reports its own finished_at, so "still reasoning" is known even
                 // while the enclosing assistant message is only partially streamed.
                 boolean reasoning=type.equals("thinking")||type.equals("reasoning")||envelope.equals("reasoning");
@@ -334,6 +398,11 @@ public final class Transcript {
         public Delivery delivery=Delivery.SENT;
         public int turn=-1;
         public Row(String id,String kind,String role) {this.id=id;this.kind=kind;this.role=role;}
+        Row copy(){
+            Row r=new Row(id,kind,role);r.text=text;r.title=title;r.params=params;r.url=url;r.messageId=messageId;
+            r.outputPhase=outputPhase;r.raw=raw;r.mediaType=mediaType;r.done=done;r.interrupted=interrupted;
+            r.failed=failed;r.turnFailed=turnFailed;r.time=time;r.delivery=delivery;r.turn=turn;return r;
+        }
         public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType+(time/60000);}
     }
 }

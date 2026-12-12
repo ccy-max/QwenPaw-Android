@@ -61,7 +61,12 @@ public final class ChatController {
     public long activeContextLimit=0;
     public int commandsLoading=0;
     public String commandsError="";
-    public String base,token,agent="default",username="",status="未连接",draft="",approvalLevel="AUTO";
+    public String base,agent="default",username="",status="未连接",draft="",approvalLevel="AUTO";
+    public volatile String token="";
+    /** Keystore AES decryption runs on IO; the first frame paints from the local snapshot. */
+    private volatile boolean tokenReady=false;
+    private int tokenRevision;
+    private final Object tokenLock=new Object();
     /** Saved accounts; only the current one has live state, the others keep their token and workspace choice. */
     public String accountId="";
     public JSONArray accounts=new JSONArray();
@@ -100,9 +105,6 @@ public final class ChatController {
         Detail(JSONObject j,JSONArray h,java.util.List<Transcript.Row> r){json=j;history=h;rows=r;}}
     private static final class RowCache{final String stamp;final int count;final java.util.List<Transcript.Row> rows;
         RowCache(String s,int c,java.util.List<Transcript.Row> r){stamp=s;count=c;rows=r;}}
-    private static JSONArray copyHistory(JSONArray source){
-        try{return new JSONArray(source.toString());}catch(Exception e){return source;}
-    }
     private final java.util.LinkedHashMap<String,JSONArray> historyCache=
         new java.util.LinkedHashMap<String,JSONArray>(8,0.75f,true){
             @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,JSONArray> eldest){return size()>5;}
@@ -111,6 +113,9 @@ public final class ChatController {
     public int uploads=0;
     public final Map<String,Boolean> expanded=new HashMap<>();
     private boolean renderQueued=false;
+    /** Coalesces the five catalog requests that open() starts into one visible render. */
+    private final Runnable catalogEmit=()->emit();
+    private void scheduleCatalogEmit(){main.removeCallbacks(catalogEmit);main.postDelayed(catalogEmit,70);}
     final List<WelcomePrompts.Prompt> promptCatalog=new ArrayList<>();
     List<WelcomePrompts.Prompt> welcomePrompts=new ArrayList<>();
     private final Random promptRandom=new Random();
@@ -148,9 +153,35 @@ public final class ChatController {
     }
     private void load(JSONObject account) {
         accountId=Json.str(account,"id");base=Json.str(account,"base");username=Json.str(account,"username");agent=Json.str(account,"agent","default");
-        token=vault.readToken(accountId);loggedIn=!token.isEmpty() || account.optBoolean("anonymous");chat=null;draft=setting("draft","");
+        token="";tokenReady=false;loggedIn=account.optBoolean("anonymous") || vault.hasToken(accountId);chat=null;draft=setting("draft","");
+        final int revision=++tokenRevision;final String id=accountId;final boolean anonymous=account.optBoolean("anonymous");
+        io.execute(()->{
+            String decrypted=vault.readToken(id);
+            main.post(()->{
+                if(revision!=tokenRevision)return;
+                token=decrypted;tokenReady=true;loggedIn=!decrypted.isEmpty()||anonymous;
+                synchronized(tokenLock){tokenLock.notifyAll();}
+                emit();
+            });
+        });
+        restoreHomeSnapshot();
     }
     private void saveAccounts() {prefs.edit().putString("accounts",accounts.toString()).putString("currentAccount",accountId).apply();}
+    private String homeSnapshotKey(){return "homeSnapshot:"+accountId+":"+archived;}
+    /** Paints the last known list before the network answers; refreshChats replaces it when it lands. */
+    private void restoreHomeSnapshot(){
+        if(accountId==null||accountId.isEmpty())return;
+        String raw=prefs.getString(homeSnapshotKey(),"");
+        if(raw.isEmpty())return;
+        try{JSONArray saved=Json.array(Json.parse(raw));if(saved.length()>0){chats=saved;chatsVersion++;}}catch(Exception ignored){}
+    }
+    private void saveHomeSnapshot(JSONArray list,boolean requestedArchived){
+        if(accountId==null||accountId.isEmpty()||requestedArchived!=archived)return;
+        final String key=homeSnapshotKey();
+        // Serialising ~50 chats is small but still main-thread work; the snapshot is only read
+        // after a restart, so it can hit disk from IO.
+        io.execute(()->{try{prefs.edit().putString(key,list.toString()).apply();}catch(Exception ignored){}});
+    }
     private void remember(String key,Object value) {JSONObject account=Accounts.find(accounts,accountId);if(account!=null){Json.put(account,key,value);saveAccounts();}}
     private void forgetSettings(String id) {
         String prefix=Accounts.settingPrefix(id);SharedPreferences.Editor edit=prefs.edit();
@@ -173,13 +204,21 @@ public final class ChatController {
         vault.forget(id);forgetSettings(id);accounts=Accounts.without(accounts,id);
         if(!id.equals(accountId)){saveAccounts();emit();return;}
         invalidate();resetWorkspace();JSONObject next=accounts.optJSONObject(0);
-        if(next!=null)load(next);else{accountId="";base=BuildConfig.DEFAULT_SERVER;username="";token="";agent="default";loggedIn=false;}
+        if(next!=null)load(next);else{accountId="";base=BuildConfig.DEFAULT_SERVER;username="";token="";tokenReady=true;agent="default";loggedIn=false;}
         saveAccounts();statusError=false;status=loggedIn?"正在加载工作区…":"未连接";emit();if(loggedIn)start();
     }
     public void attach(Listener l) {listener=l;foreground=true;emit(); main.removeCallbacks(poll);main.post(poll);}
     public void detach(Listener l) {if(listener==l) {listener=null;foreground=false;main.removeCallbacks(poll);}}
     public void emit() {if(listener!=null){long started=SystemClock.uptimeMillis();listener.changed();renderCostMs=SystemClock.uptimeMillis()-started;}}
     public void notice(String text) {if(listener!=null)listener.notice(text);else status=text;}
+    /** Keeps per-turn disclosure state bounded on very long conversations. */
+    public void setExpanded(String id,boolean open){
+        if(!expanded.containsKey(id)&&expanded.size()>512){
+            Iterator<String> it=expanded.keySet().iterator();
+            for(int i=0;i<128&&it.hasNext();i++){it.next();it.remove();}
+        }
+        expanded.put(id,open);
+    }
     // Long transcripts cost more per render; back off so streaming never saturates the main thread.
     /**
      * Coalesces stream ticks into frame-sized renders.
@@ -190,10 +229,19 @@ public final class ChatController {
      * other way round: ~4 frames of headroom, still backing off if a render turns out expensive.
      */
     private void throttledEmit() {if(!renderQueued){renderQueued=true;main.postDelayed(()->{renderQueued=false;emit();},Math.max(50,Math.min(240,renderCostMs*2)));}}
+    private void awaitToken(){
+        synchronized(tokenLock){
+            long deadline=System.currentTimeMillis()+3000;
+            while(!tokenReady && System.currentTimeMillis()<deadline){try{tokenLock.wait(100);}catch(InterruptedException e){Thread.currentThread().interrupt();break;}}
+        }
+    }
     public <T> void task(Work<T> work,Consumer<T> success) {task(work,success,this::failure);}
     public <T> void task(Work<T> work,Consumer<T> success,Consumer<Exception> failed) {
-        long target=generation;ApiClient client=api();
-        io.execute(()->{try {T result=work.run(client);main.post(()->{if(target==generation)success.accept(result);});}
+        long target=generation;
+        io.execute(()->{
+            awaitToken();
+            ApiClient client=api();
+            try {T result=work.run(client);main.post(()->{if(target==generation)success.accept(result);});}
             catch(Exception e){main.post(()->{if(target==generation)failed.accept(e);});}});
     }
     public void failure(Exception e) {
@@ -267,7 +315,7 @@ public final class ChatController {
             try{if(fresh.isEmpty())throw new IOException("服务器未返回登录令牌");vault.saveToken(id,fresh);}
             catch(Exception e){signOut(false);notice("自动重新登录失败，请手动登录");return;}
             // Requests sent with the old token while signing in may still fail; drop their results.
-            token=fresh;invalidate();start();
+            token=fresh;tokenReady=true;synchronized(tokenLock){tokenLock.notifyAll();}invalidate();start();
         },e->{
             reauthing=false;busy=false;boolean rejected=e instanceof ApiClient.ApiException a && (a.status==401 || a.status==403);
             signOut(rejected);notice(rejected?"保存的密码已失效，请重新登录":"登录已过期，自动重新登录失败，请检查网络后重新登录");
@@ -306,7 +354,7 @@ public final class ChatController {
     private void signOut(boolean forgetPassword) {
         invalidate();
         if(!accountId.isEmpty()){vault.clearToken(accountId);if(forgetPassword){vault.clearPassword(accountId);remember("remember",false);}remember("anonymous",false);}
-        token="";loggedIn=false;historyCache.clear();historyStamp.clear();historySavedAt.clear();resetWorkspace();statusError=false;status="未连接";emit();
+        token="";tokenReady=true;synchronized(tokenLock){tokenLock.notifyAll();}loggedIn=false;historyCache.clear();historyStamp.clear();historySavedAt.clear();resetWorkspace();statusError=false;status="未连接";emit();
     }
     public void selectAgent(String id,boolean restore) {
         saveDraft();invalidate();agent=id;remember("agent",id);chat=null;draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
@@ -333,6 +381,7 @@ public final class ChatController {
         },r->{
             if(revision!=chatsRevision){request.finish(false);return;}chatsLoading=false;activeChatList=null;
             if(requestedArchived!=archived){request.finish(false);return;}
+            saveHomeSnapshot(r,requestedArchived);
             boolean changed=!chats.toString().equals(r.toString());if(changed){chats=r;chatsVersion++;}
             changed=ChatHistory.syncName(chat,r)||changed;
             // Metadata refresh must not replace stream/error status or reset the active conversation.
@@ -360,17 +409,17 @@ public final class ChatController {
         });
     }
     public void refreshCatalog() {
-        task(a->Json.object(a.call("GET","/workspace/running-config",null)),r->{approvalLevel=setting("level",r.optString("approval_level","AUTO"));emit();});
+        task(a->Json.object(a.call("GET","/workspace/running-config",null)),r->{approvalLevel=setting("level",r.optString("approval_level","AUTO"));scheduleCatalogEmit();});
         refreshCommands();
-        task(a->Json.array(a.call("GET","/models",null)),r->{providers=r;emit();});
+        task(a->Json.array(a.call("GET","/models",null)),r->{providers=r;scheduleCatalogEmit();});
         refreshThinking();
     }
     public void refreshCommands() {
-        if(commandsLoading>0)return;commandsLoading=2;commandsError="";emit();
-        task(a->Json.array(a.call("GET","/loops",null)),r->{loops=r;commandsLoading--;emit();},e->commandLoadFailed("Loop / 插件",e));
-        task(a->Json.array(a.call("GET","/skills",null)),r->{skills=r;commandsLoading--;emit();},e->commandLoadFailed("技能",e));
+        if(commandsLoading>0)return;commandsLoading=2;commandsError="";scheduleCatalogEmit();
+        task(a->Json.array(a.call("GET","/loops",null)),r->{loops=r;commandsLoading--;scheduleCatalogEmit();},e->commandLoadFailed("Loop / 插件",e));
+        task(a->Json.array(a.call("GET","/skills",null)),r->{skills=r;commandsLoading--;scheduleCatalogEmit();},e->commandLoadFailed("技能",e));
     }
-    private void commandLoadFailed(String name,Exception e){commandsLoading=Math.max(0,commandsLoading-1);commandsError+=(commandsError.isEmpty()?"":"、")+name;if(e instanceof ApiClient.ApiException a&&a.status==401){failure(e);return;}emit();}
+    private void commandLoadFailed(String name,Exception e){commandsLoading=Math.max(0,commandsLoading-1);commandsError+=(commandsError.isEmpty()?"":"、")+name;if(e instanceof ApiClient.ApiException a&&a.status==401){failure(e);return;}scheduleCatalogEmit();}
     private String settingKey(String kind) {return Accounts.settingPrefix(accountId)+agent+"|"+(chat==null?"draft":chat.optString("id"))+"|"+kind;}
     /** Per-account collapsed home sections, keyed by group id or bucket name. */
     private String homeCollapseKey(){return Accounts.settingPrefix(accountId)+"home|collapsedSections";}
@@ -453,7 +502,10 @@ public final class ChatController {
             // A cold page only holds ~60 rows, so it must be replaced even when the stamp agrees.
             boolean unchanged=!coldPage&&transcript.hasHistory()&&identical;
             if(!unchanged){
-                historyCache.put(chatId,copyHistory(history));
+                // The detail JSONArray is treated as read-only: Transcript copies every block it
+                // installs, and the disk writer only reads. Serialising it here cost a full
+                // stringify of up to 1.4 MB on the main thread.
+                historyCache.put(chatId,history);
                 historyStamp.put(chatId,stamp);
                 transcript.history(history,d.rows);
             }
@@ -477,7 +529,10 @@ public final class ChatController {
                 RowCache cachedRows2=rowsByChat.get(chatId);
                 if(cachedRows2!=null&&cachedRows2.stamp.equals(stamp))transcript.keepRows(cachedRows2.rows);
             }
-            statusError=false;status="已连接";emit();if(active)reconnect();
+            statusError=false;status="已连接";emit();
+            // Detail first; catalog is useful chrome but must not compete with the transcript paint.
+            refreshCatalog();refreshLoop();pollApprovals();
+            if(active)reconnect();
         },e->{
             busy=false;
             // With cache on screen an offline blip should not blank the conversation.
@@ -485,8 +540,8 @@ public final class ChatController {
                 statusError=true;status="离线 · 正在显示本地消息";emit();
                 // The cold page is short on purpose; offline is when the full local copy matters.
                 if(localOnly)expandLocal(chatId,req);
-            }else failure(e);
-        });refreshCatalog();refreshLoop();pollApprovals();
+            }else{failure(e);refreshCatalog();refreshLoop();pollApprovals();}
+        });
     }
     /**
      * Signature of a history that survives the server regenerating message ids on every read.
@@ -682,20 +737,63 @@ public final class ChatController {
         startStream(body,false);refreshChats(false);
     }
     private void startStream(JSONObject body,boolean reconnecting) {
+        // The token is decrypted on IO during cold start. Sending in that tiny window used to
+        // create an ApiClient with an empty token; wait for the ready flag instead.
+        if(!tokenReady){main.postDelayed(()->startStream(body,reconnecting),80);return;}
         cancelRecovery();settleRevision++;
         if(!reconnecting || !turn.active())turn.begin();
         long turnId=turn.id();
         long target=generation;ApiClient client=api();Call call=client.stream(body);stream=call;running=true;streamHardReject=false;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";emit();
         recovery.streamStarted(reconnecting,SystemClock.elapsedRealtime());startWatchdog(turnId,call);
         final boolean[] received={false};
-        io.execute(()->{Exception error=null;try{client.consume(call,data->{Object parsed=Json.parse(data);if(!(parsed instanceof JSONObject event))throw new IOException("无法解析服务器流事件");
-            main.post(()->{if(target!=generation || !turn.current(turnId) || stream!=call)return;
-                // Any accepted stream event proves the server took the message, so the bubble can stop saying "发送中".
-                received[0]=true;streamReachedServer=true;
-                if(!pendingReceipt.isEmpty())transcript.markDelivery(pendingReceipt,Transcript.Delivery.SENT);
-                recovery.event(Json.str(event,"type"),SystemClock.elapsedRealtime());transcript.accept(event);if(!turn.stopRequested())status=compacting?"正在压缩上下文…":"正在回复…";throttledEmit();});});}
-            catch(Exception e){error=e;}
-            Exception endError=error;main.post(()->{if(target!=generation || !turn.current(turnId) || stream!=call)return;stream=null;stopWatchdog();
+        io.execute(()->{
+            Exception error=null;
+            // OkHttp delivers every SSE token on its own thread. Posting each one individually
+            // flooded the main looper; keep a worker-side queue and drain at most once per frame.
+            final java.util.ArrayDeque<JSONObject> queue=new java.util.ArrayDeque<>();
+            final boolean[] scheduled={false};
+            final Runnable[] drain={null};
+            drain[0]=()->{
+                if(target!=generation || !turn.current(turnId) || stream!=call)return;
+                ArrayList<JSONObject> batch;
+                synchronized(queue){batch=new ArrayList<>(queue);queue.clear();scheduled[0]=false;}
+                for(JSONObject event:batch){
+                    // Any accepted stream event proves the server took the message, so the bubble can stop saying "发送中".
+                    received[0]=true;streamReachedServer=true;
+                    if(!pendingReceipt.isEmpty())transcript.markDelivery(pendingReceipt,Transcript.Delivery.SENT);
+                    recovery.event(Json.str(event,"type"),SystemClock.elapsedRealtime());transcript.accept(event);
+                    if(!turn.stopRequested())status=compacting?"正在压缩上下文…":"正在回复…";
+                }
+                if(!batch.isEmpty())throttledEmit();
+                synchronized(queue){
+                    if(!queue.isEmpty()&&!scheduled[0]){scheduled[0]=true;main.postDelayed(drain[0],16);}
+                }
+            };
+            try{
+                client.consume(call,data->{
+                    Object parsed=Json.parse(data);if(!(parsed instanceof JSONObject event))throw new IOException("无法解析服务器流事件");
+                    synchronized(queue){
+                        queue.add(event);
+                        if(!scheduled[0]){scheduled[0]=true;main.postDelayed(drain[0],16);}
+                    }
+                });
+            }catch(Exception e){error=e;}
+            Exception endError=error;
+            main.post(()->{
+                if(target!=generation || !turn.current(turnId) || stream!=call)return;
+                // The end callback can beat the delayed drain; process the tail before settling so
+                // the final token is never dropped.
+                if(!queue.isEmpty()){
+                    ArrayList<JSONObject> batch;
+                    synchronized(queue){batch=new ArrayList<>(queue);queue.clear();scheduled[0]=false;}
+                    for(JSONObject event:batch){
+                        received[0]=true;streamReachedServer=true;
+                        if(!pendingReceipt.isEmpty())transcript.markDelivery(pendingReceipt,Transcript.Delivery.SENT);
+                        recovery.event(Json.str(event,"type"),SystemClock.elapsedRealtime());transcript.accept(event);
+                    }
+                    throttledEmit();
+                }
+                stream=null;stopWatchdog();
                 if(endError instanceof ApiClient.ApiException a && (a.status==401 || a.status==403)){transcript.markDelivery(pendingReceipt,Transcript.Delivery.FAILED);running=false;failure(endError);return;}
                 if(endError instanceof ApiClient.ApiException a && a.status>=400 && a.status<500 && a.status!=408 && a.status!=429)streamHardReject=true;
                 // No event at all means the request never reached the model, so the message is not delivered.
@@ -866,10 +964,16 @@ public final class ChatController {
             else if(wasActive)selectedLoop=new JSONObject();
             emit();},e->{});
     }
-    // Approvals only appear while this chat runs, so poll them every 3s then; idle chats and the list refresh every 15s.
+    // While a turn is live approvals matter; a foreground but idle chat only needs a slow list
+    // refresh, and a backgrounded app should not keep a 3s timer running at all.
     private final Runnable poll=new Runnable(){public void run(){
-        if(foreground && loggedIn){boolean slowTick=pollTick++%5==0;if(running || chatListedRunning() || slowTick)pollApprovals();if(slowTick)refreshChats(false,true,null,null);}
-        if(foreground)main.postDelayed(this,3000);}};
+        boolean active=running||chatListedRunning();
+        if(foreground && loggedIn){
+            if(active)pollApprovals();
+            if(active?pollTick++%5==0:pollTick++%2==0)refreshChats(false,true,null,null);
+        }
+        if(foreground)main.postDelayed(this,active?3000:30000);
+    }};
     private boolean chatListedRunning() {
         if(chat==null)return false;String id=chat.optString("id");
         for(int i=0;i<chats.length();i++){JSONObject item=chats.optJSONObject(i);if(item!=null && id.equals(Json.str(item,"id")))return "running".equals(Json.str(item,"status"));}

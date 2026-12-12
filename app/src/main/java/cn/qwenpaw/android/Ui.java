@@ -15,6 +15,9 @@ final class Ui {
     // These are mutable so a theme switch can repaint the whole app in one call: every screen
     // references Ui.INK / Ui.BG etc., so updating the tokens here reaches hundreds of call sites
     // without touching each one. Do NOT treat them as compile-time constants.
+    /** One medium face for the whole UI; created lazily so JVM unit tests never touch Android graphics. */
+    private static Typeface medium;
+    static Typeface medium(){if(medium==null)medium=Typeface.create("sans-serif-medium",Typeface.NORMAL);return medium;}
     static int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfffafbfc,
         LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940;
     // Status colours exist only here. Every screen draws from these, so one state cannot end up
@@ -120,7 +123,7 @@ final class Ui {
             }
         };
     }
-    TextView heading(String s,int size){TextView t=text(s,size,INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));return t;}
+    TextView heading(String s,int size){TextView t=text(s,size,INK);t.setTypeface(medium());return t;}
     GradientDrawable shape(int color,int radius,int border){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(border!=0)d.setStroke(dp(1),border);return d;}
     /** Rounded on top only: for panels that sit flush against the bottom edge of the screen. */
     GradientDrawable shapeTop(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);float r=dp(radius);d.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});return d;}
@@ -155,7 +158,7 @@ final class Ui {
     }
     MaterialButton button(String label,String icon,boolean filled,View.OnClickListener click){
         MaterialButton b=new MaterialButton(context,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        b.setText(label);b.setAllCaps(false);b.setTextSize(12);b.setLetterSpacing(0);b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        b.setText(label);b.setAllCaps(false);b.setTextSize(12);b.setLetterSpacing(0);b.setTypeface(medium());
         b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
         b.setInsetTop(dp(4));b.setInsetBottom(dp(4));b.setCornerRadius(dp(20));b.setStrokeWidth(0);b.setElevation(0);b.setStateListAnimator(null);
         b.setPadding(dp(12),0,dp(12),0);tone(b,filled?ACCENT:SOFT,filled?WHITE:INK);
@@ -190,7 +193,7 @@ final class Ui {
      */
     TextView link(String label,int color,View.OnClickListener click){
         TextView t=text(label,12,color);
-        t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        t.setTypeface(medium());
         t.setPadding(dp(8),dp(12),dp(8),dp(12));
         t.setClickable(true);t.setFocusable(true);t.setContentDescription(label);
         t.setOnClickListener(click);
@@ -253,11 +256,14 @@ final class Ui {
     /** Ring shows context usage; the number inside shows the cache hit rate. */
     static final class UsageBadge extends Drawable {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final double usage;private final int cache;private final boolean known;
-        UsageBadge(double usage,int cache,boolean known){this.usage=usage;this.cache=cache;this.known=known;}
+        private final RectF arc=new RectF();
+        private final Paint.FontMetrics fm=new Paint.FontMetrics();
+        private double usage;private int cache;private boolean known;
+        UsageBadge(double usage,int cache,boolean known){set(usage,cache,known);}
+        void set(double usage,int cache,boolean known){this.usage=usage;this.cache=cache;this.known=known;invalidateSelf();}
         @Override public void draw(Canvas canvas){
             Rect b=getBounds();float side=Math.min(b.width(),b.height());float stroke=side/9f;
-            RectF arc=new RectF(b.left+stroke/2,b.top+stroke/2,b.left+side-stroke/2,b.top+side-stroke/2);
+            arc.set(b.left+stroke/2,b.top+stroke/2,b.left+side-stroke/2,b.top+side-stroke/2);
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(stroke);paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setColor(LINE);canvas.drawArc(arc,0,360,false,paint);
             int tone=usage>=90?DANGER:usage>=75?WARNING:SUCCESS;
@@ -265,10 +271,10 @@ final class Ui {
             // Filled disc behind the number keeps it legible over the ring stroke.
             paint.setStyle(Paint.Style.FILL);paint.setColor(SUCCESS_BG);
             canvas.drawCircle(b.left+side/2,b.top+side/2,side*0.30f,paint);
-            paint.setColor(tone);paint.setTextAlign(Paint.Align.CENTER);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+            paint.setColor(tone);paint.setTextAlign(Paint.Align.CENTER);paint.setTypeface(medium());
             paint.setTextSize(side*0.42f);
             String label=known&&cache>=0?String.valueOf(cache):"—";
-            Paint.FontMetrics fm=paint.getFontMetrics();
+            paint.getFontMetrics(fm);
             canvas.drawText(label,b.left+side/2,b.top+side/2-(fm.ascent+fm.descent)/2,paint);
         }
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
@@ -344,8 +350,10 @@ final class Ui {
 
     /** Consistent 24-unit outline icons, independent of system fonts or emoji glyphs. */
     static final class Glyph extends Drawable {
+        private static final java.util.Map<String,Path> PATHS=new java.util.HashMap<>();
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);private final Path path;private int color;
-        Glyph(String name,int color){this.color=color;path=PathParser.createPathFromPathData(switch(name){
+        Glyph(String name,int color){this.color=color;path=PATHS.computeIfAbsent(name,key->PathParser.createPathFromPathData(pathData(key)));}
+        private static String pathData(String name){return switch(name){
             case "menu"->"M4,7H20 M4,12H15 M4,17H20";
             case "command"->"M8,3Q3,3 3,8Q3,11 8,11H16Q21,11 21,8Q21,3 16,3V16Q16,21 19,21Q24,21 21,16Q21,13 16,13H8Q3,13 3,16Q3,21 8,21Z";
             case "compress"->"M4,4L10,10 M4,10H10V4 M20,20L14,14 M14,20V14H20";
@@ -413,7 +421,8 @@ final class Ui {
             case "settings"->"M4,6H20 M4,12H20 M4,18H20 M8,3V9 M16,9V15 M10,15V21";
             case "gear"->"M12,8a4,4 0,1 0,0.01,0 M19.4,15a1.6,1.6 0,0 0,0.3 1.8l0.1,0.1l-2.2,2.2l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,-0.3l-0.1,0.1a1.6,1.6 0,0 0,-1 1.5V21h-3.1v-0.2a1.6,1.6 0,0 0,-1,-1.5l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,0.3l-0.1,0.1L4.2,17l0.1,-0.1a1.6,1.6 0,0 0,0.3,-1.8l-0.1,-0.1a1.6,1.6 0,0 0,-1.5,-1H3v-3.1h0.2a1.6,1.6 0,0 0,1.5,-1l0.1,-0.1a1.6,1.6 0,0 0,-0.3,-1.8L4.2,7l2.2,-2.2l0.1,0.1a1.6,1.6 0,0 0,1.8,0.3l0.1,-0.1a1.6,1.6 0,0 0,1,-1.5V3h3.1v0.2a1.6,1.6 0,0 0,1,1.5l0.1,0.1a1.6,1.6 0,0 0,1.8,-0.3L19.8,7l-0.1,0.1a1.6,1.6 0,0 0,-0.3,1.8l0.1,0.1a1.6,1.6 0,0 0,1.5,1H21v3.1h-0.2a1.6,1.6 0,0 0,-1.4,1Z";
             default->"M12,3L21,12L12,21L3,12Z";
-        });paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.65f);}
+        };}
+        {paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.65f);}
         @Override public void draw(Canvas canvas){canvas.save();Rect b=getBounds();canvas.translate(b.left,b.top);canvas.scale(b.width()/24f,b.height()/24f);paint.setColor(color);canvas.drawPath(path,paint);canvas.restore();}
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
         @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);}
