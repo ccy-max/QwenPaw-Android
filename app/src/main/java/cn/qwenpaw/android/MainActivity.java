@@ -104,6 +104,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     /** The home screen is kept alive across chat visits: its adapter, scroll and search survive. */
     private LinearLayout homePage;
     private String homePageAccount="";
+    /** Re-entering the same conversation reuses its transcript view and scroll position. */
+    private LinearLayout chatPage;
+    private String chatPageId="",chatPageAccount="";
     private EditText homeSearch;
     private View homeEmpty;
     private TextView emptyHeadline, emptyIntro;
@@ -476,6 +479,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The home list is rebuilt from scratch on the way back, so remember where the user was
         // before tearing it down; showHome() re-applies it once rows exist again.
         if("home".equals(screen))captureHomeScroll();
+        String openingChat=c.chat==null?"":Json.str(c.chat,"id");
+        if(chatPage!=null&&!openingChat.isEmpty()&&openingChat.equals(chatPageId)
+                &&c.accountId.equals(chatPageAccount)&&builtOrientation==getResources().getConfiguration().orientation){
+            screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";
+            setRoot(chatPage);
+            if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+            changed();
+            return;
+        }
         screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
@@ -627,6 +639,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
         changed();
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
+        chatPage=page;chatPageId=openingChat;chatPageAccount=c.accountId;
     }
     /**
      * The top fade only matters when content is actually scrolled under the header; at the very top
@@ -642,7 +655,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
-        tailScrollQueued=false;list=null;adapter=null;empty=null;
+        tailScrollQueued=false;
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(),0);
         // Reattach the existing home tree instead of rebuilding 48 rows, the search box and the
         // pills; adapter, scroll position and query survive a trip into a conversation.
