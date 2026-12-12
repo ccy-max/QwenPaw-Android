@@ -88,14 +88,22 @@ public final class ChatController {
     private long detailGen,detailLoaded;
     /** True while the transcript came from the local page and no server detail has landed yet. */
     private boolean localOnly;
+    /** True when only the short local page is on screen; the full history still has to land. */
+    private boolean coldPage;
     private ChatStore store;
     private String openChatId="";
+    /** Built rows survive a re-entry; they are pure data and dominate open latency. */
+    private final java.util.LinkedHashMap<String,RowCache> rowsByChat=new java.util.LinkedHashMap<>(4,0.75f,true){
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,RowCache> eldest){return size()>4;}
+    };
+    private static final class RowCache{final String stamp;final int count;final java.util.List<Transcript.Row> rows;
+        RowCache(String s,int c,java.util.List<Transcript.Row> r){stamp=s;count=c;rows=r;}}
     private static JSONArray copyHistory(JSONArray source){
         try{return new JSONArray(source.toString());}catch(Exception e){return source;}
     }
     private final java.util.LinkedHashMap<String,JSONArray> historyCache=
         new java.util.LinkedHashMap<String,JSONArray>(8,0.75f,true){
-            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,JSONArray> eldest){return size()>8;}
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,JSONArray> eldest){return size()>5;}
         };
     public boolean loggedIn=false,busy=false,running=false,autoFollow=true,archived=false,loopActive=false,sessionModels=true;
     public int uploads=0;
@@ -402,9 +410,14 @@ public final class ChatController {
         boolean reuse=!chatId.isEmpty()&&chatId.equals(openChatId)&&transcript.hasHistory();
         if(!reuse){
             transcript.clear();
-            if(cached!=null)transcript.history(cached);
+            if(cached!=null){
+                RowCache rc=rowsByChat.get(chatId);
+                // A cold page must never adopt rows built from the full history.
+                java.util.List<Transcript.Row> known=rc!=null&&rc.count==cached.length()&&rc.stamp.equals(historyStamp.get(chatId))?rc.rows:null;
+                transcript.history(cached,known);
+            }
         }
-        openChatId=chatId;localOnly=false;
+        openChatId=chatId;localOnly=false;coldPage=false;
         // A cached chat paints right away; only a cold chat shows the loading banner.
         boolean paint=cached!=null||reuse;
         busy=!paint;statusError=false;status=paint?"已连接":"正在读取对话…";
@@ -427,7 +440,9 @@ public final class ChatController {
             // cached transcript would flash and re-layout for nothing. Compare a cheap stamp
             // (count + last id) instead of serialising the whole history on the main thread.
             String stamp=historyStamp(history);
-            boolean unchanged=transcript.hasHistory()&&stamp.equals(historyStamp.get(chatId));
+            boolean identical=stamp.equals(historyStamp.get(chatId));
+            // A cold page only holds ~60 rows, so it must be replaced even when the stamp agrees.
+            boolean unchanged=!coldPage&&transcript.hasHistory()&&identical;
             if(!unchanged){
                 historyCache.put(chatId,copyHistory(history));
                 historyStamp.put(chatId,stamp);
@@ -438,7 +453,7 @@ public final class ChatController {
             // Refresh the disk copy off the main thread; an unchanged chat only bumps its mtime.
             if(days>0&&!chatId.isEmpty()){
                 JSONArray snapshot=history;
-                if(unchanged)io.execute(()->{store().touch(chatId,System.currentTimeMillis());store().prune(days);});
+                if(identical)io.execute(()->{store().touch(chatId,System.currentTimeMillis());store().prune(days);});
                 else io.execute(()->{store().save(chatId,snapshot,System.currentTimeMillis());store().prune(days);});
             }
             if(active){
@@ -446,7 +461,13 @@ public final class ChatController {
                 transcript.resumeTurn();
                 JSONObject pending=ChatHistory.pendingToRestore(setting("pending",""),history,System.currentTimeMillis());
                 if(pending!=null){pendingReceipt=Json.str(pending,"id");transcript.addUser(pendingReceipt,Json.array(pending.opt("content")),Transcript.Delivery.PENDING);}
-            } else {transcript.finish(false);clearPending();}
+            } else {
+                transcript.finish(false);clearPending();
+                // finish() bumps the revision; re-arm the cached rows so re-entry does not rebuild
+                // ~1000 rows for an untouched history.
+                RowCache cachedRows=rowsByChat.get(chatId);
+                if(cachedRows!=null&&cachedRows.stamp.equals(stamp))transcript.keepRows(cachedRows.rows);
+            }
             statusError=false;status="已连接";emit();if(active)reconnect();
         },e->{
             busy=false;
@@ -458,9 +479,17 @@ public final class ChatController {
             }else failure(e);
         });refreshCatalog();refreshLoop();pollApprovals();
     }
+    /**
+     * Signature of a history that survives the server regenerating message ids on every read.
+     * Count plus both ends' timestamps plus the last payload length is enough to notice edits,
+     * appends and compaction without hashing a megabyte on the main thread.
+     */
     private static String historyStamp(JSONArray history){
-        JSONObject first=history.optJSONObject(0),last=history.optJSONObject(history.length()-1);
-        return history.length()+":"+Json.str(first,"id")+":"+Json.str(last,"id");
+        int n=history.length();
+        if(n==0)return "0";
+        JSONObject first=history.optJSONObject(0),last=history.optJSONObject(n-1);
+        Object content=last==null?null:last.opt("content");
+        return n+":"+ChatStore.timestampRaw(first)+":"+ChatStore.timestampRaw(last)+":"+(content==null?0:content.toString().length());
     }
     private synchronized ChatStore store(){
         if(store==null)store=new ChatStore(context);
@@ -482,8 +511,8 @@ public final class ChatController {
                 if(target!=generation||req!=detailGen||detailLoaded==req||!chatId.equals(openChatId))return;
                 if(transcript.hasHistory())return;
                 historyCache.put(chatId,cached);
-                historyStamp.put(chatId,historyStamp(cached));
                 historySavedAt.put(chatId,System.currentTimeMillis());
+                coldPage=true;
                 transcript.history(cached);
                 localOnly=true;busy=false;statusError=false;status="已连接";emit();
             });
@@ -505,9 +534,21 @@ public final class ChatController {
             });
         });
     }
+    /** Kept from the screen: reusing these rows makes a re-entry instant. */
+    public void rememberRows(java.util.List<Transcript.Row> rows){
+        if(rows==null||rows.isEmpty()||chat==null||running||!transcript.terminal)return;
+        String id=Json.str(chat,"id");
+        if(id.isEmpty())return;
+        String stamp=historyStamp.get(id);
+        if(stamp!=null){
+            int colon=stamp.indexOf(':');
+            int count=colon>0?Integer.parseInt(stamp.substring(0,colon)):0;
+            rowsByChat.put(id,new RowCache(stamp,count,rows));
+        }
+    }
     /** Drops both cache layers (settings: clear cache, or retention turned off). */
     public void clearHistoryCache(){
-        historyCache.clear();historyStamp.clear();historySavedAt.clear();
+        historyCache.clear();historyStamp.clear();historySavedAt.clear();rowsByChat.clear();
         io.execute(()->store().clear());
     }
     private AppPrefs appPrefs(){

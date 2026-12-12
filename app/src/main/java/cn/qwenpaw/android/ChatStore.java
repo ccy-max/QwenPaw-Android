@@ -29,7 +29,9 @@ import java.util.Set;
  */
 final class ChatStore extends SQLiteOpenHelper {
     static final String DB="chat-history.db";
-    private static final int VERSION=1;
+    /** v3 keys rows by timestamp+role; volatile ids (and embedded call ids) are ignored. */
+    private static final int VERSION=3;
+    private boolean vacuumOnOpen;
     /** Rows painted on a cold open before the network answers. */
     static final int COLD_PAGE=60;
 
@@ -49,31 +51,62 @@ final class ChatStore extends SQLiteOpenHelper {
         db.execSQL("DROP TABLE IF EXISTS messages");
         db.execSQL("DROP TABLE IF EXISTS chats");
         onCreate(db);
+        vacuumOnOpen=true;
     }
 
-    /** Server timestamp, used only for ordering/telemetry; ISO-8601 with offset. */
-    static long timestampOf(JSONObject message){
+    @Override public void onOpen(SQLiteDatabase db){
+        if(vacuumOnOpen){
+            vacuumOnOpen=false;
+            try{db.execSQL("VACUUM");}catch(Exception ignored){}
+        }
+    }
+
+    static String timestampRaw(JSONObject message){
         JSONObject meta=Json.object(message.opt("metadata"));
         if(meta.isNull("timestamp")){
             JSONObject inner=Json.object(meta.opt("metadata"));
             if(!inner.isNull("timestamp"))meta=inner;
         }
-        String raw=Json.str(meta,"timestamp");
+        return Json.str(meta,"timestamp");
+    }
+
+    /** Server timestamp, used only for ordering/telemetry; ISO-8601 with offset. */
+    static long timestampOf(JSONObject message){
+        String raw=timestampRaw(message);
         if(!raw.isEmpty()){
             try{return OffsetDateTime.parse(raw).toInstant().toEpochMilli();}catch(Exception ignored){}
         }
         return System.currentTimeMillis();
     }
 
+    /**
+     * Stable key for a message. The server regenerates the top-level {@code id} on every read
+     * (same content, different uuid), so keying on it made each refresh look like 1300 new rows:
+     * the table grew without bound. Content + role + timestamp are stable across reads.
+     */
     static String messageId(JSONObject message,int index){
-        String id=Json.str(message,"id");
-        if(!id.isEmpty())return id;
-        String payload=message.toString();
+        return messageId(message,index,new java.util.HashMap<>());
+    }
+    /**
+     * Timestamp + role + occurrence is the only stable identity: the server rewrites both the
+     * top-level id and ids embedded in tool blocks on every read, so hashing the payload still
+     * produced "new" rows and grew the table on each refresh.
+     */
+    static String messageId(JSONObject message,int index,java.util.Map<String,Integer> occurrences){
+        String ts=timestampRaw(message);
+        String role=Json.str(message,"role");
+        if(!ts.isEmpty()){
+            String base="t:"+ts+":"+role;
+            int nth=occurrences.merge(base,1,Integer::sum);
+            return base+"#"+nth;
+        }
+        Object content=message.opt("content");
+        String stable=role+"\n"+(content==null?"":content.toString());
         try{
-            byte[] digest=MessageDigest.getInstance("SHA-1").digest(payload.getBytes(StandardCharsets.UTF_8));
+            byte[] digest=MessageDigest.getInstance("SHA-1").digest(stable.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex=new StringBuilder();
-            for(int i=0;i<10;i++)hex.append(String.format("%02x",digest[i]));
-            return "loc-"+hex;
+            for(int i=0;i<12;i++)hex.append(String.format("%02x",digest[i]));
+            return "m-"+hex;
         }catch(Exception e){return "idx-"+index;}
     }
 
@@ -87,6 +120,7 @@ final class ChatStore extends SQLiteOpenHelper {
         db.beginTransaction();
         try{
             Set<String> known=new HashSet<>();
+            java.util.HashMap<String,Integer> occurrences=new java.util.HashMap<>();
             try(Cursor c=db.rawQuery("SELECT msg_id FROM messages WHERE chat_id=?",new String[]{chatId})){
                 while(c.moveToNext())known.add(c.getString(0));
             }
@@ -99,7 +133,7 @@ final class ChatStore extends SQLiteOpenHelper {
             for(int i=0;i<messages.length();i++){
                 JSONObject message=messages.optJSONObject(i);
                 if(message==null)continue;
-                String id=messageId(message,i);
+                String id=messageId(message,i,occurrences);
                 String payload=message.toString();
                 long createdAt=timestampOf(message);
                 // Completed server messages are immutable; skip rewriting rows we already have.

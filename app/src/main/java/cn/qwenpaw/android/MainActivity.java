@@ -48,6 +48,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private PullToRefreshLayout homeRefresh;
     private MessageAdapter adapter;
     private boolean loadingEarlier;
+    private int lastRowsKey;
     private TextView status,title,accountLine;
     private LinearLayout titleBox;
     /** Direction of the next screen change: +1 forward (home→chat), -1 back, 0 none. Consumed by setRoot. */
@@ -434,7 +435,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The home list is rebuilt from scratch on the way back, so remember where the user was
         // before tearing it down; showHome() re-applies it once rows exist again.
         if("home".equals(screen))captureHomeScroll();
-        screen="chat";appPrefs().lastScreen("chat");applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
+        screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();homeList=null;homeAdapter=null;homeEmpty=null;approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
         titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->{if(c.chat==null)showHome();else chatActions(c.chat);});
@@ -596,7 +597,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(topFade.getVisibility()!=want)topFade.setVisibility(want);
     }
     private void showHome(){
-        screen="home";appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeError=false;homeMessage="";
+        screen="home";lastRowsKey=0;appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeSignature="";homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
@@ -932,7 +933,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         updateUsage();updateSend();
         if(!input.getText().toString().equals(c.draft)){syncing=true;input.setText(c.draft);input.setSelection(input.length());syncing=false;}
         updateSlashPanel(input.getText().toString());
-        List<Transcript.Row> rows=c.transcript.rows();adapter.update(rows);empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
+        int rowsKey=(c.transcript.revision()*31+(c.running?1:0))*31+c.expanded.hashCode();
+        rowsKey=rowsKey*31+c.transcript.error.hashCode();
+        if(rowsKey!=lastRowsKey){
+            lastRowsKey=rowsKey;
+            List<Transcript.Row> rows=c.transcript.rows();
+            adapter.update(rows);empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
+            c.rememberRows(rows);
+        }
         renderPrompts();renderAttachments();renderApprovals();followChanged();if(c.autoFollow)scrollBottom();
     }
     /** Single send entry point for button, hardware Enter and soft IME action. */

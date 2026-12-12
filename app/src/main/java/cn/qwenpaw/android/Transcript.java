@@ -47,9 +47,18 @@ public final class Transcript {
         sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false;
     }
     public void finish(boolean stopped) {revision++;terminal=true;closed=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
-    public void history(JSONArray items) {
+    public int revision(){return revision;}
+    /** Re-arms the row cache after a state change that does not alter the rendered rows. */
+    public void keepRows(List<Row> rows){if(rows!=null){rowsCache=rows;rowsRevision=revision;rowsError=error;}}
+    public void history(JSONArray items) {history(items,null);}
+    /**
+     * Reinstalls a previously built row list when the history is byte-for-byte the same chat.
+     * rows() is ~80 ms on a long conversation and was rebuilt on every re-entry.
+     */
+    public void history(JSONArray items,List<Row> cachedRows) {
         clear(); for(int i=0;i<items.length();i++) snapshot(Json.object(items.opt(i)),"history-"+i);
         terminal=true;closed=true;
+        if(cachedRows!=null){rowsCache=cachedRows;rowsRevision=revision;rowsError=error;}
     }
     /** Local delivery state for optimistic messages: pending → sent, or failed when the server rejects/never confirms. */
     public enum Delivery { SENT, PENDING, FAILED }
@@ -207,9 +216,46 @@ public final class Transcript {
     /** Accepts the ISO timestamps the server stores; anything unparseable simply has no clock. */
     private static long clock(String iso){
         if(iso==null||iso.isBlank())return 0;
+        long fast=fastClock(iso);
+        if(fast!=Long.MIN_VALUE)return fast;
         try{return java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli();}catch(Exception ignored){}
         try{return java.time.LocalDateTime.parse(iso).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();}catch(Exception ignored){}
         return 0;
+    }
+    /**
+     * Fast path for the ISO-8601 shape the server emits. rows() parses two timestamps per message,
+     * and OffsetDateTime.parse alone was a measurable slice of the ~80 ms build on long chats.
+     */
+    private static long fastClock(String s){
+        int n=s.length();
+        if(n<19)return Long.MIN_VALUE;
+        try{
+            int y=digits4(s,0),mo=digits2(s,5),d=digits2(s,8),h=digits2(s,11),mi=digits2(s,14),se=digits2(s,17);
+            long epoch=java.time.LocalDate.of(y,mo,d).toEpochDay()*86400L+h*3600L+mi*60L+se;
+            int t=19;long millis=0;
+            if(t<n&&s.charAt(t)=='.'){
+                t++;int seen=0;long frac=0;
+                while(t<n&&s.charAt(t)>='0'&&s.charAt(t)<='9'){if(seen<3){frac=frac*10+(s.charAt(t)-'0');seen++;}t++;}
+                while(seen<3){frac*=10;seen++;}
+                millis=frac;
+            }
+            int offset=0;
+            if(t<n){
+                char c=s.charAt(t);
+                if(c=='+'||c=='-'){
+                    if(t+5>=n)return Long.MIN_VALUE;
+                    int oh=digits2(s,t+1),om=digits2(s,t+4);
+                    offset=(oh*3600+om*60)*(c=='+'?1:-1);
+                }else if(c!='Z')return Long.MIN_VALUE;
+            }
+            return (epoch-offset)*1000L+millis;
+        }catch(Exception e){return Long.MIN_VALUE;}
+    }
+    private static int digits4(String s,int at){
+        return (s.charAt(at)-'0')*1000+(s.charAt(at+1)-'0')*100+(s.charAt(at+2)-'0')*10+(s.charAt(at+3)-'0');
+    }
+    private static int digits2(String s,int at){
+        return (s.charAt(at)-'0')*10+(s.charAt(at+1)-'0');
     }
 
     private String toolText(Object value) {

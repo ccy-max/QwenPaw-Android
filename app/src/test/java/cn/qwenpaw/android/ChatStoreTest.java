@@ -28,6 +28,23 @@ public class ChatStoreTest {
         assertTrue(value>=before&&value<=System.currentTimeMillis());
     }
 
+    @Test public void messageIdIgnoresVolatileServerId() {
+        JSONObject a=Json.obj("id","uuid-1","role","assistant","metadata",Json.obj("timestamp","2026-06-30T01:00:00+08:00"),
+            "content",Json.arr(Json.obj("type","text","text","hello")));
+        JSONObject b=Json.obj("id","uuid-2","role","assistant","metadata",Json.obj("timestamp","2026-06-30T01:00:00+08:00"),
+            "content",Json.arr(Json.obj("type","text","text","hello")));
+        assertEquals(ChatStore.messageId(a,0),ChatStore.messageId(b,7));
+        JSONObject c=Json.obj("role","assistant","metadata",Json.obj("timestamp","2026-06-30T01:00:01+08:00"),
+            "content",Json.arr(Json.obj("type","text","text","bye")));
+        assertNotEquals(ChatStore.messageId(a,0),ChatStore.messageId(c,0));
+    }
+
+    @Test public void repeatedTimestampGetsAnOccurrenceSuffix() {
+        java.util.Map<String,Integer> seen=new java.util.HashMap<>();
+        JSONObject m=Json.obj("role","user","metadata",Json.obj("timestamp","2026-06-30T01:00:00+08:00"),"content",Json.arr());
+        assertNotEquals(ChatStore.messageId(m,0,seen),ChatStore.messageId(m,1,seen));
+    }
+
     @Test public void messageIdFallsBackToStableHash() {
         JSONObject message=Json.obj("role","assistant","content",Json.arr(Json.obj("text","hello")));
         String first=ChatStore.messageId(message,0);
