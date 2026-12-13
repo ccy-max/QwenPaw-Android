@@ -31,13 +31,17 @@ android {
         resValue 'string', 'app_name', appLabel
         resValue 'string', 'app_package', appId
     }
-    // Every debug build gets a fresh, monotonically increasing version so installs are distinguishable.
+    // Every build gets a fresh, monotonically increasing versionCode so a new package can always
+    // be installed over an older one. Without this, release stayed at the fixed versionCode (35)
+    // and could not be installed over a debug build, which uses the same high timestamp range.
+    // versionName keeps the human-facing value; only debug gets a -d<stamp> suffix so side-by-side
+    // test builds stay distinguishable.
     applicationVariants.all { variant ->
-        if (variant.buildType.name == 'debug') {
-            def stamp = new Date().format('MMdd-HHmmss')
-            variant.outputs.all { output ->
-                long buildMinutes = System.currentTimeMillis().longValue() / 60000L
-                output.versionCodeOverride = 100000 + (int) (buildMinutes % 800000L)
+        def stamp = new Date().format('MMdd-HHmmss')
+        variant.outputs.all { output ->
+            long buildMinutes = System.currentTimeMillis().longValue() / 60000L
+            output.versionCodeOverride = 100000 + (int) (buildMinutes % 800000L)
+            if (variant.buildType.name == 'debug') {
                 output.versionNameOverride = "${variant.versionName}-d${stamp}"
             }
         }
