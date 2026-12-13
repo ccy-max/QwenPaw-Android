@@ -30,7 +30,6 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** Set by expandWindow so the next update keeps the deliberately smaller start. */
     private boolean keepStartOnNextUpdate;
     static final int INITIAL_PAGE=80, PAGE=40;
-    private final Map<String,Integer> processScrollPositions=new HashMap<>();
     // Rebinding on scroll, grouping or follow changes must not re-parse unchanged Markdown.
     private final Map<String,Spanned> parsedMarkdown=new LinkedHashMap<>(64,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Spanned> eldest){return size()>64;}
@@ -75,8 +74,6 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         windowStartId=next.isEmpty()||next.get(0).kind.equals("tail")?"":next.get(0).id;
         List<Transcript.Row> previous=rows;
         boolean followChanged=following!=c.autoFollow;following=c.autoFollow;
-        Set<String> liveIds=new HashSet<>();for(Transcript.Row row:source)liveIds.add(row.id);
-        processScrollPositions.keySet().retainAll(liveIds);
 
         // Streaming ticks usually only append (or rewrite the last row). Running DiffUtil over the
         // whole transcript every ~60 ms was the main-thread cost behind the laggy scroll.
@@ -85,7 +82,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(common==previous.size()||common==next.size()){
             java.util.List<Integer> changed=new java.util.ArrayList<>();
             for(int i=0;i<common;i++){
-                if(followChanged&&ProcessGroups.process(next.get(i)))continue;
+                if(followChanged&&ProcessGroups.ui(next.get(i)))continue;
                 if(!sameContent(previous.get(i),next.get(i)))changed.add(i);
             }
             rows=next;
@@ -105,12 +102,12 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(oldMiddle>0)notifyItemRangeRemoved(common,oldMiddle);
         if(newMiddle>0)notifyItemRangeInserted(common,newMiddle);
         for(int i=0;i<common;i++){
-            if(followChanged&&ProcessGroups.process(next.get(i)))continue;
+            if(followChanged&&ProcessGroups.ui(next.get(i)))continue;
             if(!sameContent(previous.get(i),next.get(i))&&!patchBound(i,next.get(i)))notifyItemChanged(i);
         }
         for(int j=0;j<suffix;j++){
             int before=previous.size()-suffix+j,now=next.size()-suffix+j;
-            if(followChanged&&ProcessGroups.process(next.get(now)))continue;
+            if(followChanged&&ProcessGroups.ui(next.get(now)))continue;
             if(!sameContent(previous.get(before),next.get(now))&&!patchBound(now,next.get(now)))notifyItemChanged(now);
         }
     }
@@ -185,14 +182,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         keepStartOnNextUpdate=true;
         return true;
     }
-    void followProcessDetails(ViewGroup group){
-        if(!c.autoFollow)return;
-        for(int i=0;i<group.getChildCount();i++){
-            View child=group.getChildAt(i);
-            if(child instanceof ProcessScrollBehavior scroll)scroll.followLatest();
-            else if(child instanceof ViewGroup nested)followProcessDetails(nested);
-        }
-    }
+    /** Kept as a hook for the follow logic; details now live in a bottom sheet, not inline. */
+    void followProcessDetails(ViewGroup group){}
     @Override public int getItemCount(){return rows.size();}
     @Override public Holder onCreateViewHolder(ViewGroup parent,int type){return new Holder(activity.column());}
     @Override public void onViewRecycled(Holder holder){
@@ -272,17 +263,23 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(r.kind.equals("process")){
             h.box.setPadding(0,activity.dp(2),0,activity.dp(2));boolean open=Boolean.parseBoolean(r.params);
             LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));
-            int stateColor=r.failed?Ui.DANGER:r.interrupted?Ui.MUTED:Ui.ACCENT;
+            // A finished segment reads green, a running one spins in the accent colour; red and
+            // grey are reserved for failure and cancellation so the three states never blur.
+            int stateColor=r.failed?Ui.DANGER:r.interrupted?Ui.MUTED:r.done?Ui.SUCCESS:Ui.ACCENT;
             if(!r.done){
                 pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));
-            }else pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,18));
+            }else pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,17));
             TextView title=ui.text(r.title,13,r.failed?Ui.DANGER:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
-            pill.addView(ui.icon(open?"chevron":"right",Ui.MUTED,16));
+            // Collapsed points down (there is more to open); expanded points up (click to fold).
+            pill.addView(ui.icon(open?"chevronUp":"chevron",Ui.MUTED,16));
             pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+(open?"，点击收起":"，点击展开"));
             pill.setOnClickListener(v->{c.pauseFollow();c.setExpanded(r.id,!open);update(c.transcript.rows());activity.followChanged();});
             h.box.addView(pill,new LinearLayout.LayoutParams(-2,activity.dp(38)));return;
         }
 
+        if(r.kind.equals("processMore")){
+            renderProcessMore(h,r);return;
+        }
         if(r.kind.equals("tool") || r.kind.equals("thinking") || r.kind.equals("plugin") || r.kind.equals("component")) {
             renderProcessRow(h,r);return;
         }
@@ -485,32 +482,32 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         label.setPadding(activity.dp(8),0,activity.dp(6),0);
         label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        boolean expandable=hasDetail(r);
-        if(expandable)header.addView(ui.icon(open?"chevron":"right",Ui.MUTED,15));
-        header.setContentDescription((expandable?(open?"收起":"展开"):"")+processLabel(r));
-        if(expandable)header.setOnClickListener(v->{
-            c.pauseFollow();c.setExpanded(r.id,!open);
-            if(h.getBindingAdapterPosition()!=RecyclerView.NO_POSITION)notifyItemChanged(h.getBindingAdapterPosition());
-            activity.followChanged();
+        boolean detail=hasDetail(r);
+        if(detail)header.addView(ui.icon("right",Ui.MUTED,15));
+        header.setContentDescription(processLabel(r)+(detail?"，点击查看详情":""));
+        if(detail)header.setOnClickListener(v->{
+            c.pauseFollow();activity.showProcessDetail(r);
         });
         h.box.addView(header);
-        // A thinking step in progress shows its newest two lines in place; opening it still gives
-        // the full chain, which keep following the stream to the bottom.
-        if(r.kind.equals("thinking")&&!r.done&&!open&&!r.text.isBlank()){
+        // A thinking step in progress shows its newest two lines in place; tapping the row opens
+        // the full chain in the bottom sheet.
+        if(r.kind.equals("thinking")&&!r.done&&!r.failed&&!r.interrupted&&!r.text.isBlank()){
             addThinkingPreview(h,h.box,r);
-            return;
         }
-        if(!open||!expandable)return;
-        ProcessScrollBehavior scroll=new ProcessScrollBehavior(activity,activity.dp(6),this::pauseReading,()->c.autoFollow,processScrollPositions.getOrDefault(r.id,0));
-        scroll.setFillViewport(false);scroll.setBackground(ui.shape(Ui.SOFT,12,0));
-        scroll.setContentDescription("工具详情，可在内容区上下滑动");
-        scroll.setOnScrollChangeListener((view,x,y,oldX,oldY)->processScrollPositions.put(r.id,y));
-        TextView content=activity.text(detailText(r),11,MainActivity.MUTED);
-        content.setTypeface(Typeface.MONOSPACE);
-        content.setPadding(activity.dp(10),activity.dp(6),activity.dp(10),activity.dp(8));
-        content.setLineSpacing(activity.dp(3),1);content.setTextIsSelectable(true);
-        scroll.addView(content);watchSelection(content);
-        h.box.addView(scroll,new LinearLayout.LayoutParams(-1,activity.dp(180)));
+    }
+
+    /** Footer under an open segment; opens the full timeline for that segment. */
+    private void renderProcessMore(Holder h,Transcript.Row r){
+        Ui ui=activity.design;
+        h.box.setPadding(activity.dp(24),0,activity.dp(12),activity.dp(4));
+        h.box.setBackground(null);h.box.setClickable(false);h.box.setOnClickListener(null);
+        LinearLayout more=ui.row();more.setMinimumHeight(activity.dp(34));more.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label=ui.text("查看全部步骤",12,Ui.MUTED);
+        more.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        more.addView(ui.icon("right",Ui.MUTED,14));
+        more.setContentDescription("查看全部步骤，打开已处理列表");
+        more.setOnClickListener(v->{c.pauseFollow();activity.showProcessOverview(r.params);});
+        h.box.addView(more,new LinearLayout.LayoutParams(-1,activity.dp(34)));
     }
 
     /** Rotating arc marking a step that is still running. */
@@ -557,24 +554,17 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         return !r.text.isBlank()||!r.params.isBlank();
     }
 
-    /** One line of prose per step, mirroring the console's "已执行 / 执行 …" wording. */
-    private static String processLabel(Transcript.Row r){
-        String state=r.interrupted?"已中断":r.failed?"失败":!r.done?"进行中":"已完成";
+    /** One line per step: the tool name (or agent title) plus only non-success states. */
+    static String processLabel(Transcript.Row r){
         // The console prints "Thinking" here; we use 思考 because every other label around it is
-        // Chinese and the mixed language read as a glitch. The reasoning stays behind the caret.
-        // so the transcript stays scannable instead of turning into a wall of model narration.
+        // Chinese and the mixed language read as a glitch. The reasoning stays behind the row.
+        // Done rows carry no suffix, so the list reads as a sequence of actions rather than states.
         if(r.kind.equals("thinking"))return r.failed?"思考 · 失败":r.interrupted?"思考 · 已中断":!r.done?"思考 · 进行中":"思考";
         // Interrupted rows say so on their own; appending the state again would read "已执行 … 已中断".
         String suffix=r.failed?" · 失败":r.interrupted?" · 已中断":!r.done?" · 处理中":"";
         return ToolCardClassifier.label(r)+suffix;
     }
 
-    private String detailText(Transcript.Row r){
-        StringBuilder text=new StringBuilder();
-        if(!r.params.isBlank())text.append(r.params);
-        if(!r.text.isBlank()){if(text.length()>0)text.append("\n\n");text.append(r.text);}
-        return text.toString();
-    }
 
     /** Header for the view_image card: file name on the left, state and caret on the right. */
     private View mediaHeader(Transcript.Row r,boolean open,Runnable toggle){

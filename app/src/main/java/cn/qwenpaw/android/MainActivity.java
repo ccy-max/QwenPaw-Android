@@ -20,6 +20,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.FileProvider;
 import androidx.core.view.GravityCompat;
+import android.text.style.ForegroundColorSpan;
 import androidx.drawerlayout.widget.DrawerLayout;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -74,6 +75,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private boolean slashCatalogRequested;
     private Runnable panelRefresh;
     private BottomSheetDialog activePanel;
+    /** While a thinking detail sheet is open, keep its paragraph following the stream. */
+    private String liveProcessId;
+    private TextView liveProcessView;
+    private String liveProcessSource="";
+    private ScrollView liveProcessScroll;
     /** Tool-produced images, keyed by preview URL, so scrolling never re-downloads them. */
     private final java.util.LinkedHashMap<String,Bitmap> imageCache=new java.util.LinkedHashMap<>(16,0.75f,true);
     /** Byte budget, not a picture count: one 1600px photo can be ~10 MB. */
@@ -1111,6 +1117,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
     }
     @Override public void changed(){
+        refreshProcessSheetLive();
         if((activePanel!=null||activePopup!=null)&&panelScope!=c.scope()){if(activePanel!=null)activePanel.dismiss();if(activePopup!=null)activePopup.dismiss();}
         else if(panelRefresh!=null)panelRefresh.run();
         if(screen.equals("login")){
@@ -2010,6 +2017,205 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private int statusBarHeightPx(){int id=getResources().getIdentifier("status_bar_height","dimen","android");return id>0?getResources().getDimensionPixelSize(id):0;}
     private BottomSheetDialog compactSheet(String title,String subtitle,View body){return sheet(title,subtitle,body,true);}
+    // ---------------------------------------------------------------------------------------------
+    // Process detail / timeline sheets
+    // ---------------------------------------------------------------------------------------------
+
+    /** Tool/thinking detail opened from the transcript; {@code overviewId} adds a back-to-list arrow. */
+    void showProcessDetail(Transcript.Row row){showProcessDetail(row,null);}
+
+    private void showProcessDetail(Transcript.Row row,String overviewId){
+        if(row==null)return;
+        clearLiveSheet();
+        processSheet(processTitle(row),overviewId==null?null:()->showProcessOverview(overviewId),processBody(row));
+    }
+
+    /** "已处理" overview: every step of one segment, in call order, with a dashed timeline rail. */
+    void showProcessOverview(String segmentId){
+        List<Transcript.Row> steps=ProcessGroups.segment(c.transcript.rows(),segmentId);
+        if(steps.isEmpty())return;
+        clearLiveSheet();
+        LinearLayout body=column();
+        for(int i=0;i<steps.size();i++){
+            final Transcript.Row step=steps.get(i);
+            body.addView(processOverviewRow(step,i==0,i==steps.size()-1,()->showProcessDetail(step,segmentId)));
+        }
+        processSheet("已处理",null,body);
+    }
+
+    private String processTitle(Transcript.Row row){
+        if(row.kind.equals("thinking"))return "深度思考";
+        return switch(ToolCardClassifier.kind(row.title)){
+            case TERMINAL -> "执行命令";
+            case SEARCH -> "搜索";
+            case FILE -> "文件操作";
+            default -> "工具详情";
+        };
+    }
+
+    private View processBody(Transcript.Row row){
+        LinearLayout body=column();
+        if(row.kind.equals("thinking")){
+            String source=row.text.isBlank()?"没有记录到思考内容。":row.text;
+            TextView thought=text(source,14,INK);
+            thought.setLineSpacing(dp(5),1);thought.setTextIsSelectable(true);
+            body.addView(thought);
+            liveProcessId=row.id;liveProcessView=thought;liveProcessSource=source;
+            return body;
+        }
+        if(row.failed){
+            TextView failed=text("执行失败",13,Ui.DANGER);
+            failed.setTypeface(Ui.medium());body.addView(failed);
+        }
+        String command=ToolCardClassifier.command(row);
+        String path=ToolCardClassifier.path(row);
+        String query=ToolCardClassifier.query(row);
+        if(!command.isEmpty()){processSection(body,"命令");body.addView(processCode(command,true));}
+        else if(!path.isEmpty()){processSection(body,"路径");body.addView(processCode(path,false));}
+        else if(!query.isEmpty()){processSection(body,"查询");body.addView(processCode(query,false));}
+        else if(!row.params.isBlank()){processSection(body,"参数");body.addView(processCode(row.params,false));}
+        processSection(body,row.failed?"错误":"输出");
+        body.addView(processCode(row.text.isBlank()?"无输出":row.text,true));
+        return body;
+    }
+
+    private void processSection(LinearLayout body,String label){
+        TextView title=text(label,12,MUTED);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(14);params.bottomMargin=dp(6);
+        body.addView(title,params);
+    }
+
+    /** Monospace, selectable code/output box; long output starts collapsed and can be expanded. */
+    private View processCode(String code,boolean colorize){
+        LinearLayout wrap=column();
+        TextView view=text("",12,INK);
+        view.setTypeface(Typeface.MONOSPACE);view.setTextIsSelectable(true);
+        view.setPadding(dp(12),dp(10),dp(12),dp(10));
+        view.setBackground(design.shape(Ui.SOFT,14,Ui.LINE));view.setLineSpacing(dp(4),1);
+        final int limit=4000;boolean longText=code.length()>limit;
+        applyCode(view,longText?code.substring(0,2000)+"\n…":code,colorize);
+        wrap.addView(view,new LinearLayout.LayoutParams(-1,-2));
+        if(longText){
+            MaterialButton[] expand={null};
+            MaterialButton all=design.chip("展开全部 · "+code.length()+" 字符","down",v->{
+                applyCode(view,code,colorize);
+                if(expand[0]!=null)wrap.removeView(expand[0]);
+            });
+            expand[0]=all;
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+            params.topMargin=dp(6);wrap.addView(all,params);
+        }
+        return wrap;
+    }
+
+    private void applyCode(TextView view,String code,boolean colorize){
+        if(!colorize){view.setText(code);return;}
+        SpannableString colored=new SpannableString(code);
+        for(SyntaxHighlight.Span span:SyntaxHighlight.spans(code)){
+            int color=switch(span.kind){
+                case KEYWORD -> ACCENT;
+                case STRING -> Ui.SUCCESS;
+                case COMMENT -> MUTED;
+            };
+            colored.setSpan(new ForegroundColorSpan(color),span.start,span.end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        view.setText(colored);
+    }
+
+    private View processOverviewRow(Transcript.Row step,boolean first,boolean last,Runnable open){
+        LinearLayout row=row();row.setMinimumHeight(dp(48));
+        FrameLayout rail=new FrameLayout(this);
+        rail.addView(new TimelineRail(this,first,last),new FrameLayout.LayoutParams(dp(24),-1));
+        ImageView mark=new ImageView(this);
+        boolean failed=step.failed,interrupted=step.interrupted,running=!step.done&&!failed&&!interrupted;
+        String icon=failed?"warning":interrupted?"ban":step.kind.equals("thinking")?"spark":"check";
+        int color=failed?Ui.DANGER:interrupted?Ui.MUTED:step.kind.equals("thinking")?Ui.MUTED:Ui.SUCCESS;
+        mark.setImageDrawable(new Ui.Glyph(running?"spark":icon,running?Ui.ACCENT:color));
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        rail.addView(mark,new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
+        row.addView(rail,new LinearLayout.LayoutParams(dp(24),dp(48)));
+        TextView label=text(MessageAdapter.processLabel(step),13,failed?Ui.DANGER:MUTED);
+        label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(dp(10),0,dp(6),0);
+        row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(design.icon("right",MUTED,15));
+        row.setContentDescription(MessageAdapter.processLabel(step)+"，打开详情");
+        row.setOnClickListener(v->open.run());
+        return row;
+    }
+
+    /** Full-height sheet with a centred title, optional back arrow and a close button. */
+    private BottomSheetDialog processSheet(String title,Runnable back,View content){
+        if(activePanel!=null)activePanel.dismiss();
+        BottomSheetDialog dialog=new BottomSheetDialog(this);
+        LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),dp(16));
+        View handle=new View(this);handle.setBackground(design.shape(Ui.LINE,3,0));
+        LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;
+        box.addView(handle,handleParams);design.gap(box,16);
+
+        LinearLayout heading=row();
+        View left;
+        if(back!=null){
+            MaterialButton backButton=design.iconButton("返回","back",null);
+            backButton.setOnClickListener(v->{dialog.dismiss();back.run();});
+            left=backButton;
+        }else{
+            left=new View(this);
+        }
+        heading.addView(left,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView name=design.heading(title,17);name.setGravity(Gravity.CENTER);
+        heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(design.iconButton("关闭面板","close",v->dialog.dismiss()),new LinearLayout.LayoutParams(dp(40),dp(40)));
+        box.addView(heading);design.gap(box,12);
+
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(content,new FrameLayout.LayoutParams(-1,-2));
+        box.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        liveProcessScroll=scroll;
+
+        dialog.setContentView(box,new ViewGroup.LayoutParams(-1,-1));
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        box.setBackground(design.shapeTop(BG,28));
+        View frame=dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if(frame!=null){
+            frame.setBackground(design.shapeTop(BG,28));
+            frame.getLayoutParams().height=ViewGroup.LayoutParams.MATCH_PARENT;frame.requestLayout();
+        }
+        BottomSheetBehavior<?> behavior=dialog.getBehavior();behavior.setFitToContents(false);behavior.setSkipCollapsed(true);behavior.setDraggable(false);behavior.setExpandedOffset(dp(44));behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        dialog.getWindow().setDimAmount(0.4f);
+        dialog.show();
+        if(frame!=null)frame.post(()->{View container=dialog.findViewById(com.google.android.material.R.id.container);
+            if(container==null||container.getHeight()==0)return;
+            int usable=container.getHeight()-dp(44);
+            if(usable>0&&frame.getLayoutParams().height!=usable){frame.getLayoutParams().height=usable;frame.requestLayout();}});
+        // trackPanel installs its own dismiss listener, so clear the live view here instead of
+        // overwriting it; a stale TextView would keep receiving text after the sheet is gone.
+        activePanel=dialog;panelScope=c.scope();panelRefresh=null;
+        dialog.setOnDismissListener(d->{
+            if(activePanel==dialog){activePanel=null;panelRefresh=null;}
+            clearLiveSheet();
+        });
+        return dialog;
+    }
+
+    private void clearLiveSheet(){
+        liveProcessId=null;liveProcessView=null;liveProcessSource="";liveProcessScroll=null;
+    }
+
+    /** Applies stream deltas to an open thinking sheet without rebuilding the dialog. */
+    private void refreshProcessSheetLive(){
+        if(liveProcessId==null||liveProcessView==null)return;
+        for(Transcript.Row row:c.transcript.rows()){
+            if(!row.id.equals(liveProcessId))continue;
+            String text=row.text.isBlank()?"（思考中…）":row.text;
+            if(text.equals(liveProcessSource))return;
+            liveProcessSource=text;liveProcessView.setText(text);
+            if(liveProcessScroll!=null&&c.autoFollow)liveProcessScroll.post(()->liveProcessScroll.fullScroll(View.FOCUS_DOWN));
+            return;
+        }
+    }
+
     private BottomSheetDialog sheet(String title,String subtitle,View body){return sheet(title,subtitle,body,false);}
     private BottomSheetDialog sheet(String title,String subtitle,View body,boolean compact){
         if(activePanel!=null)activePanel.dismiss();

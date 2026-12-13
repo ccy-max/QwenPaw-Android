@@ -6,7 +6,7 @@ import static org.junit.Assert.*;
 
 public class OutputPresentationTest {
     private List<Transcript.Row> visible(Transcript t,boolean running){
-        return ProcessGroups.project(t.rows(),running,new HashMap<>(Map.of("process:0",true)));
+        return ProcessGroups.project(t.rows(),running,new HashMap<>());
     }
     private String phase(List<Transcript.Row> rows,String id){return rows.stream().filter(r->r.id.equals(id)).findFirst().orElseThrow().outputPhase;}
     @Test public void liveReplyBecomesIntermediateWhenToolFollowsAndFinalOnlyAtCompletion(){
@@ -29,5 +29,13 @@ public class OutputPresentationTest {
             Json.obj("id","u2","role","user","content","下一轮")));
         List<Transcript.Row> projected=visible(t,true);
         assertEquals("final",phase(projected,"answer:0"));assertEquals("final",phase(projected,"answer:1"));
+    }
+    @Test public void intermediateProseStaysVisibleInsteadOfBeingFolded(){
+        Transcript t=new Transcript();t.addUser("u",Json.arr(Json.obj("type","text","text","问题")));
+        t.accept(Json.obj("object","message","id","progress","role","assistant","content","先查一下"));
+        t.accept(Json.obj("object","message","id","call","role","assistant","content",Json.arr(Json.obj("type","tool_call","call_id","one","name","web_search","arguments","{}"))));
+        List<Transcript.Row> out=ProcessGroups.project(t.rows(),true,new HashMap<>());
+        assertTrue(out.stream().anyMatch(r->r.id.equals("progress:0")&&"intermediate".equals(r.outputPhase)));
+        assertTrue(out.stream().anyMatch(r->r.kind.equals("process")));
     }
 }

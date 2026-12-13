@@ -17,37 +17,35 @@ public class ToolRowLabelTest {
 
     @Test public void explicitTitleWins(){
         Transcript.Row r=row("execute_shell_command","{\"command\":\"gradle assembleDebug\",\"title\":\"修正 field 调用并编译\"}");
-        assertEquals("已执行 修正 field 调用并编译",ToolCardClassifier.label(r));
+        assertEquals("修正 field 调用并编译",ToolCardClassifier.label(r));
     }
 
-    @Test public void shellFallsBackToTheCommand(){
+    @Test public void shellFallsBackToTheToolName(){
         Transcript.Row r=row("execute_shell_command","{\"command\":\"ls -la\"}");
-        assertEquals("已执行 ls -la",ToolCardClassifier.label(r));
+        assertEquals("执行 execute_shell_command",ToolCardClassifier.label(r));
     }
 
-    @Test public void longCommandsKeepBothEnds(){
-        String command="cd /vol1/@appshare/com.dustinky.qwenpaw/.qwenpaw/workspaces/default/coding_projects/QwenPaw-Android && ./gradlew assembleDebug --no-daemon";
-        Transcript.Row r=row("execute_shell_command","{\"command\":\""+command.replace("\"","\\\"")+"\"}");
-        String label=ToolCardClassifier.label(r);
-        assertTrue(label.startsWith("已执行 cd /vol1"));
+    @Test public void longToolNamesKeepBothEnds(){
+        String name="mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa__tail";
+        String label=ToolCardClassifier.label(row(name,"{}"));
+        assertTrue(label.startsWith("执行 mcp__"));
         assertTrue(label.contains("…"));
-        assertTrue(label.endsWith("--no-daemon"));
+        assertTrue(label.endsWith("tail"));
     }
 
-    @Test public void filesUseTheirBaseName(){
-        Transcript.Row r=row("read_file","{\"path\":\"/a/b/core.js\"}");
-        assertEquals("阅读 core.js",ToolCardClassifier.label(r));
-        assertEquals("编辑 views-assets.js",ToolCardClassifier.label(row("edit_file","{\"path\":\"/a/views-assets.js\"}")));
+    @Test public void filesKeepTheirToolName(){
+        assertEquals("执行 read_file",ToolCardClassifier.label(row("read_file","{\"path\":\"/a/b/core.js\"}")));
+        assertEquals("执行 edit_file",ToolCardClassifier.label(row("edit_file","{\"path\":\"/a/views-assets.js\"}")));
     }
 
-    @Test public void mediaAndSearchToolsUseConsoleWording(){
-        assertEquals("查看图片 shot.png",ToolCardClassifier.label(row("view_image","{\"image_path\":\"/tmp/shot.png\"}")));
-        assertEquals("截图桌面",ToolCardClassifier.label(row("desktop_screenshot","{}")));
-        assertEquals("文本匹配 TODO",ToolCardClassifier.label(row("grep_search","{\"pattern\":\"TODO\"}")));
+    @Test public void mediaAndSearchToolsKeepTheirToolName(){
+        assertEquals("执行 view_image",ToolCardClassifier.label(row("view_image","{\"image_path\":\"/tmp/shot.png\"}")));
+        assertEquals("执行 desktop_screenshot",ToolCardClassifier.label(row("desktop_screenshot","{}")));
+        assertEquals("执行 grep_search",ToolCardClassifier.label(row("grep_search","{\"pattern\":\"TODO\"}")));
     }
 
-    @Test public void unknownToolsFallBackToTheirName(){
-        assertEquals("some_plugin_tool",ToolCardClassifier.label(row("some_plugin_tool","{\"a\":1}")));
+    @Test public void unknownToolsKeepTheirName(){
+        assertEquals("执行 some_plugin_tool",ToolCardClassifier.label(row("some_plugin_tool","{\"a\":1}")));
     }
 
     /**

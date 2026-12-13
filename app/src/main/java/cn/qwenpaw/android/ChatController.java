@@ -899,8 +899,6 @@ public final class ChatController {
             // System-command replies may never be persisted by older servers. A history
             // lacking this request's receipt must not erase its streamed result or prompt.
             if(history.length()>0 && receiptFound) {
-                Map<String,Boolean> preserved=new HashMap<>();
-                if(!autoFollow)for(Transcript.Row row:transcript.rows())preserved.put(row.kind+row.text+row.title,expanded.getOrDefault(row.id,!row.done));
                 UsageSnapshot liveUsage=transcript.metrics;boolean live=transcript.liveMetrics;
                 transcript.history(history);
                 // Prefer the server history when it reports the session cache rate: a live snapshot from
@@ -912,7 +910,6 @@ public final class ChatController {
                     if(!keepFresh)transcript.metrics=liveUsage;
                     transcript.usage=transcript.metrics==null?"":transcript.metrics.usage.toString();
                 }
-                if(!autoFollow)for(Transcript.Row row:transcript.rows()){Boolean value=preserved.get(row.kind+row.text+row.title);if(value!=null)setExpanded(row.id,value);}
             }
             turn.finish(turnId);cancelRecovery();pendingReceipt="";compacting=false;transcript.error=streamError;transcript.finish(false);running=false;statusError=!streamError.isEmpty();status=!streamError.isEmpty()?"生成失败，请查看错误信息":error==null?"已完成":"连接中断，已读取服务器历史；请核对发送结果";
             if(error!=null)notice(status);emit();refreshLoop();refreshChats(false);pollApprovals();
@@ -1041,8 +1038,10 @@ public final class ChatController {
     private boolean followPrefEnabled(){return appPrefs==null||appPrefs.autoFollow();}
 
     public void pauseFollow() {
+        // Pin the currently visible open segments before follow stops: a running segment that is
+        // open by default would otherwise collapse when the turn completes and shift the text the
+        // reader is looking at. Row-level expansion no longer exists (details use a sheet).
         if(autoFollow)ProcessGroups.freeze(transcript.rows(),running,expanded);
-        if(autoFollow)for(Transcript.Row row:transcript.rows())if(row.kind.equals("tool") || row.kind.equals("thinking")){if(!expanded.containsKey(row.id))setExpanded(row.id,!row.done);}
         autoFollow=false;
     }
 }

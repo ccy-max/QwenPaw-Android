@@ -56,44 +56,14 @@ final class ToolCardClassifier {
      * "execute_shell_command".
      */
     static String label(Transcript.Row row){
-        String name=row.title==null?"":row.title;
+        // The console and the reference UI both name the call: an agent-written title first,
+        // otherwise the raw tool name. Translating "web_search" into "搜索 关键词" hid which tool
+        // actually ran, and made two different calls to the same MCP tool read identically.
         String explicit=field(row.params,"title");
-        String file=path(row),command=command(row),query=query(row);
-        if(command.isEmpty())command=field(row.params,"command","cmd","script");
-        // Media tools name their argument image_path / video_path / audio_path rather than "path".
-        if(file.isEmpty())file=field(row.params,"image_path","video_path","audio_path","file_path","path");
-        // The console prefixes the shell verb by state: 已执行 when done, 执行 while running.
-        // An interrupted call never finished, so it must not claim 已执行 — the suffix says 已中断.
-        if(!explicit.isEmpty()){
-            if(name.equals("execute_shell_command")){
-                if(row.interrupted)return explicit;
-                return (row.done?"已执行 ":"执行 ")+explicit;
-            }
-            return explicit;
-        }
-        // Remaining wording is taken verbatim from the console's zh locale.
-        switch(name){
-            case "execute_shell_command":
-                if(command.isEmpty())return row.done&&!row.interrupted?"已执行命令":"执行命令";
-                if(row.interrupted)return middleTruncate(command);
-                return (row.done?"已执行 ":"执行 ")+middleTruncate(command);
-            case "read_file": return file.isEmpty()?"读取文件":"阅读 "+baseName(file);
-            case "write_file": case "append_file": return file.isEmpty()?"写入文件":"创建 "+baseName(file);
-            case "edit_file": return file.isEmpty()?"编辑文件":"编辑 "+baseName(file);
-            case "grep_search": return query.isEmpty()?"文本匹配":"文本匹配 "+query;
-            case "glob_search": return query.isEmpty()?"文件匹配":"文件匹配 "+query;
-            case "web_search": return query.isEmpty()?"搜索网页":"搜索 "+query;
-            case "view_image": return file.isEmpty()?"查看图片":"查看图片 "+baseName(file);
-            case "view_video": return file.isEmpty()?"查看视频":"查看视频 "+baseName(file);
-            case "view_audio": return file.isEmpty()?"查看音频":"查看音频 "+baseName(file);
-            case "desktop_screenshot": return "截图桌面";
-            case "send_file_to_user": return file.isEmpty()?"发送文件":"发送 "+baseName(file);
-            case "list_agents": return "列出代理";
-            case "chat_with_agent": return "对话 "+Json.str(Json.object(Json.parse(row.params)),"to_agent","代理");
-            case "spawn_subagent": return "派生子代理";
-            case "run_code": return "运行代码";
-            default: return name.isEmpty()?"执行工具":name;
-        }
+        if(!explicit.isEmpty())return explicit;
+        String name=row.title==null?"":row.title.trim();
+        if(name.isEmpty())return "执行工具";
+        return "执行 "+middleTruncate(name);
     }
     /** Last path segment, so a row shows "core.js" rather than the whole absolute path. */
     private static String baseName(String path){
