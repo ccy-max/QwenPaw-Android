@@ -244,7 +244,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             contentHost.setLayerType(View.LAYER_TYPE_HARDWARE,null);
             contentHost.setTranslationX(dp(18)*(direction>0?1:-1));
             contentHost.setAlpha(0.72f);
-            contentHost.animate().translationX(0f).alpha(1f).setDuration(240)
+            contentHost.animate().translationX(0f).alpha(1f).setDuration(420)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
                 .withEndAction(()->contentHost.setLayerType(View.LAYER_TYPE_NONE,null)).start();
         }
@@ -256,9 +256,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout brand=row();brand.setPadding(0,dp(4),0,dp(14));brand.addView(design.icon("paw",ACCENT,28));TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);content.addView(brand);
         design.gap(content,16);
-        MaterialButton create=design.button("新建对话","plus",true,v->{closeDrawer();confirmNewChat();});content.addView(create,new LinearLayout.LayoutParams(-1,dp(50)));design.gap(content,14);
         content.addView(sideItem("对话","chat",true,()->showHome()));
         content.addView(sideItem("智能体","agent",false,this::agents));
+        content.addView(sideItem("模型服务","server",false,()->openPage("models",new Intent(this,ModelsActivity.class))));
         content.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
         content.addView(sideItem("工具","tool",false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
         content.addView(sideItem("插件管理","plug",false,()->openPage("plugins",new Intent(this,PluginsActivity.class))));

@@ -18,7 +18,7 @@ final class Ui {
     /** One medium face for the whole UI; created lazily so JVM unit tests never touch Android graphics. */
     private static Typeface medium;
     static Typeface medium(){if(medium==null)medium=Typeface.create("sans-serif-medium",Typeface.NORMAL);return medium;}
-    static int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfffafbfc,
+    static int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfff9f9f9,
         LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940;
     // Status colours exist only here. Every screen draws from these, so one state cannot end up
     // rendered in two different reds the way it did when the literals were copied between files.
@@ -59,7 +59,7 @@ final class Ui {
             WARNING_BG=0xff2a2419; WARNING_LINE=0xff594a2c;
             SUCCESS_BG=0xff172a22;
         }else{
-            INK=0xff1b1f24; MUTED=0xff6b7280; BG=0xfffafbfc;
+            INK=0xff1b1f24; MUTED=0xff6b7280; BG=0xfff9f9f9;
             LINE=0xffe5e7eb; SOFT=0xfff3f4f6; TINT=0xffeaf1fe;
             WHITE=Color.WHITE; SURFACE=Color.WHITE; SURFACE_ALT=0xfff7f8fa;
             DANGER=0xffb14940; WARNING=0xffb45309; SUCCESS=0xff1f7a52;

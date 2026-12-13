@@ -27,9 +27,9 @@
         <item name="colorOutline">#E5E7EB</item>
         <item name="android:colorAccent">#2563EB</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowBackground">#FAFBFC</item>
-        <item name="android:statusBarColor">#FAFBFC</item>
-        <item name="android:navigationBarColor">#FAFBFC</item>
+        <item name="android:windowBackground">#F9F9F9</item>
+        <item name="android:statusBarColor">#F9F9F9</item>
+        <item name="android:navigationBarColor">#F9F9F9</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowAnimationStyle">@style/PawWindowAnimation</item>
         <item name="shapeAppearanceLargeComponent">@style/PawShape.Large</item>

@@ -2,6 +2,6 @@
     <!-- Dark navigation icons require API 27; the base theme keeps the light warm fill only. -->
     <style name="AppTheme" parent="AppTheme.Base">
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:navigationBarColor">#FAFBFC</item>
+        <item name="android:navigationBarColor">#F9F9F9</item>
     </style>
 </resources>
