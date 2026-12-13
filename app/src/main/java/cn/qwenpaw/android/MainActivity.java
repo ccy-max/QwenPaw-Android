@@ -219,7 +219,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // detached at the end of the last transition — cached pages (homePage/chatPage) are reused.
         // Only a real screen change (nextTransition set) should animate it.
         View outgoing=(nextTransition!=0 && !cold && root!=null && root!=content)?root:null;
-        root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
+        // Cached pages (homePage/chatPage) are reused across visits. A page that took part in an
+        // earlier push was left translated/dimmed when its animation ended, and a plain reattach
+        // (nextTransition==0, e.g. showHome() from the chat menu) does not run an animation to
+        // reset it — the page would reappear shifted by 25% of the width. Always clear the
+        // transform on attach; the transition below re-applies it explicitly when it should slide.
+        root=content;root.setTranslationX(0f);root.setAlpha(1f);root.setLayerType(View.LAYER_TYPE_NONE,null);
+        root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
         // The drawer and its navigation panel are part of the Activity, not of each screen. They
         // used to be recreated (and the whole content view replaced) on every home/chat switch.
         if(drawer==null){
