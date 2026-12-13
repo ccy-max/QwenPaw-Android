@@ -573,12 +573,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         titleBox.setOnClickListener(v->{if(hasChat)chatActions(c.chat);});
         title=design.heading("QwenPaw",20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleBox.addView(title);
         titleBox.setContentDescription(hasChat?"对话标题，点击打开对话操作":"对话标题");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
-        top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()));
-        // 与搜索按钮同为 48dp；原来用 52dp 覆盖会让这颗图标大一圈，且 24dp 圆角不成正圆。
-        LinearLayout.LayoutParams moreGap=new LinearLayout.LayoutParams(dp(48),dp(48));moreGap.leftMargin=dp(6);
-        // Hamburger means navigation, so an empty chat opens the drawer instead of bouncing home.
-        top.addView(design.circleButton(hasChat?"对话操作":"打开侧边栏","menu",false,
-                v->{if(hasChat)chatActions(c.chat);else openDrawer();}),moreGap);
+        // The hamburger duplicated the title tap (对话操作) and, in an empty chat, had nothing to
+        // act on; the header keeps only back / title / search now.
+        LinearLayout.LayoutParams searchGap=new LinearLayout.LayoutParams(dp(48),dp(48));searchGap.leftMargin=dp(6);
+        top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()),searchGap);
         page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
         accountLine=null;
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
