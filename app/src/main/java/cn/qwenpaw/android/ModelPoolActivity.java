@@ -4,6 +4,7 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -212,6 +213,12 @@ public final class ModelPoolActivity extends ManagementActivity {
         box.addView(ui.outlineButton("高级参数（上下文长度、能力）",null,v->editConfig(m)),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
+        String thinking=thinkingSummary(m);
+        if(!thinking.isEmpty()){
+            box.addView(ui.outlineButton("思考强度（"+thinking+"）",null,v->{sheet.dismiss();editThinking(m);}),
+                new LinearLayout.LayoutParams(-1,-2));
+            ui.gap(box,8);
+        }
         box.addView(ui.outlineButton("探测多模态能力",null,v->probe(id)),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
@@ -238,9 +245,101 @@ public final class ModelPoolActivity extends ManagementActivity {
             r->notice("模型测试",ModelsActivity.describeTest(r)));
     }
 
+    /** Human summary used both in the model-operation row and as the selected state. */
+    static String thinkingSummary(JSONObject m){
+        JSONObject control=Json.object(m.opt("thinking_control"));
+        String kind=control.optString("kind");
+        if(kind.equals("effort")){
+            if(m.optBoolean("thinking_enabled",true)==false&&control.optBoolean("supports_off"))return "已关闭";
+            String effort=Json.str(m,"reasoning_effort");
+            return effort.isEmpty()?"跟随默认":ThinkingOptions.label(effort);
+        }
+        if(kind.equals("budget")){
+            if(m.optBoolean("thinking_enabled",true)==false&&control.optBoolean("supports_off"))return "已关闭";
+            int budget=m.optInt("thinking_budget",0);
+            return budget>0?budget+" tokens":"跟随默认";
+        }
+        return "";
+    }
+
+    /** Effort (low/high/max) or budget (tokens) selector, matching the model's declared control. */
+    private void editThinking(JSONObject m){
+        String id=Json.str(m,"id");
+        JSONObject control=Json.object(m.opt("thinking_control"));
+        String kind=control.optString("kind");
+        if(!kind.equals("effort")&&!kind.equals("budget")){notice("没有思考档位","这个模型没有声明可调整的思考强度。");return;}
+        LinearLayout box=ui.column();ui.padding(box,20,8);
+        TextView title=ui.text(Json.str(m,"name",id),13,Ui.INK);title.setTypeface(Typeface.MONOSPACE);box.addView(title);
+        ui.gap(box,6);
+        androidx.appcompat.app.AlertDialog[] dialog={null};
+        if(kind.equals("effort")){
+            box.addView(ui.text("选择这个模型每次调用时的推理强度。跟随默认表示不覆盖模型自身设置。",12,Ui.MUTED));
+            ui.gap(box,8);
+            java.util.List<String> levels=new java.util.ArrayList<>();levels.add("inherit");
+            if(control.optBoolean("supports_off"))levels.add("off");
+            JSONArray efforts=Json.array(control.opt("efforts"));
+            for(int i=0;i<efforts.length();i++){String level=efforts.optString(i);if(!level.isEmpty()&&!levels.contains(level))levels.add(level);}
+            String selected=m.optBoolean("thinking_enabled",true)==false&&control.optBoolean("supports_off")?"off":
+                (Json.str(m,"reasoning_effort").isEmpty()?"inherit":Json.str(m,"reasoning_effort"));
+            for(String level:levels){
+                String label=level.equals("inherit")?"跟随默认":ThinkingOptions.label(level);
+                boolean chosen=level.equals(selected);
+                LinearLayout option=ui.row();option.setPadding(14,ui.dp(10),14,ui.dp(10));
+                option.setBackground(ui.shape(chosen?Ui.TINT:Ui.WHITE,12,chosen?Ui.ACCENT:Ui.LINE));
+                TextView text=ui.text(label,14,chosen?Ui.ACCENT:Ui.INK);
+                option.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+                if(chosen){TextView check=ui.text("✓",15,Ui.ACCENT);option.addView(check);}
+                option.setOnClickListener(v->{dialog[0].dismiss();saveThinking(m,level,null);});
+                box.addView(option,new LinearLayout.LayoutParams(-1,-2));ui.gap(box,4);
+            }
+        }else{
+            int min=control.optInt("budget_min",1),max=control.optInt("budget_max",81920);
+            box.addView(ui.text("思考预算（tokens），范围 "+min+" – "+max+"。跟随默认表示不覆盖模型自身设置。",12,Ui.MUTED));
+            ui.gap(box,8);
+            android.widget.EditText tokens=new android.widget.EditText(this);
+            tokens.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);tokens.setHint("例如 4096");
+            int budget=m.optInt("thinking_budget",0);if(budget>0)tokens.setText(String.valueOf(budget));
+            tokens.setTextSize(14);ui.padding(tokens,12,10);tokens.setBackground(ui.shape(Ui.BG,10,Ui.LINE));
+            box.addView(tokens);ui.gap(box,8);
+            MaterialButton save=ui.outlineButton("保存",null,v->{
+                String raw=tokens.getText().toString().trim();
+                if(raw.isEmpty()){notice("请输入预算","留空可点「跟随默认」。");return;}
+                int value;
+                try{value=Integer.parseInt(raw);}catch(Exception e){notice("预算格式不正确","请输入整数 tokens。");return;}
+                if(value<min||value>max){notice("预算超出范围","请在 "+min+" – "+max+" 之间。");return;}
+                dialog[0].dismiss();saveThinking(m,"inherit",value);
+            });
+            box.addView(save,new LinearLayout.LayoutParams(-1,-2));ui.gap(box,6);
+            box.addView(ui.outlineButton("跟随默认",null,v->{dialog[0].dismiss();saveThinking(m,"inherit",null);}),new LinearLayout.LayoutParams(-1,-2));ui.gap(box,6);
+            if(control.optBoolean("supports_off"))box.addView(ui.outlineButton("关闭思考",null,v->{dialog[0].dismiss();saveThinking(m,"off",null);}),new LinearLayout.LayoutParams(-1,-2));
+        }
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.setFillViewport(true);scroll.addView(box);
+        android.widget.FrameLayout holder=new android.widget.FrameLayout(this);
+        holder.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,ui.dp(360)));
+        dialog[0]=new MaterialAlertDialogBuilder(this).setTitle("思考强度").setView(holder).setNegativeButton("取消",null).create();
+        dialog[0].show();
+    }
+
+    private void saveThinking(JSONObject m,String level,Integer budget){
+        JSONObject body=Json.obj();
+        if("inherit".equals(level)){
+            Json.put(body,"reasoning_effort",JSONObject.NULL);Json.put(body,"thinking_budget",JSONObject.NULL);Json.put(body,"thinking_enabled",JSONObject.NULL);
+        }else if("off".equals(level)){
+            Json.put(body,"reasoning_effort",JSONObject.NULL);Json.put(body,"thinking_budget",JSONObject.NULL);Json.put(body,"thinking_enabled",false);
+        }else if(budget!=null){
+            Json.put(body,"reasoning_effort",JSONObject.NULL);Json.put(body,"thinking_budget",budget);Json.put(body,"thinking_enabled",true);
+        }else{
+            Json.put(body,"reasoning_effort",level);Json.put(body,"thinking_budget",JSONObject.NULL);Json.put(body,"thinking_enabled",true);
+        }
+        String id=Json.str(m,"id");
+        task("正在保存思考强度…",
+            api->api.call("PUT","/models/"+ApiClient.enc(provider)+"/models/"+ApiClient.enc(id)+"/config",body),
+            r->{toast("已更新思考强度");load(0);});
+    }
+
     /**
      * Per-model overrides. Every field is optional server-side, so this sends only what this screen
-     * can set and leaves thinking control / generate kwargs to the desktop console.
+     * can set and leaves generate kwargs to the desktop console.
      */
     private void editConfig(JSONObject m){
         String id=Json.str(m,"id");
