@@ -67,8 +67,12 @@ final class ProcessGroups {
                 while(end+1<source.size()&&process(source.get(end+1))&&source.get(end+1).turn==turn)end++;
                 List<Transcript.Row> children=source.subList(i,end+1);
                 String segmentId=key(turn,children.get(0).id);
-                boolean open=expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true;
-                output.add(group(segmentId,turn,children,false,open));
+                // Inside a running turn, an earlier run can already be finished. It must read as a
+                // checked, collapsed chip even though a later segment is still spinning; keying the
+                // state off the turn left every earlier chip stuck on "正在执行中".
+                boolean segmentDone=children.stream().allMatch(x->x.done||x.failed||x.interrupted);
+                boolean open=expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):!segmentDone;
+                output.add(group(segmentId,turn,children,segmentDone,open));
                 if(open){
                     output.addAll(children);
                     output.add(moreRow(turn,segmentId));

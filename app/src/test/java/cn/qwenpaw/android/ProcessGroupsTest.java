@@ -8,6 +8,12 @@ public class ProcessGroupsTest {
     private List<String> ids(List<Transcript.Row> rows){return rows.stream().map(r->r.id).toList();}
     private List<String> visibleNonProcess(List<Transcript.Row> rows){return rows.stream().filter(r->!ProcessGroups.ui(r)).map(r->r.id).toList();}
     private List<Transcript.Row> loopTurn(){return List.of(row("think1","thinking",0),row("explain1","text",0),row("call1","tool",0),row("think2","thinking",0),row("explain2","text",0),row("call2","tool",0),row("file","file",0),row("think3","thinking",0),row("answer","text",0));}
+    /** Same turn with the last tool still running; the earlier runs are done. */
+    private List<Transcript.Row> liveLoopTurn(){
+        List<Transcript.Row> rows=new ArrayList<>(loopTurn());
+        rows.get(5).done=false;
+        return rows;
+    }
     private static Transcript.Row row(String id,String kind,int turn){Transcript.Row r=new Transcript.Row(id,kind,"assistant");r.turn=turn;r.text=id;r.done=true;return r;}
     private List<Transcript.Row> turn(){return List.of(row("thought","thinking",0),row("tool1","tool",0),row("file","file",0),row("thought2","thinking",0),row("tool2","tool",0),row("answer","text",0));}
 
@@ -19,28 +25,37 @@ public class ProcessGroupsTest {
     }
 
     @Test public void eachContiguousRunGetsItsOwnDisclosureWhileRunning(){
-        List<Transcript.Row> out=ProcessGroups.project(loopTurn(),true,new HashMap<>());
-        assertEquals(List.of("正在执行中… · 1 个步骤","正在执行中… · 2 个步骤",
-            "正在执行中… · 1 个步骤","正在执行中… · 1 个步骤"),
+        List<Transcript.Row> out=ProcessGroups.project(liveLoopTurn(),true,new HashMap<>());
+        assertEquals(List.of("已完成 1 个步骤","已完成 2 个步骤",
+            "正在执行中… · 1 个步骤","已完成 1 个步骤"),
             out.stream().filter(r->r.kind.equals("process")).map(r->r.title).toList());
         assertEquals(4,out.stream().filter(r->r.kind.equals("process")).count());
     }
 
-    @Test public void completedTurnStartsCollapsedAndRunningSegmentsStartOpen(){
-        List<Transcript.Row> done=ProcessGroups.project(loopTurn(),false,new HashMap<>());
-        assertTrue(done.stream().filter(r->r.kind.equals("process")).noneMatch(r->"true".equals(r.params)));
-        List<Transcript.Row> live=ProcessGroups.project(loopTurn(),true,new HashMap<>());
-        assertTrue(live.stream().filter(r->r.kind.equals("process")).allMatch(r->"true".equals(r.params)));
+    @Test public void finishedRunsInsideARunningTurnAreCheckedAndCollapsed(){
+        List<Transcript.Row> out=ProcessGroups.project(loopTurn(),true,new HashMap<>());
+        assertEquals(4,out.stream().filter(r->r.kind.equals("process")).count());
+        assertTrue(out.stream().filter(r->r.kind.equals("process")).allMatch(r->r.params.equals("false")&&r.title.startsWith("已完成")));
+        assertEquals(0,out.stream().filter(r->r.kind.equals("tool")||r.kind.equals("thinking")||r.kind.equals("processMore")).count());
     }
 
-    @Test public void expandingOneLiveSegmentDoesNotExpandTheOthers(){
+    @Test public void completedTurnStartsCollapsedAndOnlyRunningSegmentsStartOpen(){
+        List<Transcript.Row> done=ProcessGroups.project(loopTurn(),false,new HashMap<>());
+        assertTrue(done.stream().filter(r->r.kind.equals("process")).noneMatch(r->"true".equals(r.params)));
+        List<Transcript.Row> live=ProcessGroups.project(liveLoopTurn(),true,new HashMap<>());
+        assertEquals(1,live.stream().filter(r->r.kind.equals("process")&&r.params.equals("true")).count());
+        assertEquals("正在执行中… · 1 个步骤",live.stream().filter(r->r.kind.equals("process")&&r.params.equals("true")).findFirst().orElseThrow().title);
+    }
+
+    @Test public void expandingAFinishedLiveRunDoesNotOpenTheOthers(){
         Map<String,Boolean> state=new HashMap<>();
-        state.put("process:0:call1",false);
-        List<Transcript.Row> out=ProcessGroups.project(loopTurn(),true,state);
-        assertFalse(ids(out).contains("call1"));
-        assertEquals(0,out.stream().filter(r->r.id.equals("processMore:process:0:call1")).count());
+        state.put("process:0:think1",true);
+        List<Transcript.Row> out=ProcessGroups.project(liveLoopTurn(),true,state);
         assertTrue(ids(out).contains("think1"));
         assertEquals(1,out.stream().filter(r->r.id.equals("processMore:process:0:think1")).count());
+        assertFalse(ids(out).contains("call1"));
+        assertTrue(ids(out).contains("call2")); // the still-running segment is open by default
+        assertEquals(0,out.stream().filter(r->r.id.equals("processMore:process:0:call1")).count());
     }
 
     @Test public void explicitCollapseSurvivesFurtherStreamUpdates(){
@@ -67,7 +82,7 @@ public class ProcessGroupsTest {
 
     @Test public void earlierTurnsFoldIntoOneChipWhileTheLastTurnRuns(){
         List<Transcript.Row> two=new ArrayList<>(turn());
-        two.add(row("next","thinking",1));
+        Transcript.Row next=row("next","thinking",1);next.done=false;two.add(next);
         List<Transcript.Row> out=ProcessGroups.project(two,true,new HashMap<>());
         assertEquals(2,out.stream().filter(r->r.kind.equals("process")).count());
         assertEquals("false",out.get(0).params);
@@ -102,8 +117,10 @@ public class ProcessGroupsTest {
         List<Transcript.Row> done=ProcessGroups.project(source,false,new HashMap<>());
         assertEquals("已完成 2 个步骤",done.get(0).title);
         assertEquals("1 段思考 · 1 次工具调用",done.get(0).text);
+        source.get(0).done=false;
         List<Transcript.Row> running=ProcessGroups.project(source,true,new HashMap<>());
         assertEquals("正在执行中… · 2 个步骤",running.get(0).title);
+        source.get(0).done=true;
         source.get(0).failed=true;
         assertEquals("执行失败 · 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
         source.get(0).failed=false;source.get(0).interrupted=true;
@@ -126,7 +143,7 @@ public class ProcessGroupsTest {
         assertEquals(List.of("process:-1:think0:0","think0:0","text0:0",
             "process:-1:call:call0","call:call0","think1:0","text1:0",
             "process:-1:call:call1","call:call1","think2:0","text2:0",
-            "process:-1:call:call2","call:call2","final:0"),
+            "process:-1:call:call2","final:0"),
             ids(projected.stream().filter(r->!r.kind.equals("processMore")).toList()));
         assertEquals("intermediate",projected.stream().filter(r->r.id.equals("text0:0")).findFirst().orElseThrow().outputPhase);
     }
