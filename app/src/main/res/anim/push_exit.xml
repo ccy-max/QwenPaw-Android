@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Current page slides left a little and dims behind the incoming page. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
+    <translate android:fromXDelta="0" android:toXDelta="-25%"
+        android:duration="420" android:interpolator="@interpolator/paw_page_slide" />
+    <alpha android:fromAlpha="1.0" android:toAlpha="0.86"
+        android:duration="420" android:interpolator="@interpolator/paw_page_slide" />
+</set>

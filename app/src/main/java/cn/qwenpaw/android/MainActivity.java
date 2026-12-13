@@ -240,10 +240,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             int direction=nextTransition;nextTransition=0;
             // Property animation on one hardware layer; the old View Animation re-rendered the
             // entire drawer hierarchy for 450 ms on every screen swap.
+            // iOS-style push: the incoming screen enters from the right; going back it enters
+            // from the left. A short fade keeps text from flashing during the slide.
             contentHost.animate().cancel();
             contentHost.setLayerType(View.LAYER_TYPE_HARDWARE,null);
-            contentHost.setTranslationX(dp(18)*(direction>0?1:-1));
-            contentHost.setAlpha(0.72f);
+            contentHost.setTranslationX(dp(28)*(direction>0?1:-1));
+            contentHost.setAlpha(0.86f);
             contentHost.animate().translationX(0f).alpha(1f).setDuration(420)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
                 .withEndAction(()->contentHost.setLayerType(View.LAYER_TYPE_NONE,null)).start();
@@ -1754,7 +1756,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(now-previous<2500)return false;
         lastNavigation.put(key,now);return true;
     }
-    private void openPage(String key,Intent intent){if(allowNavigation(key)){startActivity(intent);overridePendingTransition(android.R.anim.fade_in,android.R.anim.fade_out);}}
+    private void openPage(String key,Intent intent){if(allowNavigation(key)){startActivity(intent);overridePendingTransition(R.anim.push_enter,R.anim.push_exit);}}
     private static final class MoreItem {
         final String header,title,icon;final boolean chevron,danger;final Runnable action;
         MoreItem(String header){this.header=header;this.title=null;this.icon=null;this.chevron=false;this.danger=false;this.action=null;}

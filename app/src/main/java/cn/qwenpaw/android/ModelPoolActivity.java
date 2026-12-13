@@ -213,12 +213,9 @@ public final class ModelPoolActivity extends ManagementActivity {
         box.addView(ui.outlineButton("高级参数（上下文长度、能力）",null,v->editConfig(m)),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
-        String thinking=thinkingSummary(m);
-        if(!thinking.isEmpty()){
-            box.addView(ui.outlineButton("思考强度（"+thinking+"）",null,v->{sheet.dismiss();editThinking(m);}),
-                new LinearLayout.LayoutParams(-1,-2));
-            ui.gap(box,8);
-        }
+        box.addView(ui.outlineButton("思考强度（"+thinkingSummary(m)+"）",null,v->{sheet.dismiss();editThinking(m);}),
+            new LinearLayout.LayoutParams(-1,-2));
+        ui.gap(box,8);
         box.addView(ui.outlineButton("探测多模态能力",null,v->probe(id)),
             new LinearLayout.LayoutParams(-1,-2));
         ui.gap(box,8);
@@ -259,7 +256,17 @@ public final class ModelPoolActivity extends ManagementActivity {
             int budget=m.optInt("thinking_budget",0);
             return budget>0?budget+" tokens":"跟随默认";
         }
-        return "";
+        // Models without a declared control still get a generic effort selector.
+        if(m.optBoolean("thinking_enabled",true)==false)return "已关闭";
+        String effort=Json.str(m,"reasoning_effort");
+        return effort.isEmpty()?"跟随默认":ThinkingOptions.label(effort);
+    }
+
+    /** Generic effort declaration for models whose pool entry omits thinking_control. */
+    private static JSONObject defaultEffortControl(){
+        JSONObject c=Json.obj();Json.put(c,"kind","effort");
+        Json.put(c,"efforts",Json.arr("minimal","low","medium","high","xhigh","max"));
+        Json.put(c,"supports_off",true);return c;
     }
 
     /** Effort (low/high/max) or budget (tokens) selector, matching the model's declared control. */
@@ -267,7 +274,7 @@ public final class ModelPoolActivity extends ManagementActivity {
         String id=Json.str(m,"id");
         JSONObject control=Json.object(m.opt("thinking_control"));
         String kind=control.optString("kind");
-        if(!kind.equals("effort")&&!kind.equals("budget")){notice("没有思考档位","这个模型没有声明可调整的思考强度。");return;}
+        if(!kind.equals("effort")&&!kind.equals("budget")){control=defaultEffortControl();kind="effort";}
         LinearLayout box=ui.column();ui.padding(box,20,8);
         TextView title=ui.text(Json.str(m,"name",id),13,Ui.INK);title.setTypeface(Typeface.MONOSPACE);box.addView(title);
         ui.gap(box,6);

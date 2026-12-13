@@ -260,8 +260,6 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             h.box.setContentDescription(r.text+(pending?"，发送中":failed?"，发送失败，可点按重试":""));
             return;
         }
-        if(r.kind.equals("typing")){            return;
-        }
         if(r.kind.equals("typing")){
             h.box.setPadding(activity.dp(8),activity.dp(6),activity.dp(8),activity.dp(10));h.box.setBackground(null);
             // Animation only: a text label here just adds noise, and the spinner already says "working".
