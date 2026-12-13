@@ -1705,14 +1705,40 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         int height=outer.getMeasuredHeight();
         int[] location=new int[2];anchor.getLocationOnScreen(location);
         int x=Math.max(dp(10),(getResources().getDisplayMetrics().widthPixels-width)/2);
-        // Sit just above the model row; fall back below it if there is no room above.
+        // Sit just above the anchor; fall back below it if there is no room above. When the panel is
+        // taller than either side (the context-usage card is ~480dp), the old fallback pushed it
+        // past the screen edge, leaving only its header visible at the bottom. Shrink the inner
+        // scroll region instead so the whole card fits above the anchor.
+        int top=statusBarHeightPx()+dp(8);
         int y=location[1]-height+dp(6);
-        if(y<statusBarHeightPx()+dp(8))y=location[1]+anchor.getHeight()-dp(6);
+        if(y<top){
+            int below=location[1]+anchor.getHeight()-dp(6);
+            if(below+height<=getResources().getDisplayMetrics().heightPixels-dp(8)){
+                y=below;
+            }else{
+                int avail=Math.max(dp(240),location[1]-top-dp(6));
+                shrinkScroll(body,height-avail);
+                height=avail;y=location[1]-height+dp(6);
+            }
+        }
         popup.setWidth(width);popup.setHeight(height);
         popup.showAtLocation(anchor,Gravity.NO_GRAVITY,x,y);
         return popup;
     }
 
+    /** Removes {@code overflow} px from the first ScrollView in the panel so a tall card fits. */
+    private void shrinkScroll(View body,int overflow){
+        if(overflow<=0||!(body instanceof ViewGroup))return;
+        ViewGroup group=(ViewGroup)body;
+        for(int i=0;i<group.getChildCount();i++){
+            View child=group.getChildAt(i);
+            if(child instanceof ScrollView){
+                ViewGroup.LayoutParams lp=child.getLayoutParams();
+                if(lp.height>0)lp.height=Math.max(dp(140),lp.height-overflow);
+                child.setLayoutParams(lp);return;
+            }
+        }
+    }
     private void hideKeyboard(){
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
         input.clearFocus();root.setFocusableInTouchMode(true);root.requestFocus();
