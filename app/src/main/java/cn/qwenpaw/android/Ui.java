@@ -123,6 +123,23 @@ final class Ui {
             }
         };
     }
+    /** Spinner adapter for form fields: 14sp in both the closed field and the dropdown. */
+    ArrayAdapter<String> fieldAdapter(java.util.List<String> items){
+        return new ArrayAdapter<String>(context,android.R.layout.simple_spinner_item,items){
+            private TextView style(View convert){
+                TextView t=convert instanceof TextView tv?tv:new TextView(getContext());
+                t.setTextSize(14);t.setTextColor(INK);t.setIncludeFontPadding(false);
+                t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;
+            }
+            @Override public View getView(int position,View convert,ViewGroup parent){
+                TextView t=style(convert);t.setText(getItem(position));return t;
+            }
+            @Override public View getDropDownView(int position,View convert,ViewGroup parent){
+                TextView t=style(convert);t.setText(getItem(position));
+                t.setPadding(dp(16),dp(13),dp(16),dp(13));return t;
+            }
+        };
+    }
     TextView heading(String s,int size){TextView t=text(s,size,INK);t.setTypeface(medium());return t;}
     GradientDrawable shape(int color,int radius,int border){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(border!=0)d.setStroke(dp(1),border);return d;}
     /** Rounded on top only: for panels that sit flush against the bottom edge of the screen. */
