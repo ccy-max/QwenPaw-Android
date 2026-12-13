@@ -340,6 +340,17 @@ public final class ChatController {
             selectAgent(chosen,restore);
         });
     }
+    /**
+     * Reloads only the agent list after it changed elsewhere (create/edit/delete in the console).
+     * Unlike {@link #start(boolean)} this must not reset the open chat or the draft, so it updates
+     * the array in place and repaints.
+     */
+    public void reloadAgents(Runnable completed) {
+        if(!loggedIn)return;
+        task(a->Json.object(a.call("GET","/agents",null)),r->{
+            agents=Json.array(r.opt("agents"));emit();if(completed!=null)completed.run();
+        });
+    }
     /** Cold-start restore: reuse the loaded agent list when possible, otherwise start from scratch. */
     public void restoreLastChat() {
         if(!loggedIn)return;

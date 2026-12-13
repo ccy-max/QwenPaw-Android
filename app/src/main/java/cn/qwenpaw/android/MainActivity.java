@@ -115,7 +115,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private View homeEmpty;
     private TextView emptyHeadline, emptyIntro;
     private MaterialButton emptyAction;
-    private MaterialButton homeWorkspacePill,homeAllPill,homeArchivedPill;
+    private TextView homeWorkspacePill;
+    private MaterialButton homeAllPill,homeArchivedPill;
     private LinearLayout statusBanner;
     private TextView statusText,statusRetry;
     private ImageView statusIcon;
@@ -314,7 +315,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout brand=row();brand.setPadding(0,dp(4),0,dp(14));brand.addView(design.icon("paw",ACCENT,28));TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);content.addView(brand);
         design.gap(content,16);
         content.addView(sideItem("对话","chat",true,()->showHome()));
-        content.addView(sideItem("智能体","agent",false,this::agents));
+        content.addView(sideItem("智能体","agent",false,()->openPage("agents",new Intent(this,AgentsActivity.class))));
         content.addView(sideItem("模型服务","server",false,()->openPage("models",new Intent(this,ModelsActivity.class))));
         content.addView(sideItem("技能","spark",false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
         content.addView(sideItem("工具","tool",false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
@@ -451,9 +452,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      */
     private void fullscreenInput(){
         final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_DeviceDefault_Light_NoActionBar);
-        LinearLayout page=column();page.setBackgroundColor(Ui.BG);page.setPadding(dp(16),dp(18),dp(16),dp(10));
-        LinearLayout head=row();head.addView(design.heading("编辑消息",18),new LinearLayout.LayoutParams(0,-2,1));
-        MaterialButton close=design.iconButton("关闭全屏编辑","close",v->dialog.dismiss());head.addView(close,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        LinearLayout page=column();page.setBackgroundColor(Ui.BG);page.setPadding(dp(16),dp(14),dp(16),dp(10));
+        // The full-screen dialog draws under the status bar; pad by the system inset so the title
+        // row is not glued to the clock. Same treatment as the drawer/MainActivity root.
+        page.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(dp(16),dp(14)+insets.getSystemWindowInsetTop(),dp(16),dp(10)+insets.getSystemWindowInsetBottom());return insets;});
+        page.requestApplyInsets();
+        LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);head.addView(design.heading("编辑消息",18),new LinearLayout.LayoutParams(0,-2,1));
+        // Match the rest of the app's chrome: hairline circle instead of a bare glyph.
+        MaterialButton close=design.circleButton("关闭全屏编辑","close",false,v->dialog.dismiss());head.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
         page.addView(head,new LinearLayout.LayoutParams(-1,-2));
         EditText edit=field("输入内容…",input==null?"":input.getText().toString());
         edit.setSingleLine(false);edit.setGravity(Gravity.TOP|Gravity.START);
@@ -731,14 +737,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         top.addView(design.circleButton("打开侧边栏","menu",false,v->openDrawer()));
         // The account name used to sit here; the agent picker is the thing worth one tap, so it
         // takes that slot and the account moves fully into the drawer.
-        homeWorkspacePill=design.pill(agentName(),"robot",false,v->agents());
-        homeWorkspacePill.setSingleLine(true);homeWorkspacePill.setEllipsize(TextUtils.TruncateAt.END);
+        homeWorkspacePill=design.agentSwitcher(agentName(),v->agents(v));
         // Reserve room for menu/inbox/plus first; a long agent name must never push the composer
         // button off screen (it used to).
         int fixed=dp(196);
         homeWorkspacePill.setMaxWidth(Math.max(dp(88),getResources().getDisplayMetrics().widthPixels-fixed));
         homeWorkspacePill.setContentDescription("切换智能体");
-        LinearLayout.LayoutParams agentParams=new LinearLayout.LayoutParams(-2,dp(48));agentParams.leftMargin=dp(8);
+        LinearLayout.LayoutParams agentParams=new LinearLayout.LayoutParams(-2,dp(44));agentParams.leftMargin=dp(4);
         top.addView(homeWorkspacePill,agentParams);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         FrameLayout inboxBox=new FrameLayout(this);
@@ -753,13 +758,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);
-        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(46));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
+        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(40));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
         // Search moved out of its own toggle button and into the empty space right of the tabs;
         // the button it used to live in now opens the inbox.
         homeSearch=field("","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
         // The row is a set of pills (46–48dp, fully rounded); a 14dp field radius read as a
         // different component. Match the pill curvature at this height.
-        homeSearch.setBackground(design.shape(Ui.SURFACE,23,Ui.LINE));
+        homeSearch.setBackground(design.shape(Ui.SURFACE,20,Ui.LINE));
         // 52dp of vertical padding inside a 40dp row clipped the text; centre it instead.
         homeSearch.setPadding(dp(14),0,dp(14),0);homeSearch.setGravity(Gravity.CENTER_VERTICAL);
         homeSearch.setMinHeight(0);homeSearch.setMinimumHeight(0);
@@ -782,10 +787,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         searchBox.addView(homeSearch,new FrameLayout.LayoutParams(-1,-1));
         searchBox.addView(searchHint,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout tabs=row();tabs.setGravity(Gravity.CENTER_VERTICAL);
-        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(50)));
-        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(46),1);searchParams.leftMargin=dp(8);
+        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(44)));
+        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(40),1);searchParams.leftMargin=dp(8);
         tabs.addView(searchBox,searchParams);
-        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(50));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
+        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(44));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
         addStatusBanner(page);
         FrameLayout center=new FrameLayout(this);
         homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));
@@ -1189,9 +1194,31 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private String loopName(JSONObject mode){String id=Json.str(mode,"id","default");String name=Json.str(mode,"name",id);if(Json.str(mode,"source","builtin").equals("builtin"))return switch(id){case "default"->"默认";case "goal"->"目标";case "mission","task"->"任务";case "advisor"->"顾问";default->name;};JSONObject labels=mode.optJSONObject("name_i18n");return labels==null?name:Json.str(labels,"zh-CN",Json.str(labels,"zh",name));}
     private String levelName(String level){return switch(level){case "STRICT"->"全部审批";case "SMART"->"智能审批";case "OFF"->"免审批";default->"自动审批";};}
     private String levelShort(String level){return switch(level){case "STRICT"->"全审";case "SMART"->"智能";case "OFF"->"免审";default->"自动";};}
-    private void agents(){
-        ArrayList<JSONObject> data=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();for(int i=0;i<c.agents.length();i++){JSONObject a=c.agents.optJSONObject(i);if(a.optBoolean("enabled",true)&&a.optBoolean("available_in_chat",true)){data.add(a);labels.add(a.optString("name")+"\n"+a.optString("workspace_dir"));}}
-        showChoices("智能体","选择与你一起工作的智能体",labels,index->c.selectAgent(data.get(index).optString("id"),false));
+    private void agents(View anchor){
+        ArrayList<JSONObject> data=new ArrayList<>();
+        for(int i=0;i<c.agents.length();i++){JSONObject a=c.agents.optJSONObject(i);if(a!=null&&a.optBoolean("enabled",true)&&a.optBoolean("available_in_chat",true))data.add(a);}
+        if(data.isEmpty()){notice("暂无可用智能体");return;}
+        // Qoder-style dropdown anchored under the header trigger. A plain PopupMenu renders system
+        // checkboxes, which clash with the app's rounded card language; a small PopupWindow keeps
+        // the row styling (current row tinted + trailing check) consistent with the rest of the UI.
+        LinearLayout box=column();box.setBackground(design.shape(Ui.SURFACE,14,Ui.LINE));box.setPadding(dp(6),dp(6),dp(6),dp(6));
+        PopupWindow[] popRef=new PopupWindow[1];
+        for(JSONObject a:data){
+            String id=a.optString("id");boolean selected=id.equals(c.agent);
+            LinearLayout row=row();row.setMinimumHeight(dp(44));row.setPadding(dp(12),0,dp(10),0);
+            row.setBackground(selected?design.shape(Ui.TINT,10,0):design.ripple(Color.TRANSPARENT,10));
+            TextView label=design.heading(a.optString("name",id),15);label.setTextColor(selected?ACCENT:INK);label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            if(selected)row.addView(design.icon("check",ACCENT,16),new LinearLayout.LayoutParams(dp(16),dp(16)));
+            row.setOnClickListener(v->{if(popRef[0]!=null)popRef[0].dismiss();if(!selected)c.selectAgent(id,false);});
+            box.addView(row,new LinearLayout.LayoutParams(-1,dp(44)));
+        }
+        PopupWindow pop=new PopupWindow(box,ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        popRef[0]=pop;pop.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        pop.setOutsideTouchable(true);pop.setFocusable(true);pop.setElevation(dp(8));
+        box.measure(View.MeasureSpec.makeMeasureSpec(dp(280),View.MeasureSpec.AT_MOST),View.MeasureSpec.UNSPECIFIED);
+        pop.setWidth(Math.max(anchor.getWidth(),box.getMeasuredWidth()));
+        pop.showAsDropDown(anchor,0,dp(4));
     }
     /** Rows of the model picker: a provider heading, a selectable model, or a "show more" control. */
     private static final class ModelRow{
@@ -1826,7 +1853,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         items.add(new MoreItem("刷新 / 重连","loop",false,false,()->{
             if(allowNavigation("reconnect")){notice("正在刷新…");if("home".equals(screen)){loadHomeChats();c.refreshChatGroups();}else{c.statusError=false;c.status="正在重新连接…";c.emit();c.refreshCatalog();c.refreshChats(false);c.refreshChatGroups();if(c.chat!=null)c.reconnect();}}
         }));
-        items.add(new MoreItem("智能体"));
+        items.add(new MoreItem("智能体","agent",true,false,()->openPage("agents",new Intent(this,AgentsActivity.class))));
         items.add(new MoreItem("技能","spark",true,false,()->openPage("skills",new Intent(this,SkillsActivity.class))));
         items.add(new MoreItem("工具","tool",true,false,()->openPage("tools",new Intent(this,ToolsActivity.class))));
         items.add(new MoreItem("技能池管理","folder",true,false,()->openPage("skill-pool",new Intent(this,SkillsActivity.class).putExtra("pool",true))));

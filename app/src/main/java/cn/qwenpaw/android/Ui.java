@@ -234,11 +234,34 @@ final class Ui {
         // MaterialButton insets its background by 4dp for elevation, so a 46dp pill painted only
         // 38dp tall and looked shorter than the adjacent search field. Let the shape fill the view.
         b.setInsetTop(0);b.setInsetBottom(0);
-        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(23));b.setPadding(dp(14),0,dp(14),0);
-        b.setIconSize(dp(16));b.setIconPadding(dp(6));
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(20));b.setPadding(dp(14),0,dp(14),0);
+        b.setIconSize(dp(15));b.setIconPadding(dp(6));
         if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
         else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
-        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(46)));return b;
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(40)));return b;
+    }
+    /**
+     * Borderless agent switcher in the home header: plain label with a chevron on the trailing
+     * side, like Qoder CN. The old bordered pill read as a second "tab" next to 全部/已归档 and
+     * competed with them; a text trigger keeps the header calm and clearly opens a menu.
+     */
+    TextView agentSwitcher(String label,View.OnClickListener click){
+        // A TextView, not a MaterialButton: MaterialButton's icon gravity refused to place the
+        // chevron after the label in this style, leaving it on the wrong side. A trailing compound
+        // drawable puts "Name ⌄" exactly like Qoder CN and stays under our control.
+        TextView t=heading(label,16);
+        t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        Glyph chevron=new Glyph("chevronDown",INK);
+        chevron.setBounds(0,0,dp(18),dp(18));
+        t.setCompoundDrawables(null,null,chevron,null);
+        t.setCompoundDrawablePadding(dp(4));
+        t.setPadding(dp(8),0,dp(6),0);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x15216653),null,shape(SURFACE,12,0)));
+        t.setClickable(true);t.setFocusable(true);
+        t.setOnClickListener(click);
+        t.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(44)));
+        return t;
     }
     Drawable ripple(int color,int radius){return new RippleDrawable(ColorStateList.valueOf(0x15216653),shape(color,radius,0),shape(SURFACE,radius,0));}
 
@@ -419,6 +442,7 @@ final class Ui {
             case "expand"->"M4,9V4H9 M15,4H20V9 M20,15V20H15 M9,20H4V15";
             case "server"->"M4,3H20V10H4Z M4,14H20V21H4Z M7,6.5H7.1 M7,17.5H7.1 M15,6.5H17 M15,17.5H17";
             case "settings"->"M4,6H20 M4,12H20 M4,18H20 M8,3V9 M16,9V15 M10,15V21";
+            case "edit"->"M4,20L4,16L16,4L20,8L8,20H4Z M14,6L18,10";
             case "gear"->"M12,8a4,4 0,1 0,0.01,0 M19.4,15a1.6,1.6 0,0 0,0.3 1.8l0.1,0.1l-2.2,2.2l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,-0.3l-0.1,0.1a1.6,1.6 0,0 0,-1 1.5V21h-3.1v-0.2a1.6,1.6 0,0 0,-1,-1.5l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,0.3l-0.1,0.1L4.2,17l0.1,-0.1a1.6,1.6 0,0 0,0.3,-1.8l-0.1,-0.1a1.6,1.6 0,0 0,-1.5,-1H3v-3.1h0.2a1.6,1.6 0,0 0,1.5,-1l0.1,-0.1a1.6,1.6 0,0 0,-0.3,-1.8L4.2,7l2.2,-2.2l0.1,0.1a1.6,1.6 0,0 0,1.8,0.3l0.1,-0.1a1.6,1.6 0,0 0,1,-1.5V3h3.1v0.2a1.6,1.6 0,0 0,1,1.5l0.1,0.1a1.6,1.6 0,0 0,1.8,-0.3L19.8,7l-0.1,0.1a1.6,1.6 0,0 0,-0.3,1.8l0.1,0.1a1.6,1.6 0,0 0,1.5,1H21v3.1h-0.2a1.6,1.6 0,0 0,-1.4,1Z";
             default->"M12,3L21,12L12,21L3,12Z";
         };}
