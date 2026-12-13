@@ -53,6 +53,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private LinearLayout titleBox;
     /** Direction of the next screen change: +1 forward (home→chat), -1 back, 0 none. Consumed by setRoot. */
     private int nextTransition;
+    // Bumped on every screen swap. ViewPropertyAnimator.cancel() still fires the previous
+    // runnable passed to withEndAction(), so a transition that was superseded must not touch
+    // contentHost any more — otherwise it removes the page the newer transition just installed.
+    private int transitionSeq;
     /** Account the sign-in form edits; empty adds a new one. connectFrom detects a sign-in completed while the form is shown. */
     private String loginTarget="";
     private int connectFrom;
@@ -253,6 +257,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // startAnimation(drawer) repainted the drawer, its scrim and the whole list underneath.
         if(nextTransition!=0){
             int direction=nextTransition;nextTransition=0;
+            final int seq=++transitionSeq;
             final View old=outgoing;
             final boolean forward=direction>0;
             int w=contentHost.getWidth()>0?contentHost.getWidth():getResources().getDisplayMetrics().widthPixels;
@@ -278,7 +283,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 }
                 root.animate().translationX(0f).alpha(1f).setDuration(420).setInterpolator(ease)
                     .withEndAction(()->{
-                        contentHost.removeView(old);
+                        // Superseded by a newer swap: this callback fired from cancel(), not
+                        // because the animation actually finished. Leave everything to the
+                        // latest transition; touching contentHost here is what caused the blank.
+                        if(seq!=transitionSeq)return;
+                        if(old!=root&&old.getParent()==contentHost)contentHost.removeView(old);
                         old.setLayerType(View.LAYER_TYPE_NONE,null);
                         root.setLayerType(View.LAYER_TYPE_NONE,null);
                         contentHost.setLayerType(View.LAYER_TYPE_NONE,null);
@@ -287,7 +296,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // Cold start / no previous page: just fade the new page in.
                 root.setAlpha(0.86f);
                 root.animate().alpha(1f).setDuration(300).setInterpolator(ease)
-                    .withEndAction(()->contentHost.setLayerType(View.LAYER_TYPE_NONE,null)).start();
+                    .withEndAction(()->{if(seq==transitionSeq)contentHost.setLayerType(View.LAYER_TYPE_NONE,null);}).start();
             }
         }
     }
