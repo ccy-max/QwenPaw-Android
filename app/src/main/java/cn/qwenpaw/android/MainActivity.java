@@ -1062,10 +1062,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             h.name.setText(Json.str(chat,"name","New Chat"));
             h.pin.setVisibility(chat.optBoolean("pinned")?View.VISIBLE:View.GONE);
             h.pin.setContentDescription("已置顶");
-            String dotState=unread?"unread":running?"running":"idle";
+            // Running wins over unread: a chat that is still generating must look active (accent)
+            // even though its updated_at also makes it "unread"; green is reserved for finished
+            // replies you have not opened yet.
+            String dotState=running?"running":unread?"unread":"idle";
             if(!dotState.equals(h.dotState)){
                 h.dotState=dotState;
-                h.dot.setBackground(design.shape(unread?Ui.SUCCESS:running?ACCENT:Ui.LINE,4,0));
+                h.dot.setBackground(design.shape(running?ACCENT:unread?Ui.SUCCESS:Ui.LINE,4,0));
             }
             h.dot.setVisibility(View.VISIBLE);
             h.detail.setText(ChatHistory.displayTime(chat)+(running?" · 运行中":""));
