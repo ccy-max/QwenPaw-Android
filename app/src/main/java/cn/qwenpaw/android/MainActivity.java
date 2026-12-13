@@ -207,6 +207,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     public EditText field(String hint,String value){EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setHint(hint);e.setText(value);e.setTextSize(14);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setSingleLine(true);e.setPadding(dp(16),dp(14),dp(16),dp(14));e.setBackground(design.shape(Ui.SURFACE,14,Ui.LINE));e.setMinHeight(dp(52));return e;}
     private void label(LinearLayout parent,String label){TextView t=text(label,11,MUTED);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(2),dp(10),0,dp(6));parent.addView(t,p);}
     private void setRoot(LinearLayout content){
+        // Capture the page currently on screen before `root` is replaced. contentHost is cleared
+        // a few lines below, so this reference is the only way to keep the outgoing page alive
+        // for the two-layer push. Null on cold start (no previous page to animate out).
+        boolean cold=(drawer==null);
+        // The outgoing page is the previous `root` reference, even though its view may have been
+        // detached at the end of the last transition — cached pages (homePage/chatPage) are reused.
+        // Only a real screen change (nextTransition set) should animate it.
+        View outgoing=(nextTransition!=0 && !cold && root!=null && root!=content)?root:null;
         root=content;root.setBackgroundColor(BG);root.setPadding(dp(16),0,dp(16),dp(8));
         // The drawer and its navigation panel are part of the Activity, not of each screen. They
         // used to be recreated (and the whole content view replaced) on every home/chat switch.
@@ -221,6 +229,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             });contentHost.requestApplyInsets();
         }else{
             contentHost.removeAllViews();
+        }
+        // Keep the outgoing screen as a background layer during the push so both pages move —
+        // otherwise only the new page animates and the switch reads as a plain slide.
+        if(outgoing!=null){
+            // Background (old) first, incoming page on top so it slides over the old one.
+            contentHost.removeView(outgoing);
+            contentHost.addView(outgoing,new FrameLayout.LayoutParams(-1,-1));
         }
         contentHost.addView(root,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
         String sideSignature=c.accountLabel()+"|"+c.loggedIn+"|"+updater.version();
@@ -238,17 +253,42 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // startAnimation(drawer) repainted the drawer, its scrim and the whole list underneath.
         if(nextTransition!=0){
             int direction=nextTransition;nextTransition=0;
-            // Property animation on one hardware layer; the old View Animation re-rendered the
-            // entire drawer hierarchy for 450 ms on every screen swap.
-            // iOS-style push: the incoming screen enters from the right; going back it enters
-            // from the left. A short fade keeps text from flashing during the slide.
-            contentHost.animate().cancel();
+            final View old=outgoing;
+            final boolean forward=direction>0;
+            int w=contentHost.getWidth()>0?contentHost.getWidth():getResources().getDisplayMetrics().widthPixels;
+            final float fullWidth=w;
+            android.view.animation.Interpolator ease=new android.view.animation.DecelerateInterpolator(1.6f);
             contentHost.setLayerType(View.LAYER_TYPE_HARDWARE,null);
-            contentHost.setTranslationX(dp(28)*(direction>0?1:-1));
-            contentHost.setAlpha(0.86f);
-            contentHost.animate().translationX(0f).alpha(1f).setDuration(420)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
-                .withEndAction(()->contentHost.setLayerType(View.LAYER_TYPE_NONE,null)).start();
+            if(old!=null){
+                // Two-layer iOS push: incoming slides in from the right while the old page
+                // retreats left and dims. Going back reverses both directions.
+                old.setLayerType(View.LAYER_TYPE_HARDWARE,null);
+                if(forward){
+                    root.setTranslationX(fullWidth);
+                    root.setAlpha(1f);
+                    old.setTranslationX(0f);old.setAlpha(1f);
+                    old.animate().translationX(-fullWidth*0.25f).alpha(0.86f)
+                        .setDuration(420).setInterpolator(ease).start();
+                }else{
+                    root.setTranslationX(-fullWidth*0.25f);
+                    root.setAlpha(0.86f);
+                    old.setTranslationX(0f);old.setAlpha(1f);
+                    old.animate().translationX(fullWidth).setDuration(420)
+                        .setInterpolator(ease).start();
+                }
+                root.animate().translationX(0f).alpha(1f).setDuration(420).setInterpolator(ease)
+                    .withEndAction(()->{
+                        contentHost.removeView(old);
+                        old.setLayerType(View.LAYER_TYPE_NONE,null);
+                        root.setLayerType(View.LAYER_TYPE_NONE,null);
+                        contentHost.setLayerType(View.LAYER_TYPE_NONE,null);
+                    }).start();
+            }else{
+                // Cold start / no previous page: just fade the new page in.
+                root.setAlpha(0.86f);
+                root.animate().alpha(1f).setDuration(300).setInterpolator(ease)
+                    .withEndAction(()->contentHost.setLayerType(View.LAYER_TYPE_NONE,null)).start();
+            }
         }
     }
     private LinearLayout sidePanel(){
