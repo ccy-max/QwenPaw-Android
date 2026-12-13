@@ -234,6 +234,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             contentHost=new FrameLayout(this);
             drawer.addView(contentHost,new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
             drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+            // Chat screens lock the drawer to keep edge swipes away from message gestures, but the
+            // menu button still has to open it. Unlocking happens on open; re-lock as soon as the
+            // panel closes so swipe behaviour in chat stays unchanged.
+            drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener(){
+                @Override public void onDrawerClosed(View panel){
+                    if("chat".equals(screen)&&drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+                }
+            });
             setContentView(drawer);
             contentHost.setOnApplyWindowInsetsListener((v,insets)->{
                 v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;
@@ -368,7 +376,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private AppPrefs appPrefs(){return ((PawApplication)getApplication()).appPrefs;}
 
-    private void openDrawer(){if(drawer!=null)drawer.openDrawer(drawerPanel);}
+    private void openDrawer(){
+        if(drawer==null)return;
+        drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+        drawer.openDrawer(drawerPanel);
+    }
     private void closeDrawer(){if(drawer!=null&&drawerPanel!=null)drawer.closeDrawer(drawerPanel);}
     private Spinner spinner(String[] values,int selected){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values){
         @Override public View getView(int position,View convert,ViewGroup parent){TextView t=design.heading(getItem(position),14);t.setPadding(dp(10),0,0,0);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
@@ -554,13 +566,19 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
-        titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));titleBox.setOnClickListener(v->{if(c.chat==null)showHome();else chatActions(c.chat);});
+        // A brand-new chat has no document yet, so it has no actions to manage. Both the title and
+        // the menu button used to fall back to showHome(), which made the menu look like "back".
+        final boolean hasChat=c.chat!=null;
+        titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));
+        titleBox.setOnClickListener(v->{if(hasChat)chatActions(c.chat);});
         title=design.heading("QwenPaw",20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleBox.addView(title);
-        titleBox.setContentDescription("对话标题，点击打开对话操作");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
+        titleBox.setContentDescription(hasChat?"对话标题，点击打开对话操作":"对话标题");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
         top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()));
         // 与搜索按钮同为 48dp；原来用 52dp 覆盖会让这颗图标大一圈，且 24dp 圆角不成正圆。
         LinearLayout.LayoutParams moreGap=new LinearLayout.LayoutParams(dp(48),dp(48));moreGap.leftMargin=dp(6);
-        top.addView(design.circleButton("对话操作","menu",false,v->{if(c.chat==null)showHome();else chatActions(c.chat);}),moreGap);
+        // Hamburger means navigation, so an empty chat opens the drawer instead of bouncing home.
+        top.addView(design.circleButton(hasChat?"对话操作":"打开侧边栏","menu",false,
+                v->{if(hasChat)chatActions(c.chat);else openDrawer();}),moreGap);
         page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
         accountLine=null;
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
