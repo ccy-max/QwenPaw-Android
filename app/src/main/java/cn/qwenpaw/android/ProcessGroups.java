@@ -67,10 +67,13 @@ final class ProcessGroups {
                 while(end+1<source.size()&&process(source.get(end+1))&&source.get(end+1).turn==turn)end++;
                 List<Transcript.Row> children=source.subList(i,end+1);
                 String segmentId=key(turn,children.get(0).id);
-                // Inside a running turn, an earlier run can already be finished. It must read as a
-                // checked, collapsed chip even though a later segment is still spinning; keying the
-                // state off the turn left every earlier chip stuck on "正在执行中".
-                boolean segmentDone=children.stream().allMatch(x->x.done||x.failed||x.interrupted);
+                // A run counts as finished only once the agent has moved on to new narration after
+                // it. Steps completing is not enough: the model often pauses between a tool result
+                // and its next thought, and marking the chip green there made it flip back to
+                // "正在执行中" as soon as the next step arrived. If the pause is real, the chip stays
+                // spinning/open until the next assistant text lands (or the turn ends).
+                boolean childrenDone=children.stream().allMatch(x->x.done||x.failed||x.interrupted);
+                boolean segmentDone=childrenDone&&hasLaterNarration(source,end,turn);
                 boolean open=expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):!segmentDone;
                 output.add(group(segmentId,turn,children,segmentDone,open));
                 if(open){
@@ -105,6 +108,16 @@ final class ProcessGroups {
             output.add(typing);
         }
         return output;
+    }
+
+    /** True when an assistant text block of the same turn appears after {@code end}. */
+    private static boolean hasLaterNarration(List<Transcript.Row> source,int end,int turn){
+        for(int j=end+1;j<source.size();j++){
+            Transcript.Row r=source.get(j);
+            if(r.turn!=turn)return false;
+            if(assistantText(r))return true;
+        }
+        return false;
     }
 
     static String turnKey(int turn){return "process:"+turn;}

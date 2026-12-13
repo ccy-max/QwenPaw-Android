@@ -90,6 +90,16 @@ public class ProcessGroupsTest {
         assertEquals("true",lastChip.params); // the running turn's segment is open
     }
 
+    @Test public void completedStepsWaitForNextNarrationBeforeTurningGreen(){
+        Transcript.Row tool=row("slow","tool",0);tool.done=true;
+        List<Transcript.Row> pending=ProcessGroups.project(List.of(tool),true,new HashMap<>());
+        assertEquals("正在执行中… · 1 个步骤",pending.get(0).title);
+        assertEquals("true",pending.get(0).params);
+        List<Transcript.Row> withNarration=ProcessGroups.project(List.of(tool,row("narration","text",0)),true,new HashMap<>());
+        assertEquals("已完成 1 个步骤",withNarration.get(0).title);
+        assertEquals("false",withNarration.get(0).params);
+    }
+
     @Test public void finishedTurnIgnoresLiveSegmentExpansionAndFoldsShut(){
         Map<String,Boolean> state=new HashMap<>();
         state.put("process:0:thought",true);
