@@ -71,6 +71,9 @@ final class AppPrefs {
     }
 
     Context context(){return context;}
+    /** Free-form key/value storage (e.g. per-chat "seen" timestamps). */
+    String string(String key,String fallback){return prefs.getString(key,fallback);}
+    void putString(String key,String value){prefs.edit().putString(key,value).apply();}
     int theme(){return theme;}
     int fontIndex(){return fontIndex;}
     float fontScale(){return FONT_SCALES[fontIndex];}

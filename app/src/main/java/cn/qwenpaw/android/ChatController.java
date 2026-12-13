@@ -37,6 +37,13 @@ public final class ChatController {
     public boolean chatGroupsLoading=false;
     /** True when the current status should render as an error banner rather than progress. */
     public boolean statusError=false;
+    /**
+     * Wall-clock point (elapsedRealtime) before which a "正在恢复连接…" status must stay hidden.
+     * Reconnects usually succeed in a few hundred milliseconds; showing the banner immediately
+     * made every entry into a running chat flash an alarming strip. The UI also schedules an emit
+     * for this deadline so a genuinely long reconnect still surfaces after five seconds.
+     */
+    public long reconnectVisibleAt=0;
     private ChatListRequest activeChatList;
     private static final class ChatListRequest {
         final boolean archived;
@@ -763,7 +770,9 @@ public final class ChatController {
         cancelRecovery();settleRevision++;
         if(!reconnecting || !turn.active())turn.begin();
         long turnId=turn.id();
-        long target=generation;ApiClient client=api();Call call=client.stream(body);stream=call;running=true;streamHardReject=false;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";emit();
+        long target=generation;ApiClient client=api();Call call=client.stream(body);stream=call;running=true;streamHardReject=false;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";
+        if(reconnecting){reconnectVisibleAt=SystemClock.elapsedRealtime()+5000;main.postDelayed(this::emit,5150);}else reconnectVisibleAt=0;
+        emit();
         recovery.streamStarted(reconnecting,SystemClock.elapsedRealtime());startWatchdog(turnId,call);
         final boolean[] received={false};
         io.execute(()->{

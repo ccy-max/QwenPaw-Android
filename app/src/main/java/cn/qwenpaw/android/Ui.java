@@ -251,11 +251,11 @@ final class Ui {
         // MaterialButton insets its background by 4dp for elevation, so a 46dp pill painted only
         // 38dp tall and looked shorter than the adjacent search field. Let the shape fill the view.
         b.setInsetTop(0);b.setInsetBottom(0);
-        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(20));b.setPadding(dp(14),0,dp(14),0);
-        b.setIconSize(dp(15));b.setIconPadding(dp(6));
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(18));b.setPadding(dp(12),0,dp(12),0);
+        b.setIconSize(dp(14));b.setIconPadding(dp(5));
         if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
         else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
-        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(40)));return b;
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(36)));return b;
     }
     /**
      * Borderless agent switcher in the home header: plain label with a chevron on the trailing

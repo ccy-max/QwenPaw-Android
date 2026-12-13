@@ -3,6 +3,7 @@ package cn.qwenpaw.android;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.Looper;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -760,9 +761,13 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** Copy/retry state and the timestamp share one line under the bubble. */
     private LinearLayout messageMeta(Transcript.Row r,boolean user,boolean pending,boolean failed){
         Ui ui=activity.design;LinearLayout meta=ui.row();
-        meta.setGravity(user?Gravity.END:Gravity.START);meta.setPadding(0,activity.dp(2),0,0);
+        // Copy button and timestamp sit on one baseline; centered so the 30dp icon button and the
+        // 11sp clock no longer look vertically staggered.
+        meta.setGravity((user?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
+        meta.setPadding(0,activity.dp(2),0,0);
         if(user&&(pending||failed)){
             int mark=failed?Ui.DANGER:Ui.MUTED;LinearLayout state=ui.row();
+            state.setGravity(Gravity.CENTER_VERTICAL);
             if(pending)state.addView(new SpinRing(activity,Ui.MUTED),new LinearLayout.LayoutParams(activity.dp(13),activity.dp(13)));
             else state.addView(ui.icon("warning",mark,14));
             TextView label=ui.text(pending?"发送中…":"发送失败",11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);meta.addView(state);
@@ -770,7 +775,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(!pending&&!failed){LinearLayout actions=actionBar(r,user);if(actions!=null)meta.addView(actions);}
         if(r.time>0&&(user||r.outputPhase.equals("final"))){
             TextView clock=ui.text(clockText(r.time),11,Ui.MUTED);
-            clock.setPadding(activity.dp(6),activity.dp(5),activity.dp(2),0);meta.addView(clock);
+            clock.setPadding(activity.dp(8),0,activity.dp(2),0);meta.addView(clock);
         }
         return meta;
     }
@@ -779,7 +784,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         Ui ui=activity.design;
         List<MessageActions.Action> actions=activity.messageActions().actions(row,user);
         if(actions.isEmpty())return null;
-        LinearLayout bar=ui.row();bar.setGravity(user?Gravity.END:Gravity.START);bar.setPadding(0,activity.dp(2),0,0);
+        LinearLayout bar=ui.row();bar.setGravity((user?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
         for(MessageActions.Action action:actions){
             MaterialButton button=ui.iconButton(action.label,action.icon,view->action.handler.run(activity,row));
             // Copy affordances are quiet by design: small and light grey, never competing with the text.
@@ -794,7 +799,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     private static String waitingLabel(ChatController c){
         String status=c.status==null?"":c.status;
         if(status.contains("压缩"))return "正在压缩上下文…";
-        if(status.contains("恢复"))return "正在恢复连接…";
+        if(status.contains("恢复"))return SystemClock.elapsedRealtime()<c.reconnectVisibleAt?"正在思考…":"正在恢复连接…";
         if(status.contains("重连")||status.contains("中断"))return "连接中断，正在重连…";
         if(status.contains("停止"))return "正在停止…";
         return "正在思考…";

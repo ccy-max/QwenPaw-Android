@@ -714,7 +714,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(topFade.getVisibility()!=want)topFade.setVisibility(want);
     }
     private void showHome(){
-        screen="home";lastRowsKey=0;appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeError=false;homeMessage="";
+        screen="home";lastRowsKey=0;
+        // Leaving a conversation counts as reading it: remember its latest update so the list dot
+        // clears on this very frame.
+        if(c.chat!=null){markSeen(c.chat);homeSignature="";}appPrefs().lastScreen("home");applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;homeError=false;homeMessage="";
         // The list is about to be dropped; take its queued work with it so nothing can run against
         // a half-torn-down chat view, and so the guard flag cannot stay latched for the next chat.
         if(list!=null)list.removeCallbacks(null);
@@ -758,13 +761,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);
-        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(40));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
+        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(36));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
         // Search moved out of its own toggle button and into the empty space right of the tabs;
         // the button it used to live in now opens the inbox.
         homeSearch=field("","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
         // The row is a set of pills (46–48dp, fully rounded); a 14dp field radius read as a
         // different component. Match the pill curvature at this height.
-        homeSearch.setBackground(design.shape(Ui.SURFACE,20,Ui.LINE));
+        homeSearch.setBackground(design.shape(Ui.SURFACE,18,Ui.LINE));
         // 52dp of vertical padding inside a 40dp row clipped the text; centre it instead.
         homeSearch.setPadding(dp(14),0,dp(14),0);homeSearch.setGravity(Gravity.CENTER_VERTICAL);
         homeSearch.setMinHeight(0);homeSearch.setMinimumHeight(0);
@@ -787,10 +790,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         searchBox.addView(homeSearch,new FrameLayout.LayoutParams(-1,-1));
         searchBox.addView(searchHint,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout tabs=row();tabs.setGravity(Gravity.CENTER_VERTICAL);
-        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(44)));
-        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(40),1);searchParams.leftMargin=dp(8);
+        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(40)));
+        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(36),1);searchParams.leftMargin=dp(8);
         tabs.addView(searchBox,searchParams);
-        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(44));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
+        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(40));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
         addStatusBanner(page);
         FrameLayout center=new FrameLayout(this);
         homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));
@@ -870,8 +873,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void openChat(JSONObject chat){
         if(chat==null)return;
+        markSeen(chat);
         // No blocking dialog while a turn runs; the controller keeps the running stream alive.
         nextTransition=1;c.open(chat);showChat();
+    }
+    /** Records the chat's update time so the home list can tell read from unread. */
+    private void markSeen(JSONObject chat){
+        if(chat==null)return;
+        String id=Json.str(chat,"id"),updated=Json.str(chat,"updated_at");
+        if(!id.isEmpty()&&!updated.isEmpty())appPrefs().putString("seen."+id,updated);
     }
     private void confirmNewChat(){
         nextTransition=1;c.newChat();showChat();
@@ -900,6 +910,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }else{
             value=c.status+(c.uploads>0?" · 正在上传 "+c.uploads+" 个文件":"");
             error=c.statusError;
+            // Recovery is noisy: entering a running session reconnects the stream, usually within
+            // a few hundred ms. Hold the banner back until five seconds have passed.
+            if(!error&&(value.contains("恢复")||value.contains("重连"))
+                    &&SystemClock.elapsedRealtime()<c.reconnectVisibleAt)value="";
             boolean important=value.startsWith("正在加载")||value.startsWith("正在读取")||value.startsWith("正在停止")
                 ||value.startsWith("连接中断")||value.startsWith("网络中断")||value.startsWith("登录已过期")||c.uploads>0;
             visible=error||important;
@@ -1001,6 +1015,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(entry.isHint()){TextView empty=text(entry.hint,11,MUTED);empty.setPadding(dp(30),dp(2),dp(4),dp(10));return empty;}
             JSONObject chat=entry.chat;boolean running=Json.str(chat,"status").equals("running");
             boolean current=c.chat!=null&&Json.str(c.chat,"id").equals(Json.str(chat,"id"));
+            String chatId=Json.str(chat,"id"),chatUpdated=Json.str(chat,"updated_at");
+            // Unread mirrors the desktop list's dot: green when the chat advanced past the last
+            // time it was opened, grey otherwise. A chat we have never observed gets its baseline
+            // recorded here, so installing this build does not light up every row at once.
+            String seen=appPrefs().string("seen."+chatId,"");
+            if(seen.isEmpty()&&!chatUpdated.isEmpty()){appPrefs().putString("seen."+chatId,chatUpdated);seen=chatUpdated;}
+            boolean unread=!current&&!chatUpdated.isEmpty()&&!chatUpdated.equals(seen);
             // Scrolling a 48-row list used to allocate a whole view tree per pixel-row. Recycle
             // the row and only swap the text/visibility that actually changed.
             HomeHolder h=convert instanceof LinearLayout && convert.getTag() instanceof HomeHolder
@@ -1008,12 +1029,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(h==null){
                 LinearLayout item=row();int vpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);
                 item.setPadding(dp(4),vpad,dp(4),vpad);item.setBackground(design.ripple(BG,12));
-                LinearLayout words=column();LinearLayout first=row();
+                LinearLayout words=column();LinearLayout first=row();first.setGravity(Gravity.CENTER_VERTICAL);
+                // Dot leads the name, like the desktop session list.
+                View dot=new View(MainActivity.this);dot.setBackground(design.shape(Ui.LINE,4,0));
+                LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.rightMargin=dp(8);first.addView(dot,dotParams);
                 TextView name=design.heading("",14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
                 LinearLayout pinChip=column();pinChip.setBackground(design.shape(Ui.TINT,9,0));pinChip.setPadding(dp(3),dp(3),dp(3),dp(3));
                 pinChip.addView(design.icon("pin",Ui.ACCENT,14));
                 LinearLayout.LayoutParams pinParams=new LinearLayout.LayoutParams(dp(22),dp(22));pinParams.leftMargin=dp(6);first.addView(pinChip,pinParams);
-                View dot=new View(MainActivity.this);dot.setBackground(design.shape(ACCENT,4,0));LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.leftMargin=dp(8);first.addView(dot,dotParams);
                 words.addView(first);design.gap(words,4);
                 TextView detail=text("",11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
                 item.addView(words,new LinearLayout.LayoutParams(0,-2,1));
@@ -1023,7 +1046,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             h.name.setText(Json.str(chat,"name","New Chat"));
             h.pin.setVisibility(chat.optBoolean("pinned")?View.VISIBLE:View.GONE);
             h.pin.setContentDescription("已置顶");
-            h.dot.setVisibility(running?View.VISIBLE:View.GONE);
+            String dotState=unread?"unread":running?"running":"idle";
+            if(!dotState.equals(h.dotState)){
+                h.dotState=dotState;
+                h.dot.setBackground(design.shape(unread?Ui.SUCCESS:running?ACCENT:Ui.LINE,4,0));
+            }
+            h.dot.setVisibility(View.VISIBLE);
             h.detail.setText(ChatHistory.displayTime(chat)+(running?" · 运行中":""));
             h.item.setOnClickListener(v->openChat(chat));
             h.item.setOnLongClickListener(v->{chatActions(chat);return true;});
@@ -1035,6 +1063,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private static final class HomeHolder {
         final LinearLayout item;final TextView name,detail;final View pin,dot;final MaterialButton manage;
+        String dotState="";
         HomeHolder(LinearLayout item,TextView name,View pin,View dot,TextView detail,MaterialButton manage){
             this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.manage=manage;
         }
@@ -1743,7 +1772,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ListView view=panelList();view.setVerticalScrollBarEnabled(true);view.setContentDescription("命令列表");box.addView(view,new LinearLayout.LayoutParams(-1,0,1));
         ArrayList<CommandCatalog.Entry> shown=new ArrayList<>();
         BaseAdapter ad=new BaseAdapter(){public int getCount(){return shown.size();}public Object getItem(int p){return shown.get(p);}public long getItemId(int p){return p;}
-            public View getView(int p,View reuse,ViewGroup parent){CommandCatalog.Entry entry=shown.get(p);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(14),dp(14));item.setBackground(design.ripple(Ui.SURFACE,16));item.addView(design.icon(entry.category().equals("技能")?"spark":entry.category().equals("常用")?"command":"loop",ACCENT,22));LinearLayout words=column();words.setPadding(dp(12),0,dp(6),0);TextView heading=design.heading(entry.title(),13);words.addView(heading);design.gap(words,5);TextView code=text(entry.command()+" · "+entry.category(),11,ACCENT);words.addView(code);if(!entry.description().isEmpty()){design.gap(words,5);TextView description=text(entry.description(),11,MUTED);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);words.addView(description);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));return item;}};
+            public View getView(int p,View reuse,ViewGroup parent){CommandCatalog.Entry entry=shown.get(p);LinearLayout item=row();item.setPadding(dp(14),dp(14),dp(14),dp(14));item.setBackground(design.ripple(Ui.SURFACE,16));
+                // Rows used to sit edge to edge, so six rounded cards read as one solid block.
+                LinearLayout wrap=column();wrap.setPadding(0,dp(2),0,dp(2));item.addView(design.icon(entry.category().equals("技能")?"spark":entry.category().equals("常用")?"command":"loop",ACCENT,22));LinearLayout words=column();words.setPadding(dp(12),0,dp(6),0);TextView heading=design.heading(entry.title(),13);words.addView(heading);design.gap(words,5);TextView code=text(entry.command()+" · "+entry.category(),11,ACCENT);words.addView(code);if(!entry.description().isEmpty()){design.gap(words,5);TextView description=text(entry.description(),11,MUTED);description.setMaxLines(2);description.setEllipsize(TextUtils.TruncateAt.END);words.addView(description);}item.addView(words,new LinearLayout.LayoutParams(0,-2,1));item.addView(design.icon("right",MUTED,16));
+                wrap.addView(item,new LinearLayout.LayoutParams(-1,-2));return wrap;}};
         view.setAdapter(ad);
         Runnable populate=()->{shown.clear();List<CommandCatalog.Entry> all=CommandCatalog.build(c.loops,c.skills);for(CommandCatalog.Entry entry:all)if(entry.matches(search.getText().toString(),filter[0]))shown.add(entry);ad.notifyDataSetChanged();summary.setText(c.commandsLoading>0?"正在同步工作区命令…":!c.commandsError.isEmpty()?c.commandsError+"加载失败 · 点击此处重试":shown.isEmpty()?"没有匹配项 · 仅显示已启用且允许控制台使用的技能":"共 "+shown.size()+" 项 · 选择技能或模式后可补充任务内容");for(MaterialButton tab:tabButtons)design.tone(tab,tab.getText().toString().equals(filter[0])?Ui.TINT:Color.TRANSPARENT,tab.getText().toString().equals(filter[0])?ACCENT:MUTED);};
         for(String name:new String[]{"全部","常用","Loop / 插件","技能"}){MaterialButton tab=design.chip(name,null,v->{filter[0]=name;populate.run();view.setSelection(0);});tabButtons.add(tab);categories.addView(tab);}
