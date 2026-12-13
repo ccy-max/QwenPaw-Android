@@ -1038,10 +1038,8 @@ public final class ChatController {
     private boolean followPrefEnabled(){return appPrefs==null||appPrefs.autoFollow();}
 
     public void pauseFollow() {
-        // Pin the currently visible open segments before follow stops: a running segment that is
-        // open by default would otherwise collapse when the turn completes and shift the text the
-        // reader is looking at. Row-level expansion no longer exists (details use a sheet).
-        if(autoFollow)ProcessGroups.freeze(transcript.rows(),running,expanded);
+        // A finished turn always folds into one chip (desktop behaviour), so there is no per-segment
+        // state to pin here anymore; details live in a bottom sheet.
         autoFollow=false;
     }
 }

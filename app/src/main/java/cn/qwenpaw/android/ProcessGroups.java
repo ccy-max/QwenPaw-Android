@@ -36,24 +36,62 @@ final class ProcessGroups {
                 r.outputPhase=!latest||(live&&laterProcess.contains(r.turn))?"intermediate":live?"streaming":"final";
             }
         }
+
+        // A finished turn folds into one disclosure, like the desktop transcript: the whole loop
+        // (steps plus its intermediate narration) collapses under a single "已完成 N 个步骤" chip,
+        // leaving only the final reply outside. The live turn keeps per-run chips so progress is
+        // visible while the agent is still working.
+        Map<Integer,List<Transcript.Row>> collapsedTurns=new LinkedHashMap<>();
+        Set<String> hidden=new HashSet<>();
+        for(Transcript.Row r:source){
+            boolean live=running&&r.turn==lastTurn;
+            if(live)continue;
+            boolean intermediate=assistantText(r)&&!"final".equals(r.outputPhase);
+            if(process(r)||intermediate){
+                collapsedTurns.computeIfAbsent(r.turn,k->new ArrayList<>()).add(r);
+            }
+        }
+        for(Map.Entry<Integer,List<Transcript.Row>> entry:collapsedTurns.entrySet()){
+            boolean hasStep=entry.getValue().stream().anyMatch(ProcessGroups::process);
+            if(!hasStep)continue;
+            for(Transcript.Row r:entry.getValue())hidden.add(r.id);
+        }
+
         ArrayList<Transcript.Row> output=new ArrayList<>();
+        Set<Integer> inserted=new HashSet<>();
         for(int i=0;i<source.size();i++){
             Transcript.Row r=source.get(i);
-            if(!process(r)){output.add(r);continue;}
-            int turn=r.turn,end=i;
-            while(end+1<source.size()&&process(source.get(end+1))&&source.get(end+1).turn==turn)end++;
-            List<Transcript.Row> children=source.subList(i,end+1);
-            boolean done=!(running&&turn==lastTurn);
-            String segmentId=key(turn,children.get(0).id);
-            boolean open=expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):!done;
-            output.add(group(segmentId,turn,children,done,open));
-            if(open){
-                output.addAll(children);
-                Transcript.Row more=new Transcript.Row(moreId(segmentId),"processMore","assistant");
-                more.turn=turn;more.params=segmentId;more.title="查看全部步骤";more.done=true;
-                output.add(more);
+            boolean live=running&&r.turn==lastTurn;
+            if(live&&process(r)){
+                int turn=r.turn,end=i;
+                while(end+1<source.size()&&process(source.get(end+1))&&source.get(end+1).turn==turn)end++;
+                List<Transcript.Row> children=source.subList(i,end+1);
+                String segmentId=key(turn,children.get(0).id);
+                boolean open=expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true;
+                output.add(group(segmentId,turn,children,false,open));
+                if(open){
+                    output.addAll(children);
+                    output.add(moreRow(turn,segmentId));
+                }
+                i=end;
+                continue;
             }
-            i=end;
+            if(!live&&hidden.contains(r.id)){
+                if(inserted.add(r.turn)){
+                    List<Transcript.Row> children=collapsedTurns.get(r.turn);
+                    String groupId=turnKey(r.turn);
+                    // A finished turn always folds shut, matching the desktop transcript. Only the
+                    // big chip's own explicit toggle can reopen it; live segment keys are irrelevant.
+                    boolean open=expanded.containsKey(groupId)&&Boolean.TRUE.equals(expanded.get(groupId));
+                    output.add(group(groupId,r.turn,children,true,open));
+                    if(open){
+                        output.addAll(children);
+                        output.add(moreRow(r.turn,groupId));
+                    }
+                }
+                continue;
+            }
+            output.add(r);
         }
         output=new ArrayList<>(attachFilesToReply(output));
         // While a turn is running but has produced nothing yet, keep a visible "thinking" row
@@ -65,12 +103,21 @@ final class ProcessGroups {
         return output;
     }
 
+    static String turnKey(int turn){return "process:"+turn;}
+
+    private static Transcript.Row moreRow(int turn,String groupId){
+        Transcript.Row more=new Transcript.Row(moreId(groupId),"processMore","assistant");
+        more.turn=turn;more.params=groupId;more.title="查看全部步骤";more.done=true;
+        return more;
+    }
+
     /** Builds the disclosure row for one segment. Summary counts only what is actually inside. */
     private static Transcript.Row group(String segmentId,int turn,List<Transcript.Row> children,boolean done,boolean open){
         Transcript.Row group=new Transcript.Row(segmentId,"process","assistant");group.turn=turn;group.done=done;
         long tools=children.stream().filter(x->x.kind.equals("tool")||x.kind.equals("plugin")||x.kind.equals("component")).count();
         long thoughts=children.stream().filter(x->x.kind.equals("thinking")).count();
-        int count=Math.max(1,children.size());
+        long texts=children.stream().filter(ProcessGroups::assistantText).count();
+        int count=(int)Math.max(1,children.stream().filter(ProcessGroups::process).count());
         group.interrupted=children.stream().anyMatch(x->x.interrupted);
         group.failed=children.stream().anyMatch(x->x.failed||x.turnFailed);
         if(!done)group.title="正在执行中… · "+count+" 个步骤";
@@ -80,6 +127,7 @@ final class ProcessGroups {
         ArrayList<String> counts=new ArrayList<>();
         if(thoughts>0)counts.add(thoughts+" 段思考");
         if(tools>0)counts.add(tools+" 次工具调用");
+        if(texts>0)counts.add(texts+" 段中间输出");
         group.text=String.join(" · ",counts);
         group.params=Boolean.toString(open);
         return group;
@@ -89,11 +137,15 @@ final class ProcessGroups {
     static List<Transcript.Row> segment(List<Transcript.Row> source,String segmentId){
         if(segmentId==null||!segmentId.startsWith("process:"))return List.of();
         int cut=segmentId.indexOf(':',8);
-        if(cut<0)return List.of();
         int turn;
-        try{turn=Integer.parseInt(segmentId.substring(8,cut));}catch(NumberFormatException e){return List.of();}
-        String first=segmentId.substring(cut+1);
+        try{turn=Integer.parseInt(cut<0?segmentId.substring(8):segmentId.substring(8,cut));}catch(NumberFormatException e){return List.of();}
         ArrayList<Transcript.Row> out=new ArrayList<>();
+        if(cut<0){
+            // Whole finished turn: every step, in transcript order.
+            for(Transcript.Row r:source)if(process(r)&&r.turn==turn)out.add(r);
+            return out;
+        }
+        String first=segmentId.substring(cut+1);
         boolean collecting=false;
         for(Transcript.Row r:source){
             if(process(r)&&r.turn==turn){
@@ -141,29 +193,4 @@ final class ProcessGroups {
         return false;
     }
 
-    /**
-     * Pins the currently visible default into the explicit map when the reader pauses auto-follow.
-     * Without this, a segment that was open because its turn was running collapsed at completion
-     * and yanked the text the reader was looking at upward mid-screen.
-     */
-    static void freeze(List<Transcript.Row> rows,boolean running,Map<String,Boolean> expanded){
-        int lastTurn=-1;for(Transcript.Row r:rows)lastTurn=Math.max(lastTurn,r.turn);
-        for(int i=0;i<rows.size();i++){
-            Transcript.Row r=rows.get(i);if(!process(r))continue;
-            int turn=r.turn,end=i;
-            while(end+1<rows.size()&&process(rows.get(end+1))&&rows.get(end+1).turn==turn)end++;
-            boolean done=!(running&&turn==lastTurn);
-            String id=key(turn,rows.get(i).id);
-            // Only open segments need pinning: a completed segment is already collapsed by default,
-            // and writing a false entry for every one of them bloated the map on long chats.
-            if(!done&&!expanded.containsKey(id)){
-                if(expanded.size()>=512){
-                    Iterator<String> it=expanded.keySet().iterator();
-                    for(int n=0;n<128&&it.hasNext();n++){it.next();it.remove();}
-                }
-                expanded.put(id,true);
-            }
-            i=end;
-        }
-    }
 }

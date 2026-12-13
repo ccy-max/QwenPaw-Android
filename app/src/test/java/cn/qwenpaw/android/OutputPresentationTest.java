@@ -19,7 +19,9 @@ public class OutputPresentationTest {
         assertEquals("streaming",phase(visible(t,true),"answer:0"));
         t.finish(false);
         assertEquals("final",phase(visible(t,false),"answer:0"));
-        assertEquals("intermediate",phase(visible(t,false),"progress:0"));
+        // The finished turn folds the intermediate prose into the disclosure, but the phase is
+        // still computed on the source row so the renderer would style it correctly when opened.
+        assertEquals("intermediate",phase(t.rows(),"progress:0"));
         assertEquals("",phase(visible(t,false),"u:0"));
     }
     @Test public void allFinalMessageTextBlocksKeepSameStyleWhenNextTurnStarts(){
