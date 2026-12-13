@@ -2063,10 +2063,6 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             liveProcessId=row.id;liveProcessView=thought;liveProcessSource=source;
             return body;
         }
-        if(row.failed){
-            TextView failed=text("执行失败",13,Ui.DANGER);
-            failed.setTypeface(Ui.medium());body.addView(failed);
-        }
         String command=ToolCardClassifier.command(row);
         String path=ToolCardClassifier.path(row);
         String query=ToolCardClassifier.query(row);
@@ -2074,7 +2070,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         else if(!path.isEmpty()){processSection(body,"路径");body.addView(processCode(path,false));}
         else if(!query.isEmpty()){processSection(body,"查询");body.addView(processCode(query,false));}
         else if(!row.params.isBlank()){processSection(body,"参数");body.addView(processCode(row.params,false));}
-        processSection(body,row.failed?"错误":"输出");
+        if(row.failed){
+            // The red summary sits directly above the output it explains, matching the reference:
+            // the section title stays neutral so the error reads as a state, not another heading.
+            TextView failed=text("执行失败",13,Ui.DANGER);
+            failed.setTypeface(Ui.medium());
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+            params.topMargin=dp(14);body.addView(failed,params);
+        }
+        processSection(body,"输出");
         body.addView(processCode(row.text.isBlank()?"无输出":row.text,true));
         return body;
     }
