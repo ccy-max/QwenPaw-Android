@@ -710,13 +710,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         levelButton=design.modeChip("自动","shield",v->approvalModes());modeRow.addView(levelButton,new LinearLayout.LayoutParams(-2,dp(48)));
         modes.addView(modeScroll,new LinearLayout.LayoutParams(0,dp(48),1));
         usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));usageSignature="";usageDrawable=null;
-        // The usage ring is the fourth mode control, so it gets the same deeper chip surface as
-        // Loop / model / approval. The 24dp ring stays centered inside a 26dp painted pill; the
-        // outer 48dp tap target is unchanged.
-        FrameLayout badgePill=new FrameLayout(this);badgePill.setBackground(design.shape(Ui.CHIP_BG,13,0));
-        FrameLayout.LayoutParams ringLp=new FrameLayout.LayoutParams(dp(24),dp(24));ringLp.gravity=android.view.Gravity.CENTER;
-        badgePill.addView(usageBadge,ringLp);
-        LinearLayout badgeTap=row();badgeTap.addView(badgePill,new LinearLayout.LayoutParams(dp(38),dp(26)));
+        LinearLayout badgeTap=row();badgeTap.setPadding(dp(7),0,dp(7),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(24),dp(24)));
         badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
         // 输入框旁的“展开”把草稿带到全屏编辑器，长消息不必在四行里挤着写。
@@ -1186,7 +1180,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(!loopButton.getText().toString().equals(loopLabel)){loopButton.setText(loopLabel);loopButton.setIcon(new Ui.Glyph(loopGlyph(c.selectedLoop),INK));}
         loopButton.setContentDescription("Loop · "+loopName(c.selectedLoop));
         int levelTint=levelAccent(c.approvalLevel);String levelLabel=levelShort(c.approvalLevel);
-        if(!levelButton.getText().toString().equals(levelLabel)){levelButton.setText(levelLabel);design.tone((MaterialButton)levelButton,Ui.SOFT,INK);((MaterialButton)levelButton).setIcon(new Ui.Glyph(levelGlyph(c.approvalLevel),levelTint));}
+        if(!levelButton.getText().toString().equals(levelLabel)){levelButton.setText(levelLabel);design.tone((MaterialButton)levelButton,Ui.CHIP_BG,INK);((MaterialButton)levelButton).setIcon(new Ui.Glyph(levelGlyph(c.approvalLevel),levelTint));}
         levelButton.setContentDescription("审批模式 · "+levelName(c.approvalLevel));
         updateUsage();updateSend();
         if(!input.getText().toString().equals(c.draft)){syncing=true;input.setText(c.draft);input.setSelection(input.length());syncing=false;}
