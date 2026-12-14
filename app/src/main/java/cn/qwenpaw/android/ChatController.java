@@ -98,6 +98,8 @@ public final class ChatController {
     private final java.util.HashMap<String,Long> historySavedAt=new java.util.HashMap<>();
     /** Guards the store preload: a slow read must not overwrite the live network answer. */
     private long detailGen,detailLoaded;
+    /** Background home warm-up: one chat at a time, and never for a chat the user has opened. */
+    private String prefetchingChat="";
     /** True while the transcript came from the local page and no server detail has landed yet. */
     private boolean localOnly;
     /** True when only the short local page is on screen; the full history still has to land. */
@@ -110,6 +112,8 @@ public final class ChatController {
     };
     private static final class Detail{final JSONObject json;final JSONArray history;final java.util.List<Transcript.Row> rows;
         Detail(JSONObject j,JSONArray h,java.util.List<Transcript.Row> r){json=j;history=h;rows=r;}}
+    private static final class Prefetch{final JSONArray history;final java.util.List<Transcript.Row> rows;final long at;final String stamp;
+        Prefetch(JSONArray h,java.util.List<Transcript.Row> r,long t,String s){history=h;rows=r;at=t;stamp=s;}}
     private static final class RowCache{final String stamp;final int count;final java.util.List<Transcript.Row> rows;
         RowCache(String s,int c,java.util.List<Transcript.Row> r){stamp=s;count=c;rows=r;}}
     private final java.util.LinkedHashMap<String,JSONArray> historyCache=
@@ -198,7 +202,7 @@ public final class ChatController {
         for(String key:prefs.getAll().keySet())if(key.startsWith(prefix))edit.remove(key);edit.apply();
     }
     private void resetWorkspace() {
-        chat=null;draft="";attachments.clear();approvals=new JSONArray();transcript.clear();expanded.clear();agents=new JSONArray();chats=new JSONArray();chatsVersion++;groupsVersion++;
+        chat=null;draft="";attachments.clear();approvals=new JSONArray();transcript.clear();expanded.clear();agents=new JSONArray();chats=new JSONArray();chatsVersion++;groupsVersion++;prefetchingChat="";openChatId="";
         loops=new JSONArray();skills=new JSONArray();providers=new JSONArray();modelsLoadedAt=0;commandsLoadedAt=0;chatGroups=new JSONArray();chatGroupsLoading=false;selectedLoop=new JSONObject();loopActive=false;archived=false;autoFollow=followPrefEnabled();
     }
     public String accountLabel() {return Accounts.label(Accounts.find(accounts,accountId));}
@@ -364,7 +368,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -378,7 +382,7 @@ public final class ChatController {
         token="";tokenReady=true;synchronized(tokenLock){tokenLock.notifyAll();}loggedIn=false;historyCache.clear();historyStamp.clear();historySavedAt.clear();resetWorkspace();statusError=false;status="未连接";emit();
     }
     public void selectAgent(String id,boolean restore) {
-        saveDraft();invalidate();agent=id;remember("agent",id);chat=null;draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
+        saveDraft();invalidate();agent=id;remember("agent",id);chat=null;openChatId="";draft=setting("draft","");attachments.clear();transcript.clear();approvals=new JSONArray();expanded.clear();
         thinking=new JSONObject();selectedLoop=new JSONObject();loopActive=false;autoFollow=followPrefEnabled();skills=new JSONArray();loops=new JSONArray();providers=new JSONArray();chats=new JSONArray();chatGroups=new JSONArray();chatsVersion++;groupsVersion++;
         refreshCatalog();refreshChats(restore);refreshChatGroups();emit();
     }
@@ -488,6 +492,7 @@ public final class ChatController {
         java.util.List<Transcript.Row> known=cachedRows!=null&&cachedRows.count==(cached==null?-1:cached.length())
             &&cachedRows.stamp.equals(historyStamp.get(chatId))?cachedRows.rows:null;
         final boolean prebuild=known==null&&!chatId.isEmpty();
+        final String knownStamp=chatId.isEmpty()?null:historyStamp.get(chatId);
         // Coming back to the chat that is already in memory: keep its transcript, do not re-parse.
         boolean reuse=!chatId.isEmpty()&&chatId.equals(openChatId)&&transcript.hasHistory();
         if(!reuse){
@@ -505,10 +510,13 @@ public final class ChatController {
         String path=ChatHistory.detailPath(chatId);
         task(a->{
             JSONObject json=Json.object(a.call("GET",path,null));
-            if(!prebuild)return new Detail(json,null,null);
             // Building ~1000 rows takes 48-90 ms; do it here instead of blocking the first frame.
+            // A prefetched row cache is only reused when the server stamp still matches; otherwise
+            // the new history is projected here too, so the main thread never has to rebuild it.
+            JSONArray messages=Json.array(json.opt("messages"));
+            boolean needRows=prebuild||knownStamp==null||!historyStamp(messages).equals(knownStamp);
             List<Transcript.Row> rows=null;
-            try{rows=Transcript.buildRows(Json.array(json.opt("messages")));}catch(Exception ignored){}
+            if(needRows)try{rows=Transcript.buildRows(messages);}catch(Exception ignored){}
             return new Detail(json,null,rows);
         },d->{
             JSONObject r=d.json;
@@ -670,6 +678,81 @@ public final class ChatController {
             JSONObject spec=new JSONObject();Json.put(spec,"id",id);open(spec);
         });
     }
+    /**
+     * Warms the in-memory history cache for the conversation the user is most likely to tap next.
+     * Runs while the home list is idle, never touches {@link #chat}/{@link #transcript}, and only
+     * writes caches. A normal open then paints from memory with {@code busy=false}, so the push
+     * transition has no cold page, no detail install, and no "正在读取对话…" banner to hide.
+     */
+    public void prefetchRecent() {
+        if(!loggedIn||chats.length()==0)return;
+        String last=Json.str(Accounts.find(accounts,accountId),"lastChat","");
+        JSONObject target=prefetchTarget(chats,last);
+        if(target==null)return;
+        String id=Json.str(target,"id");
+        // The open chat already has its transcript in memory. While sitting on home, warm the
+        // next idle conversation instead of spending the request on a no-op.
+        if(id.equals(openChatId)){
+            target=null;
+            for(int i=0;i<chats.length();i++){
+                JSONObject item=chats.optJSONObject(i);
+                if(item==null)continue;
+                String other=Json.str(item,"id");
+                if(!other.isEmpty()&&!other.equals(openChatId)&&!"running".equals(Json.str(item,"status"))){target=item;break;}
+            }
+            if(target==null)return;
+            id=Json.str(target,"id");
+        }
+        Long at=historySavedAt.get(id);
+        boolean warm=at!=null&&System.currentTimeMillis()-at<60_000L
+            &&historyCache.containsKey(id)&&rowsByChat.containsKey(id);
+        if(warm)return;
+        if(id.equals(prefetchingChat))return;
+        prefetchChat(target);
+    }
+
+    /** Last-opened chat if idle, otherwise the first idle row; never warm a running session. */
+    static JSONObject prefetchTarget(JSONArray chats,String last){
+        JSONObject preferred=null,firstIdle=null;
+        for(int i=0;i<chats.length();i++){
+            JSONObject item=chats.optJSONObject(i);
+            if(item==null)continue;
+            String id=Json.str(item,"id");
+            if(id.isEmpty())continue;
+            boolean idle=!"running".equals(Json.str(item,"status"));
+            if(idle&&firstIdle==null)firstIdle=item;
+            if(!last.isEmpty()&&last.equals(id))preferred=item;
+        }
+        return preferred!=null&&!"running".equals(Json.str(preferred,"status"))?preferred:firstIdle;
+    }
+
+    private void prefetchChat(JSONObject spec) {
+        final String chatId=Json.str(spec,"id");
+        if(chatId.isEmpty())return;
+        final String forAccount=accountId,forAgent=agent;
+        final long at=System.currentTimeMillis();
+        prefetchingChat=chatId;
+        String path=ChatHistory.detailPath(chatId);
+        task(a->{
+            JSONObject json=Json.object(a.call("GET",path,null));
+            JSONArray history=Json.array(json.opt("messages"));
+            java.util.List<Transcript.Row> rows=null;
+            try{rows=Transcript.buildRows(history);}catch(Exception ignored){}
+            return new Prefetch(history,rows,at,historyStamp(history));
+        },p->{
+            if(chatId.equals(prefetchingChat))prefetchingChat="";
+            // Account/agent switches and a real open both supersede a background warm-up.
+            if(!forAccount.equals(accountId)||!forAgent.equals(agent)||chatId.equals(openChatId))return;
+            Long newer=historySavedAt.get(chatId);
+            if(newer!=null&&newer>p.at)return;
+            String stamp=p.stamp;
+            historyCache.put(chatId,p.history);
+            historyStamp.put(chatId,stamp);
+            historySavedAt.put(chatId,p.at);
+            if(p.rows!=null)rowsByChat.put(chatId,new RowCache(stamp,p.history.length(),p.rows));
+        },e->{if(chatId.equals(prefetchingChat))prefetchingChat="";});
+    }
+
     public void refreshThinking() {
         String path=chat==null?"/chats/thinking-default":"/chats/"+ApiClient.enc(chat.optString("id"))+"/thinking";
         int revision=++thinkingRevision;thinkingLoading=true;thinking=new JSONObject();activeContextLimit=0;emit();

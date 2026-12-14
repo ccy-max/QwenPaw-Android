@@ -43,6 +43,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     /** Projecting the full transcript is O(n); reuse it when revision/running/expanded are unchanged. */
     private int projectionRevision=-1,projectionExpanded=0;
     private boolean projectionRunning;
+    private String projectionScope="";
     private List<Transcript.Row> projectionCache;
     private static final Pattern MERMAID=Pattern.compile("(?m)^\\s*```mermaid[^\\n]*\\n([\\s\\S]*?)^\\s*```\\s*$");
     public MessageAdapter(MainActivity activity,ChatController controller) {
@@ -55,15 +56,16 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     @Override public void onDetachedFromRecyclerView(RecyclerView view){if(attached==view)attached=null;}
     public void update(List<Transcript.Row> source) {
         int revision=c.transcript.revision(),expandedHash=c.expanded.hashCode();
+        String scope=c.chat==null?"":Json.str(c.chat,"id");
         List<Transcript.Row> all;
-        if(projectionCache!=null&&revision==projectionRevision&&expandedHash==projectionExpanded&&c.running==projectionRunning){
+        if(projectionCache!=null&&scope.equals(projectionScope)&&revision==projectionRevision
+                &&expandedHash==projectionExpanded&&c.running==projectionRunning){
             all=new ArrayList<>(projectionCache);
         }else{
             all=ProcessGroups.project(source,c.running,c.expanded);
-            projectionCache=new ArrayList<>(all);projectionRevision=revision;projectionExpanded=expandedHash;projectionRunning=c.running;
+            projectionCache=new ArrayList<>(all);projectionRevision=revision;projectionExpanded=expandedHash;projectionRunning=c.running;projectionScope=scope;
         }
         all.add(new Transcript.Row("list:tail","tail","system"));
-        String scope=c.chat==null?"":Json.str(c.chat,"id");
         if(scope.equals(windowScope)){
             windowStart=resolveStart(all,windowStart,windowStartId,c.autoFollow,keepStartOnNextUpdate);
         }else{windowScope=scope;windowStart=Math.max(0,all.size()-INITIAL_PAGE);windowStartId="";}

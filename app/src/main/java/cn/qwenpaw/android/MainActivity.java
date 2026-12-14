@@ -58,10 +58,17 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     // runnable passed to withEndAction(), so a transition that was superseded must not touch
     // contentHost any more — otherwise it removes the page the newer transition just installed.
     private int transitionSeq;
+    // A cold chat used to insert its history while the 420 ms push was running: the adapter
+    // relaid the list out and the "正在读取对话…" strip collapsed, so the animation visibly
+    // hitched. The page's first painted state (warm cache or welcome) is allowed through; later
+    // detail updates are held until the transition settles.
+    private boolean transitionRunning,deferFirstChatPaint,chatFirstPaintDone,pendingChatPaint;
+    private boolean prefetchScheduled;
     /** Account the sign-in form edits; empty adds a new one. connectFrom detects a sign-in completed while the form is shown. */
     private String loginTarget="";
     private int connectFrom;
     private View empty;
+    private boolean welcomeBuilt;
     private EditText input;
     private Button send,follow;
     private View followHolder;
@@ -286,6 +293,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             android.view.animation.Interpolator ease=new android.view.animation.DecelerateInterpolator(1.6f);
             contentHost.setLayerType(View.LAYER_TYPE_HARDWARE,null);
             if(old!=null){
+                transitionRunning=true;pendingChatPaint=false;
                 // Two-layer iOS push: incoming slides in from the right while the old page
                 // retreats left and dims. Going back reverses both directions.
                 old.setLayerType(View.LAYER_TYPE_HARDWARE,null);
@@ -312,12 +320,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                         old.setLayerType(View.LAYER_TYPE_NONE,null);
                         root.setLayerType(View.LAYER_TYPE_NONE,null);
                         contentHost.setLayerType(View.LAYER_TYPE_NONE,null);
+                        transitionRunning=false;deferFirstChatPaint=false;
+                        if(pendingChatPaint&&"chat".equals(screen)){pendingChatPaint=false;changed();}
                     }).start();
             }else{
                 // Cold start / no previous page: just fade the new page in.
                 root.setAlpha(0.86f);
                 root.animate().alpha(1f).setDuration(300).setInterpolator(ease)
-                    .withEndAction(()->{if(seq==transitionSeq)contentHost.setLayerType(View.LAYER_TYPE_NONE,null);}).start();
+                    .withEndAction(()->{if(seq==transitionSeq){contentHost.setLayerType(View.LAYER_TYPE_NONE,null);transitionRunning=false;deferFirstChatPaint=false;if(pendingChatPaint&&"chat".equals(screen)){pendingChatPaint=false;changed();}}}).start();
             }
         }
     }
@@ -561,22 +571,36 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // before tearing it down; showHome() re-applies it once rows exist again.
         if("home".equals(screen))captureHomeScroll();
         String openingChat=c.chat==null?"":Json.str(c.chat,"id");
-        if(chatPage!=null&&!openingChat.isEmpty()&&openingChat.equals(chatPageId)
-                &&c.accountId.equals(chatPageAccount)&&builtOrientation==getResources().getConfiguration().orientation){
+        if(chatPage!=null&&!openingChat.isEmpty()&&c.accountId.equals(chatPageAccount)
+                &&builtOrientation==getResources().getConfiguration().orientation){
+            // The page skeleton is not chat-specific: the header, adapter and composer all read
+            // the shared controller. Reusing it for a different conversation avoids rebuilding
+            // Markwon and a dozen MaterialButtons on every first visit; the adapter resets its
+            // window from the new scope in changed().
+            boolean sameChat=openingChat.equals(chatPageId);
             screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";
+            // Let this first changed() install the new transcript/welcome; only the detail that
+            // arrives while the push is still running is held back on a cold (non-prefetched) chat.
+            chatFirstPaintDone=false;deferFirstChatPaint=true;
+            chatPageId=openingChat;chatPageAccount=c.accountId;
             setRoot(chatPage);
             if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
             changed();
+            chatFirstPaintDone=true;
+            if(!transitionRunning){deferFirstChatPaint=false;updateStatus();}
+            if(!sameChat&&!c.autoFollow&&adapter!=null&&adapter.getItemCount()>0)list.scrollToPosition(adapter.getItemCount()-1);
             return;
         }
-        screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";LinearLayout page=column();setRoot(page);
+        screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";
+        chatFirstPaintDone=false;deferFirstChatPaint=true;
+        LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
         top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
         // A brand-new chat has no document yet, so it has no actions to manage. Both the title and
         // the menu button used to fall back to showHome(), which made the menu look like "back".
         final boolean hasChat=c.chat!=null;
         titleBox=column();titleBox.setGravity(Gravity.CENTER_VERTICAL);titleBox.setPadding(dp(12),0,dp(8),0);titleBox.setBackground(design.ripple(BG,16));
-        titleBox.setOnClickListener(v->{if(hasChat)chatActions(c.chat);});
+        titleBox.setOnClickListener(v->{if(c.chat!=null)chatActions(c.chat);});
         title=design.heading("QwenPaw",20);title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);titleBox.addView(title);
         titleBox.setContentDescription(hasChat?"对话标题，点击打开对话操作":"对话标题");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
         // The hamburger duplicated the title tap (对话操作) and, in an empty chat, had nothing to
@@ -594,7 +618,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // before it would flash the button for a frame on every incoming delta.
         list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();syncTopFade();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter=new MessageAdapter(this,c);list.setAdapter(adapter);center.addView(list,new FrameLayout.LayoutParams(-1,-1));
-        empty=welcome();center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
+        welcomeBuilt=false;empty=new FrameLayout(this);center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         // Scrolling to the newest message must not touch the process disclosures: clearing expanded
         // collapsed every step the user had opened, which read as the button "closing things".
         follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
@@ -723,6 +747,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             page.addView(composer,new LinearLayout.LayoutParams(-1,-2));
         }
         changed();
+        chatFirstPaintDone=true;
+        // No push (cold start / launch into chat): there is no end callback to release the gate.
+        if(!transitionRunning){deferFirstChatPaint=false;updateStatus();}
         if(listState!=null){list.getLayoutManager().onRestoreInstanceState(listState);listState=null;}
         chatPage=page;chatPageId=openingChat;chatPageAccount=c.accountId;
     }
@@ -753,6 +780,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             long now=android.os.SystemClock.uptimeMillis();
             if(c.agents.length()>0&&now-homeRefreshedAt>5000){homeRefreshedAt=now;loadHomeChats();}
             if(now-homeGroupsRefreshedAt>5000){homeGroupsRefreshedAt=now;c.refreshChatGroups();}
+            scheduleChatPrefetch();
             return;
         }
         homeSignature="";homeRowsKey="";
@@ -843,6 +871,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(c.agents.length()>0&&now-homeRefreshedAt>5000){homeRefreshedAt=now;loadHomeChats();}
         if(now-homeGroupsRefreshedAt>5000){homeGroupsRefreshedAt=now;c.refreshChatGroups();}
         homePage=page;homePageAccount=c.accountId;
+        scheduleChatPrefetch();
+    }
+    /** Warms the likely next chat after the home screen has settled; a miss falls back to the gate. */
+    private void scheduleChatPrefetch(){
+        if(prefetchScheduled)return;
+        prefetchScheduled=true;
+        ui.postDelayed(()->{prefetchScheduled=false;if(c!=null&&c.loggedIn&&"home".equals(screen))c.prefetchRecent();},250);
     }
     private View homeEmptyView(){
         LinearLayout box=column();box.setGravity(Gravity.CENTER);box.setPadding(dp(16),dp(16),dp(16),dp(16));
@@ -918,17 +953,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void loadHomeChats(){
         c.refreshChats(
             ()->{if(homeRefresh!=null)homeRefresh.setRefreshing(false);
-                if("home".equals(screen)){homeError=false;homeMessage="";renderHomeRows();updateStatus();}},
+                if("home".equals(screen)){homeError=false;homeMessage="";renderHomeRows();updateStatus();scheduleChatPrefetch();}},
             ()->{if(homeRefresh!=null)homeRefresh.setRefreshing(false);
                 if("home".equals(screen)){homeError=true;homeMessage=c.status;updateStatus();}});
     }
     private void updateStatus(){
         if(statusBanner==null)return;
-        boolean error;String value;boolean visible;
+        boolean error;String value;
         if("home".equals(screen)){
             error=homeError;
             value=homeError?homeMessage:(c.chatsLoading&&(homeAdapter==null||homeAdapter.getCount()==0)?"正在加载对话…":"");
-            visible=homeError||(!value.isEmpty()&&c.chatsLoading);
         }else{
             value=c.status+(c.uploads>0?" · 正在上传 "+c.uploads+" 个文件":"");
             error=c.statusError;
@@ -936,13 +970,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             // a few hundred ms. Hold the banner back until five seconds have passed.
             if(!error&&(value.contains("恢复")||value.contains("重连"))
                     &&SystemClock.elapsedRealtime()<c.reconnectVisibleAt)value="";
-            boolean important=value.startsWith("正在加载")||value.startsWith("正在读取")||value.startsWith("正在停止")
-                ||value.startsWith("连接中断")||value.startsWith("网络中断")||value.startsWith("登录已过期")||c.uploads>0;
-            visible=error||important;
+            // A cold open paints an in-page welcome/loading surface. Showing the strip here would
+            // add a layout row at the first frame and remove it when detail lands, which is the
+            // vertical jump seen during the push; keep page geometry stable until the gate flushes.
         }
         // changed() runs on every stream tick; most of these values did not move.
         int statusLevel=StatusText.level(value,error,c.uploads);
-        String statusKey=value+"|"+error+"|"+statusLevel+"|"+c.uploads;
+        String statusKey=value+"|"+error+"|"+statusLevel+"|"+c.uploads+"|"+deferFirstChatPaint;
         if(statusKey.equals(statusSignature))return;
         statusSignature=statusKey;
         statusText.setText(value);
@@ -960,7 +994,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         statusRetry.setVisibility(level==StatusText.LEVEL_ERROR||link?View.VISIBLE:View.GONE);
         // Link trouble and progress are worth a banner even when the older keyword list missed them
         // (e.g. "正在恢复连接…"); quiet statuses ("已连接") still stay hidden.
-        statusBanner.setVisibility(level==StatusText.LEVEL_ERROR||link||level==StatusText.LEVEL_PROGRESS?View.VISIBLE:View.GONE);
+        // Keep link/error/progress semantics, but never let the first cold paint grow the page
+        // while the push is still moving; the transition-end flush re-evaluates this.
+        boolean deferBanner="chat".equals(screen)&&deferFirstChatPaint;
+        statusBanner.setVisibility((level==StatusText.LEVEL_ERROR||link||level==StatusText.LEVEL_PROGRESS)
+            &&!deferBanner?View.VISIBLE:View.GONE);
     }
     private void retryConnection(){
         if("home".equals(screen)){
@@ -1093,6 +1131,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.manage=manage;
         }
     }
+    /** Existing chats with a warm cache never show this, so do not pay for its cards up front. */
+    private void ensureWelcome(){
+        if(welcomeBuilt||!(empty instanceof FrameLayout box))return;
+        welcomeBuilt=true;box.addView(welcome(),new FrameLayout.LayoutParams(-1,-1));
+    }
     private View welcome(){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);LinearLayout content=column();content.setGravity(Gravity.TOP);content.setPadding(dp(4),dp(22),dp(4),dp(20));scroll.addView(content);
         TextView headline=design.heading("有什么想聊的？",24);content.addView(headline);design.gap(content,8);TextView intro=text("一起理清思路，把想法变成下一步。",13,MUTED);intro.setLineSpacing(dp(4),1);content.addView(intro);design.gap(content,24);
@@ -1127,6 +1170,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(!c.loggedIn){showLogin(c.accountId);return;}
         if(screen.equals("home")){updateHomeHeader();updateStatus();renderHomeRows();return;}
         if(!screen.equals("chat"))return;
+        if(transitionRunning&&deferFirstChatPaint&&chatFirstPaintDone){pendingChatPaint=true;return;}
         String header=c.chat==null?"QwenPaw":Json.str(c.chat,"name","新对话");
         if(!title.getText().toString().equals(header)){title.setText(header);titleBox.setContentDescription(header+"，点击打开对话操作");}
         updateStatus();String modelLabel=currentModelLabel();if(!modelButton.getText().toString().equals(modelLabel))modelButton.setText(modelLabel);
@@ -1151,9 +1195,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 if(!rowsPending){rowsPending=true;list.postDelayed(()->{rowsPending=false;if("chat".equals(screen))changed();},90);}
                 return;
             }
+            boolean firstPaint=lastRowsKey==0;
             lastRowsKey=rowsKey;
             List<Transcript.Row> rows=c.transcript.rows();
-            adapter.update(rows);empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
+            adapter.update(rows);
+            // Anchor the first layout at the tail: otherwise the list lays the top of its 80-row
+            // window out, then scrollBottom() makes it do the tail a second time.
+            if(firstPaint&&c.autoFollow&&adapter.getItemCount()>0)list.scrollToPosition(adapter.getItemCount()-1);
+            if(rows.isEmpty())ensureWelcome();
+            empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
             c.rememberRows(rows);
             lastChatPaint=android.os.SystemClock.uptimeMillis();
         }
