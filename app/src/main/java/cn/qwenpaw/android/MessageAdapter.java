@@ -267,11 +267,11 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             boolean segmentDone=r.done&&!ProcessGroups.turnGroup(r.id);
             LinearLayout pill=ui.row();
             if(segmentDone){
-                // Finished per-step capsules use the console's quiet filled chip: soft grey, no
-                // border or status glyph, muted title, right arrow. The title and its click target
-                // stay exactly as before; only the surface treatment changes.
-                pill.setPadding(activity.dp(12),0,activity.dp(10),0);
-                pill.setBackground(ui.shape(Ui.SOFT,10,0));
+                // A finished segment is no longer a capsule: plain muted text plus a right arrow.
+                // No fill, stroke, rounded surface or status glyph; the whole row stays tappable
+                // and opens that segment's full-step sheet.
+                pill.setPadding(activity.dp(2),0,activity.dp(4),0);
+                pill.setBackground(null);
             }else{
                 pill.setPadding(activity.dp(10),0,activity.dp(10),0);
                 pill.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));
@@ -312,8 +312,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         boolean intermediate=r.outputPhase.equals("intermediate");
         if(intermediate){
+            // Intermediate prose speaks for itself; the old chat glyph + 「中间输出」label was
+            // extra chrome above every block. Keep only the text and its reading padding.
             h.box.setPadding(activity.dp(12),activity.dp(4),activity.dp(12),activity.dp(4));h.box.setBackground(null);
-            LinearLayout heading=ui.row();heading.addView(ui.icon("chat",Ui.MUTED,16));TextView label=ui.text("中间输出",11,Ui.MUTED);label.setPadding(activity.dp(6),0,0,0);heading.addView(label);h.box.addView(heading);ui.gap(h.box,6);
         }else if(!user){
             LinearLayout author=ui.row();ImageView mark=ui.icon("paw",Ui.ACCENT,24);author.addView(mark);TextView name=ui.heading("QwenPaw",12);name.setPadding(activity.dp(8),0,0,0);author.addView(name);
             if(!r.outputPhase.isEmpty()){TextView phase=ui.text(r.outputPhase.equals("final")?"最终回复":"正在回复",11,Ui.ACCENT);phase.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(4));phase.setBackground(ui.shape(Ui.TINT,8,0));LinearLayout.LayoutParams badge=new LinearLayout.LayoutParams(-2,-2);badge.leftMargin=activity.dp(8);author.addView(phase,badge);}
@@ -397,8 +398,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             return true;
         }
         if(!h.streamId.equals(r.id)||h.streamText==null)return false;
-        // A phase change swaps the row header ("中间输出" label -> "正在回复"/"最终回复" badge),
-        // which no text-only patch can reproduce. Force a rebuild so the header stays correct.
+        // A phase change swaps the row chrome (plain intermediate prose -> author line and
+        // final/streaming badge), which no text-only patch can reproduce. Force a rebuild.
         if(!java.util.Objects.equals(h.streamPhase,r.outputPhase))return false;
         if(!streamCanUpdateInPlace(h,r))return false;
         patchStream(h,r);
