@@ -1,9 +1,21 @@
 plugins { id 'com.android.application' }
 def edition = (project.findProperty('appEdition') ?: 'public').toString()
 if (!(edition in ['public', 'personal'])) throw new GradleException('appEdition must be public or personal')
-def updateOrigin = (project.findProperty('appUpdateOrigin') ?: (edition == 'public' ? 'https://app.gzsuy.vip' : '')).toString()
-def updateChannel = (project.findProperty('appUpdateChannel') ?: '').toString()
 def defaultServer = (project.findProperty('appDefaultServer') ?: '').toString()
+def appVersionName = (project.findProperty('appVersionName') ?: '1.1.0').toString()
+// Release versionCode is derived from the release tag (not build time), so the GitHub updater
+// can compare packages deterministically. The 1,000,000 base stays above the legacy debug
+// timestamp range (100000..899999), making every new release an upgrade over an installed debug
+// build. Components are limited to two digits to keep the mapping collision-free.
+def versionCodeFromName = { String name ->
+    def matcher = name =~ /^(\d+)\.(\d+)\.(\d+)(?:[.-].*)?$/
+    if (!matcher.matches()) throw new GradleException("versionName must start with X.Y.Z: $name")
+    int major = matcher.group(1) as int
+    int minor = matcher.group(2) as int
+    int patch = matcher.group(3) as int
+    if (major > 99 || minor > 99 || patch > 99) throw new GradleException("versionName components must be <= 99: $name")
+    return 1000000L + major * 10000L + minor * 100L + patch
+}
 def welcomePromptsPath = (project.findProperty('appWelcomePromptsFile') ?: '').toString().trim()
 def welcomePromptsFile = welcomePromptsPath ? file(welcomePromptsPath) : null
 if (welcomePromptsFile && edition != 'personal') throw new GradleException('appWelcomePromptsFile is only available for personal builds')
@@ -22,26 +34,24 @@ android {
         applicationId appId
         minSdk 26
         targetSdk 35
-        versionCode = (project.findProperty('appVersionCode') ?: '35').toInteger()
-        versionName = (project.findProperty('appVersionName') ?: '1.1.0')
+        versionCode = versionCodeFromName(appVersionName)
+        versionName = appVersionName
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        buildConfigField 'String', 'UPDATE_ORIGIN', quoted(updateOrigin)
-        buildConfigField 'String', 'UPDATE_CHANNEL', quoted(updateChannel)
         buildConfigField 'String', 'DEFAULT_SERVER', quoted(defaultServer)
         resValue 'string', 'app_name', appLabel
         resValue 'string', 'app_package', appId
     }
-    // Every build gets a fresh, monotonically increasing versionCode so a new package can always
-    // be installed over an older one. Without this, release stayed at the fixed versionCode (35)
-    // and could not be installed over a debug build, which uses the same high timestamp range.
-    // versionName keeps the human-facing value; only debug gets a -d<stamp> suffix so side-by-side
-    // test builds stay distinguishable.
+    // Release versionCode follows the tag-derived mapping above; debug keeps the legacy timestamp
+    // range so consecutive local test builds still replace each other. The release base is above
+    // that range, so an installed debug build is always upgradable to a release.
     applicationVariants.all { variant ->
         def stamp = new Date().format('MMdd-HHmmss')
         variant.outputs.all { output ->
-            long buildMinutes = System.currentTimeMillis().longValue() / 60000L
-            output.versionCodeOverride = 100000 + (int) (buildMinutes % 800000L)
-            if (variant.buildType.name == 'debug') {
+            if (variant.buildType.name == 'release') {
+                output.versionCodeOverride = versionCodeFromName(variant.versionName)
+            } else {
+                long buildMinutes = System.currentTimeMillis().longValue() / 60000L
+                output.versionCodeOverride = 100000 + (int) (buildMinutes % 800000L)
                 output.versionNameOverride = "${variant.versionName}-d${stamp}"
             }
         }

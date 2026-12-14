@@ -6,7 +6,7 @@ QwenPaw Android is a native Android client based on the [QwenPaw](https://github
 
 The app supports Android 8.0 (API 26) and later. Its package ID is `cn.qwenpaw.android.open`.
 
-**Public release 1.1.0:** [GitHub Releases](https://github.com/Fugitive844/QwenPaw-Android/releases/tag/v1.1.0) or the [Zealot mirror](https://app.gzsuy.vip/download/releases/27). APK SHA-256: `bc01462b753a2e3f0b4390892895e06eb244dc4c1186e567e1be1e777be8235d`; signing certificate SHA-256: `5c978fe946796168109911577c3b5ecb85ca4aa947039324dcf203e10615c7ee`.
+**Public release 1.1.0:** [GitHub Releases](https://github.com/Fugitive844/QwenPaw-Android/releases/tag/v1.1.0) (historical public build). APK SHA-256: `bc01462b753a2e3f0b4390892895e06eb244dc4c1186e567e1be1e777be8235d`; signing certificate SHA-256: `5c978fe946796168109911577c3b5ecb85ca4aa947039324dcf203e10615c7ee`.
 
 **Server compatibility:** version 1.1.0 targets [QwenPaw v2.2.2-beta.3](https://github.com/agentscope-ai/QwenPaw/releases/tag/v2.2.2-beta.3). Compatibility with other server versions is **not guaranteed**. See the [compatibility matrix](COMPATIBILITY.md).
 
@@ -21,7 +21,7 @@ The app supports Android 8.0 (API 26) and later. Its package ID is `cn.qwenpaw.a
 | Tools and commands | Strict, smart, automatic, and off approval modes; tool approval actions, collapsible tool activity, Loop, and a command palette. |
 | Skills and files | Browse skills and the skill pool, read Markdown content, manage settings, upload files, and preview or save chat attachments. |
 | Usage | View context occupancy, token usage, and session cache hit rate; compact conversation context. |
-| App updates | Configurable Zealot update source and read-only channel; check versions, download APKs, verify SHA-256, package ID, and signing certificate, then let Android confirm installation. |
+| App updates | Reads only formal releases from this repository's GitHub Releases; checks versions, downloads APKs, verifies SHA-256, package ID, and signing certificate, then lets Android confirm installation. No silent upgrades. |
 
 The interface uses native Android controls and renders Markdown, tables, code blocks, and Mermaid diagrams. Text attachments open only when the user requests a preview; videos and HTML are handed to system apps.
 
@@ -51,7 +51,7 @@ Open this repository in Android Studio with Android SDK 35 and JDK 17 or 21. For
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug
 ```
 
-Gradle properties `appEdition`, `appUpdateOrigin`, `appUpdateChannel`, and `appDefaultServer` select the edition, update origin, read-only channel, and default server URL. Public source defaults to `https://app.gzsuy.vip` for updates, with no preset server or update channel. Signing keys and publishing tokens live in private release configuration outside this repository.
+Gradle properties `appEdition` and `appDefaultServer` select the edition and default server URL. In-app updates read only the GitHub Releases of `ccy-max/QwenPaw-Android` and do not use a third-party update service. Signing keys and publishing tokens live in private release configuration outside this repository.
 
 ## Maintenance and licenses
 

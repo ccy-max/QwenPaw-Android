@@ -2,99 +2,184 @@ package cn.qwenpaw.android;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
 import java.io.IOException;
 import java.net.URI;
-import java.time.OffsetDateTime;
+import java.security.MessageDigest;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** Public release metadata only; never carries a publishing or chat credential. */
+/**
+ * Metadata for one GitHub Release produced by {@code .github/workflows/release.yml}.
+ *
+ * <p>There is deliberately no third-party update endpoint here. Only the two assets named
+ * {@code QwenPaw-Android-<version>.apk} and {@code QwenPaw-Android-<version>.apk.sha256} are
+ * accepted. A release without both assets is not an update.
+ */
 final class UpdateRelease {
-    enum Mode { NORMAL, RECOMMENDED, REQUIRED }
-    static final String ORIGIN = BuildConfig.UPDATE_ORIGIN;
-    static final long MAX_APK_BYTES = 200L * 1024 * 1024;
-    final long code, size;
-    final String name, url, sha256, notes, policyMessage;
-    final Mode mode;
+    static final String REPOSITORY="ccy-max/QwenPaw-Android";
+    static final String API_LATEST="https://api.github.com/repos/"+REPOSITORY+"/releases/latest";
+    static final String API_RELEASES="https://api.github.com/repos/"+REPOSITORY+"/releases?per_page=30";
+    static final String WEB_LATEST="https://github.com/"+REPOSITORY+"/releases/latest";
+    static final String DOWNLOAD_BASE="https://github.com/"+REPOSITORY+"/releases/download/";
+    static final long MAX_APK_BYTES=200L*1024*1024L;
+    static final int MAX_NOTES=2000;
 
-    UpdateRelease(long code, long size, String name, String url, String sha256, String notes, Mode mode, String policyMessage) {
-        this.code=code; this.size=size; this.name=name; this.url=url; this.sha256=sha256; this.notes=notes;
-        this.mode=mode; this.policyMessage=policyMessage;
+    private static final Pattern SHA256=Pattern.compile("(?i)(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])");
+    private static final Pattern TAG_IN_LOCATION=Pattern.compile("/releases/tag/(v\\d{1,2}\\.\\d{1,2}\\.\\d{1,2})(?![0-9A-Za-z._-])");
+
+    final UpdateVersion version;
+    final long size;
+    final String apkUrl,sha256Url,notes,pageUrl;
+
+    UpdateRelease(UpdateVersion version,long size,String apkUrl,String sha256Url,String notes,String pageUrl){
+        this.version=version;this.size=size;this.apkUrl=apkUrl;this.sha256Url=sha256Url;
+        this.notes=notes==null?"":notes;this.pageUrl=pageUrl==null?"":pageUrl;
     }
 
-    static String field(JSONObject release, String name) {
-        JSONArray fields=release.optJSONArray("custom_fields");
-        if(fields!=null) for(int i=0;i<fields.length();i++) {
-            JSONObject field=fields.optJSONObject(i);
-            if(field!=null && name.equalsIgnoreCase(field.optString("name"))) return field.optString("value");
-        }
-        return "";
+    static String apkName(String version){return "QwenPaw-Android-"+version+".apk";}
+    static String shaName(String version){return apkName(version)+".sha256";}
+
+    /** Parse one release object from {@code /releases/latest} or one element of {@code /releases}. */
+    static UpdateRelease fromApi(JSONObject release)throws IOException{
+        if(release==null)throw new NotEligible("GitHub Release 为空");
+        if(release.optBoolean("draft")||release.optBoolean("prerelease"))throw new NotEligible("不是正式版");
+        UpdateVersion version;
+        try{version=UpdateVersion.parseTag(release.optString("tag_name"));}
+        catch(IllegalArgumentException e){throw new NotEligible(e.getMessage());}
+        JSONArray assets=release.optJSONArray("assets");
+        JSONObject apk=asset(assets,apkName(version.name));
+        JSONObject sha=asset(assets,shaName(version.name));
+        if(apk==null||sha==null)throw new MissingAsset("该版本没有 "+apkName(version.name)+" 与 SHA-256 资产");
+        long size=apk.optLong("size",0);
+        if(size<=0||size>MAX_APK_BYTES)throw new MissingAsset("安装包大小不正确");
+        String apkUrl=apk.optString("browser_download_url","");
+        String shaUrl=sha.optString("browser_download_url","");
+        if(!trustedAssetUrl(apkUrl)||!trustedAssetUrl(shaUrl))throw new IOException("GitHub 安装包地址不受信任");
+        String body=release.optString("body","").trim();
+        if(body.length()>MAX_NOTES)body=body.substring(0,MAX_NOTES)+"…";
+        String page=release.optString("html_url","");
+        if(!trustedPageUrl(page))page="https://github.com/"+REPOSITORY+"/releases/tag/"+version.tag;
+        return new UpdateRelease(version,size,apkUrl,shaUrl,body,page);
     }
 
-    static UpdateRelease latest(JSONObject response, String packageName, long installed) throws IOException {
-        return latest(response,packageName,installed,System.currentTimeMillis()/1000L);
-    }
-
-    static UpdateRelease latest(JSONObject response, String packageName, long installed, long nowEpochSeconds) throws IOException {
-        JSONArray releases=response.optJSONArray("releases");
-        if(releases==null) throw new IOException("更新服务返回格式不正确");
-        UpdateRelease best=null;
-        for(int i=0;i<releases.length();i++) {
+    /**
+     * Pick the highest formal release from a list. If that release lacks the APK/SHA assets,
+     * {@link MissingAsset} is thrown rather than silently selecting an older version.
+     */
+    static UpdateRelease fromApiList(JSONArray releases)throws IOException{
+        if(releases==null)throw new NotEligible("GitHub Releases 为空");
+        JSONObject best=null;
+        UpdateVersion bestVersion=null;
+        for(int i=0;i<releases.length();i++){
             JSONObject item=releases.optJSONObject(i);
-            if(item==null || !packageName.equals(item.optString("bundle_id"))) continue;
-            String version=field(item,"versionCode");
-            if(version.isEmpty()) version=item.optString("build_version");
-            long code;
-            try { code=Long.parseLong(version); } catch(NumberFormatException e) { continue; }
-            if(code<=installed || (best!=null && code<=best.code)) continue;
-            String url=item.optString("install_url"), hash=field(item,"SHA256");
-            if(!safeUrl(url)) throw new IOException("更新下载地址不受信任");
-            if(!hash.matches("(?i)[a-f0-9]{64}")) throw new IOException("更新包缺少 SHA-256 校验信息，请联系发布者");
-            long size=item.optLong("size",0);
-            if(size<=0 || size>MAX_APK_BYTES) throw new IOException("更新包大小不正确");
-            String name=item.optString("release_version",field(item,"versionName"));
-            if(name.isEmpty()) name=String.valueOf(code);
-            String policySchema=field(item,"updatePolicySchema");
-            if(!policySchema.isEmpty()&&!"1".equals(policySchema))throw new IOException("不支持此更新策略版本");
-            long minimumSupported=policyCode(item,"minimumSupportedVersionCode",code);
-            long minimumRecommended=policyCode(item,"minimumRecommendedVersionCode",code);
-            if(minimumSupported>0 && minimumRecommended>0 && minimumSupported>minimumRecommended)
-                throw new IOException("更新策略中的最低支持版本不能高于最低推荐版本");
-            long forceAfter=policyTime(item,"forceAfter");
-            Mode mode;
-            if(minimumSupported>0 && installed<minimumSupported && (forceAfter==0 || nowEpochSeconds>=forceAfter)) mode=Mode.REQUIRED;
-            else if((minimumRecommended>0 && installed<minimumRecommended) || (minimumSupported>0 && installed<minimumSupported)) mode=Mode.RECOMMENDED;
-            else mode=Mode.NORMAL;
-            String message=mode==Mode.REQUIRED?field(item,"requiredUpdateMessage"):mode==Mode.RECOMMENDED?field(item,"recommendedUpdateMessage"):"";
-            if(message.length()>500)throw new IOException("更新策略提示过长");
-            best=new UpdateRelease(code,size,name,url,hash,item.optString("text_changelog","修复问题并改善使用体验。"),mode,message);
+            if(item==null||item.optBoolean("draft")||item.optBoolean("prerelease"))continue;
+            UpdateVersion version;
+            try{version=UpdateVersion.parseTag(item.optString("tag_name"));}
+            catch(IllegalArgumentException ignored){continue;}
+            if(bestVersion==null||version.compareTo(bestVersion)>0){best=item;bestVersion=version;}
         }
-        return best;
+        if(best==null)throw new NotEligible("没有正式版");
+        return fromApi(best);
     }
 
-    private static long policyCode(JSONObject item,String name,long releaseCode)throws IOException {
-        String value=field(item,name);
-        if(value.isEmpty())return 0;
-        try {
-            long code=Long.parseLong(value);
-            if(code<0 || code>releaseCode)throw new NumberFormatException();
-            return code;
-        }catch(NumberFormatException e){throw new IOException("更新策略中的 "+name+" 不正确");}
+    /** Fixed-URL path used only after the anonymous GitHub API is rate-limited. */
+    static UpdateRelease direct(String tag,long size)throws IOException{
+        UpdateVersion version;
+        try{version=UpdateVersion.parseTag(tag);}
+        catch(IllegalArgumentException e){throw new IOException("GitHub 最新 tag 不是 vX.Y.Z",e);}
+        String base=DOWNLOAD_BASE+version.tag+"/";
+        return new UpdateRelease(version,size,base+apkName(version.name),base+shaName(version.name),
+            "更新说明请前往 GitHub Release 页面查看。","https://github.com/"+REPOSITORY+"/releases/tag/"+version.tag);
     }
 
-    private static long policyTime(JSONObject item,String name)throws IOException {
-        String value=field(item,name);
-        if(value.isEmpty())return 0;
-        try{return OffsetDateTime.parse(value).toInstant().getEpochSecond();}
-        catch(Exception e){throw new IOException("更新策略中的 "+name+" 不正确");}
+    static boolean configured(){return true;}
+
+    static JSONObject asset(JSONArray assets,String name){
+        if(assets==null)return null;
+        for(int i=0;i<assets.length();i++){
+            JSONObject asset=assets.optJSONObject(i);
+            if(asset!=null&&name.equals(asset.optString("name")))return asset;
+        }
+        return null;
     }
 
-    static boolean safeUrl(String value) {
-        try {
+    static boolean trustedApiUrl(String value){
+        return httpsHost(value,"api.github.com");
+    }
+
+    static boolean trustedPageUrl(String value){
+        return httpsHost(value,"github.com");
+    }
+
+    static boolean trustedAssetUrl(String value){
+        try{
             URI uri=new URI(value);
-            URI allowed=new URI(ORIGIN);
-            return "https".equalsIgnoreCase(uri.getScheme()) && "https".equalsIgnoreCase(allowed.getScheme())
-                && allowed.getHost()!=null && allowed.getHost().equalsIgnoreCase(uri.getHost())
-                && (uri.getPort()==-1 || uri.getPort()==443) && uri.getUserInfo()==null
-                && allowed.getPort()==-1 && allowed.getUserInfo()==null;
-        } catch(Exception e) { return false; }
+            if(!https(uri)||uri.getUserInfo()!=null)return false;
+            String host=uri.getHost();
+            return "github.com".equalsIgnoreCase(host)
+                ||"objects.githubusercontent.com".equalsIgnoreCase(host)
+                ||"release-assets.githubusercontent.com".equalsIgnoreCase(host);
+        }catch(Exception e){return false;}
+    }
+
+    static boolean trustedWebLatestUrl(String value){
+        return httpsHost(value,"github.com");
+    }
+
+    private static boolean httpsHost(String value,String host){
+        try{
+            URI uri=new URI(value);
+            return https(uri)&&uri.getUserInfo()==null&&host.equalsIgnoreCase(uri.getHost());
+        }catch(Exception e){return false;}
+    }
+
+    private static boolean https(URI uri){
+        return "https".equalsIgnoreCase(uri.getScheme())
+            &&(uri.getPort()==-1||uri.getPort()==443);
+    }
+
+    static String parseSha256(String text){
+        if(text==null)return null;
+        Matcher matcher=SHA256.matcher(text);
+        return matcher.find()?matcher.group(1).toLowerCase(Locale.ROOT):null;
+    }
+
+    static String sha256(byte[] value){
+        try{
+            MessageDigest digest=MessageDigest.getInstance("SHA-256");
+            byte[] hash=digest.digest(value);
+            StringBuilder out=new StringBuilder(hash.length*2);
+            for(byte b:hash)out.append(String.format(Locale.ROOT,"%02x",b&255));
+            return out.toString();
+        }catch(Exception e){throw new IllegalStateException("SHA-256 unavailable",e);}
+    }
+
+    static boolean sha256Matches(String expected,String actual){
+        return expected!=null&&actual!=null&&expected.equalsIgnoreCase(actual);
+    }
+
+    /**
+     * Automatic checks prompt at most once per release code. The manual "检查更新" action always
+     * reopens the dialog, so a skipped release remains reachable if the user changes their mind.
+     */
+    static boolean shouldPrompt(boolean manual,long lastPromptCode,long ignoredCode,long candidateCode){
+        if(manual)return true;
+        return candidateCode!=lastPromptCode&&candidateCode!=ignoredCode;
+    }
+
+    static String tagFromLocation(String location){
+        if(location==null)return null;
+        Matcher matcher=TAG_IN_LOCATION.matcher(location);
+        return matcher.find()?matcher.group(1):null;
+    }
+
+    static class NotEligible extends IOException{
+        NotEligible(String message){super(message);}
+    }
+
+    static class MissingAsset extends IOException{
+        MissingAsset(String message){super(message);}
     }
 }

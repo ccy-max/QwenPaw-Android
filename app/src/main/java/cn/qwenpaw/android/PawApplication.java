@@ -22,7 +22,6 @@ public final class PawApplication extends Application {
     }
     // In-memory only: a new process must check even if the previous one just checked.
     final AtomicBoolean startupUpdateCheckStarted=new AtomicBoolean();
-    volatile UpdateRelease requiredUpdate;
     @Override public void onCreate() {
         super.onCreate();
         appPrefs=new AppPrefs(this);

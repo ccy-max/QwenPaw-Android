@@ -28,12 +28,18 @@ git push origin v1.1.1
 - `testDebugUnitTest`
 - `lintDebug`
 - `assembleRelease`，公开版包名 `cn.qwenpaw.android.open`
-- 校验 APK 的 v2/v3 签名
+- 校验 APK 的 v2/v3 签名;应用内更新只读取正式 Release 的 `QwenPaw-Android-<version>.apk` 和同名 `.sha256`
 - 生成 `QwenPaw-Android-<version>.apk` 和对应 SHA-256 文件
 - 上传 Actions artifact（保留 30 天）
 - 创建 GitHub Release，自动生成 release notes
 
-`tag` 去掉前缀 `v` 后作为应用的 `versionName`。`versionCode` 继续跟随构建时间递增，保证新包能覆盖旧包。
+`tag` 去掉前缀 `v` 后作为应用的 `versionName`。Release 的 `versionCode` 现在由版本号确定映射：
+
+```text
+versionCode = 1,000,000 + major*10,000 + minor*100 + patch
+```
+
+例如 `v1.2.3` → `1,010,203`。1,000,000 的基数高于旧 debug 时间戳范围（100000..899999），因此新 Release 一定能覆盖旧 debug 包；同一 tag 重跑也得到同一个 versionCode。版本号每段限制为 0..99。
 
 ## 签名
 

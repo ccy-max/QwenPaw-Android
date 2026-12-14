@@ -19,13 +19,14 @@ public final class AppSettingsActivity extends AppCompatActivity {
     private Ui ui;
     private PawApplication app;
     private AppPrefs prefs;
+    private AppUpdater updater;
     private LinearLayout body;
     /** True for the row currently being filled, so only interior rows get a hairline. */
     private boolean cardHasRows;
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
-        ui=new Ui(this);app=(PawApplication)getApplication();prefs=app.appPrefs;
+        ui=new Ui(this);app=(PawApplication)getApplication();prefs=app.appPrefs;updater=new AppUpdater(this);
         // restart() recreates this Activity after a preference change; refresh the in-memory
         // tokens here too, otherwise Ui.ACCENT keeps the previous accent until full process death.
         prefs.reload();Ui.applyTheme();
@@ -52,6 +53,11 @@ public final class AppSettingsActivity extends AppCompatActivity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         render();
+    }
+
+    @Override protected void onDestroy(){
+        if(updater!=null)updater.close();
+        super.onDestroy();
     }
 
     private void render(){
@@ -118,6 +124,7 @@ public final class AppSettingsActivity extends AppCompatActivity {
         });
         section("关于",()->{
             String version="";try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
+            action("检查更新","从 GitHub Releases 获取正式版",false,v->updater.check(true));
             info("版本","QwenPaw Android · v"+version);
             info("服务器",app.chat==null?"—":Accounts.host(app.chat.base));
             info("开源项目","github.com/ccy-max/QwenPaw-Android");

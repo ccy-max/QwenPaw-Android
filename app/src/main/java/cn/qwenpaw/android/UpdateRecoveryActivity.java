@@ -12,17 +12,16 @@ import androidx.appcompat.app.AppCompatActivity;
  * Update screen in a separate process, reachable from the app shortcut or crash recovery.
  *
  * <p>When the chat UI crashed, reopening the chat is the only thing the user actually needs; the
- * update check is optional and, in builds without a configured update service, did nothing but
- * show "此版本未配置升级服务". So the recovering case puts "尝试打开聊天" first and drops the
- * update button entirely when there is no service to reach.
+ * update check is optional. Public builds always read the repository's GitHub Releases, so the
+ * recovering case still puts "尝试打开聊天" first without hiding the update action.
  */
 public final class UpdateRecoveryActivity extends AppCompatActivity {
     private AppUpdater updater;
     private boolean checked;
 
-    /** Mirrors AppUpdater's own guard: without a channel or origin there is nothing to check. */
+    /** Public GitHub Releases are always available; no build-time update service is needed. */
     private static boolean updateServiceConfigured() {
-        return !BuildConfig.UPDATE_CHANNEL.isEmpty() && !UpdateRelease.ORIGIN.isEmpty();
+        return UpdateRelease.configured();
     }
 
     @Override protected void onCreate(Bundle state) {

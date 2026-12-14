@@ -6,7 +6,7 @@ QwenPaw Android 是基于 [QwenPaw](https://github.com/agentscope-ai/QwenPaw) �
 
 支持 Android 8.0（API 26）及以上。应用包名为 `cn.qwenpaw.android.open`。
 
-公开版 **1.1.0**：[GitHub Releases](https://github.com/Fugitive844/QwenPaw-Android/releases/tag/v1.1.0)（含已签名 APK），[Zealot 下载镜像](https://app.gzsuy.vip/download/releases/27)。APK SHA-256：`bc01462b753a2e3f0b4390892895e06eb244dc4c1186e567e1be1e777be8235d`；签名证书 SHA-256：`5c978fe946796168109911577c3b5ecb85ca4aa947039324dcf203e10615c7ee`。
+公开版 **1.1.0**：[GitHub Releases](https://github.com/Fugitive844/QwenPaw-Android/releases/tag/v1.1.0)（历史公开版，含已签名 APK）。APK SHA-256：`bc01462b753a2e3f0b4390892895e06eb244dc4c1186e567e1be1e777be8235d`；签名证书 SHA-256：`5c978fe946796168109911577c3b5ecb85ca4aa947039324dcf203e10615c7ee`。
 
 **服务端兼容性：**1.1.0 以 [QwenPaw v2.2.2-beta.3](https://github.com/agentscope-ai/QwenPaw/releases/tag/v2.2.2-beta.3) 为适配目标。其他 QwenPaw 版本的接口和功能兼容性不作保证，详见 [版本兼容说明](COMPATIBILITY.md)。
 
@@ -21,7 +21,7 @@ QwenPaw Android 是基于 [QwenPaw](https://github.com/agentscope-ai/QwenPaw) �
 | 工具与命令 | 严格、智能、自动、关闭四种工具审批模式；审批操作、工具过程折叠、Loop 与命令面板。 |
 | 技能与文件 | 浏览技能及技能池、查看 Markdown 正文、管理配置；选择上传文件，预览或保存对话附件。 |
 | 用量 | 查看当前上下文占用、Token 用量和会话缓存命中率；支持压缩上下文。 |
-| 应用升级 | 可配置 Zealot 升级源与只读通道；检查版本、下载 APK，并校验 SHA-256、包名和签名后交由系统确认安装。 |
+| 应用升级 | 只从本仓库 GitHub Releases 的正式版读取 APK；检查版本、下载 APK，并校验 SHA-256、包名和签名后交由系统确认安装，不做静默升级。 |
 
 界面使用原生 Android 控件，支持 Markdown、表格、代码块和内置 Mermaid 图表。聊天文件的文本预览由用户主动打开；视频和 HTML 交给系统应用处理。
 
@@ -51,7 +51,7 @@ QwenPaw Android 是基于 [QwenPaw](https://github.com/agentscope-ai/QwenPaw) �
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug
 ```
 
-可通过 Gradle 属性 `appEdition`、`appUpdateOrigin`、`appUpdateChannel`、`appDefaultServer` 分别指定版本、升级源、只读通道和默认连接地址。公开源码默认升级源为 `https://app.gzsuy.vip`，默认连接地址与升级通道均为空。签名材料和发布令牌由仓库外的发布配置提供，不应提交到源码仓库。
+可通过 Gradle 属性 `appEdition` 与 `appDefaultServer` 指定版本和默认连接地址。应用内更新固定读取 `ccy-max/QwenPaw-Android` 的 GitHub Releases，不接入第三方升级服务；签名材料与发布令牌由仓库外的发布配置提供，不应提交到源码仓库。
 
 自动发版由 `.github/workflows/release.yml` 完成：推送 `vX.Y.Z` tag 或在 Actions 里手动运行 `Android Release`，会执行单测、lint、签名构建、APK 校验并创建 GitHub Release。具体步骤、签名 Secret 与首次安装注意事项见 [自动发版说明](docs/RELEASING.md)。
 
