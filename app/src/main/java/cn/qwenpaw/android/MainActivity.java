@@ -89,6 +89,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private ScrollView liveProcessScroll;
     /** The sheet's own follow state; chat auto-follow must not decide whether reasoning scrolls. */
     private boolean liveProcessFollow=true;
+    /** Set on a delta; the next pre-draw (after layout) consumes it and scrolls to the new bottom. */
+    private boolean liveProcessPendingScroll;
     /** Tool-produced images, keyed by preview URL, so scrolling never re-downloads them. */
     private final java.util.LinkedHashMap<String,Bitmap> imageCache=new java.util.LinkedHashMap<>(16,0.75f,true);
     /** Byte budget, not a picture count: one 1600px photo can be ~10 MB. */
@@ -2234,6 +2236,20 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
             if(liveProcessId!=null&&liveProcessScroll==v)liveProcessFollow=!v.canScrollVertically(1);
         });
+        // Text is appended before this frame's layout pass. Scrolling in postOnAnimation used the
+        // old height and snapped back to the top; pre-draw runs after layout and scrolls down.
+        scroll.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+                if(liveProcessScroll==scroll&&liveProcessId!=null&&liveProcessFollow&&liveProcessPendingScroll){
+                    View child=scroll.getChildAt(0);
+                    if(child!=null&&child.getHeight()>0){
+                        liveProcessPendingScroll=false;
+                        scroll.scrollTo(0,child.getHeight());
+                    }
+                }
+                return true;
+            }
+        });
 
         dialog.setContentView(box,new ViewGroup.LayoutParams(-1,-1));
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -2265,15 +2281,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     /** Scrolls a live reasoning sheet after the next layout pass, never over a user's scroll-up. */
     private void followProcessBottom(){
         if(liveProcessScroll==null||liveProcessId==null||!liveProcessFollow)return;
-        ScrollView target=liveProcessScroll;
-        target.postOnAnimation(()->{
-            if(target!=liveProcessScroll||!liveProcessFollow)return;
-            target.fullScroll(View.FOCUS_DOWN);
-        });
+        liveProcessPendingScroll=true;
+        // Make sure a frame is scheduled even when the text setText did not change the hierarchy.
+        liveProcessScroll.invalidate();
     }
 
     private void clearLiveSheet(){
-        liveProcessId=null;liveProcessView=null;liveProcessSource="";liveProcessScroll=null;liveProcessFollow=true;
+        liveProcessId=null;liveProcessView=null;liveProcessSource="";liveProcessScroll=null;liveProcessFollow=true;liveProcessPendingScroll=false;
     }
 
     /** Applies stream deltas to an open thinking sheet without rebuilding the dialog. */
