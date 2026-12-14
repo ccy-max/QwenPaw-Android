@@ -264,16 +264,32 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         }
         if(r.kind.equals("process")){
             h.box.setPadding(0,activity.dp(2),0,activity.dp(2));boolean open=Boolean.parseBoolean(r.params);
-            LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));
+            boolean segmentDone=r.done&&!ProcessGroups.turnGroup(r.id);
+            LinearLayout pill=ui.row();
+            if(segmentDone){
+                // Finished per-step capsules use the console's quiet filled chip: soft grey, no
+                // border or status glyph, muted title, right arrow. The title and its click target
+                // stay exactly as before; only the surface treatment changes.
+                pill.setPadding(activity.dp(12),0,activity.dp(10),0);
+                pill.setBackground(ui.shape(Ui.SOFT,10,0));
+            }else{
+                pill.setPadding(activity.dp(10),0,activity.dp(10),0);
+                pill.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));
+            }
             // The capsule summarizes the run, not each step: completed checks green, running
             // spins, cancellation is grey. A failed step keeps its own red row when expanded; it
             // never turns the whole capsule into "执行失败".
             int stateColor=r.failed?Ui.DANGER:r.interrupted?Ui.MUTED:r.done?Ui.SUCCESS:Ui.ACCENT;
             if(!r.done){
                 pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));
-            }else pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,17));
-            TextView title=ui.text(r.title,13,r.failed?Ui.DANGER:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
-            if(r.done&&!ProcessGroups.turnGroup(r.id)){
+            }else if(!segmentDone){
+                pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,17));
+            }
+            TextView title=ui.text(r.title,13,segmentDone?Ui.MUTED:r.failed?Ui.DANGER:Ui.INK);
+            title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+            title.setPadding(segmentDone?0:activity.dp(8),0,activity.dp(8),0);
+            title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
+            if(segmentDone){
                 // A finished segment is a single entry point into its full-step sheet.
                 pill.addView(ui.icon("right",Ui.MUTED,16));
                 pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+"，点击查看全部步骤");
