@@ -369,7 +369,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
         LinearLayout words=column();words.setPadding(dp(12),0,0,0);
         TextView name=design.heading(shown,14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);words.addView(name);
-        TextView badge=text("体验版 · v"+updater.version(),11,MUTED);
+        TextView badge=text("正式版 · v"+updater.version(),11,MUTED);
         badge.setBackground(design.shape(Ui.SOFT,8,0));badge.setPadding(dp(7),dp(2),dp(7),dp(2));
         words.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         foot.addView(words,new LinearLayout.LayoutParams(0,-2,1));
