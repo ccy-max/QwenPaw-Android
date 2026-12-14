@@ -47,15 +47,14 @@ public class ProcessGroupsTest {
         assertEquals("正在执行中… · 1 个步骤",live.stream().filter(r->r.kind.equals("process")&&r.params.equals("true")).findFirst().orElseThrow().title);
     }
 
-    @Test public void expandingAFinishedLiveRunDoesNotOpenTheOthers(){
+    @Test public void completedLiveRunsStayCollapsedEvenWithStoredExpansion(){
         Map<String,Boolean> state=new HashMap<>();
         state.put("process:0:think1",true);
         List<Transcript.Row> out=ProcessGroups.project(liveLoopTurn(),true,state);
-        assertTrue(ids(out).contains("think1"));
-        assertEquals(1,out.stream().filter(r->r.id.equals("processMore:process:0:think1")).count());
+        assertFalse(ids(out).contains("think1")); // completed: children go to the full-step sheet
         assertFalse(ids(out).contains("call1"));
         assertTrue(ids(out).contains("call2")); // the still-running segment is open by default
-        assertEquals(0,out.stream().filter(r->r.id.equals("processMore:process:0:call1")).count());
+        assertEquals(0,out.stream().filter(r->r.kind.equals("processMore")).count());
     }
 
     @Test public void explicitCollapseSurvivesFurtherStreamUpdates(){
@@ -64,13 +63,14 @@ public class ProcessGroupsTest {
         assertFalse(ProcessGroups.project(loopTurn(),true,state).stream().anyMatch(r->r.params.equals("true")&&r.id.equals("process:0:think1")));
     }
 
-    @Test public void footerRowOnlyExistsWhileOpen(){
+    @Test public void footerRowIsNeverGenerated(){
         Map<String,Boolean> state=new HashMap<>();
         state.put("process:0",true);
-        List<Transcript.Row> out=ProcessGroups.project(loopTurn(),false,state);
-        int more=out.indexOf(out.stream().filter(r->r.kind.equals("processMore")).findFirst().orElseThrow());
-        assertEquals("查看全部步骤",out.get(more).title);
-        assertEquals("process:0",out.get(more).params);
+        List<Transcript.Row> finished=ProcessGroups.project(loopTurn(),false,state);
+        assertEquals(0,finished.stream().filter(r->r.kind.equals("processMore")).count());
+        assertFalse(ids(finished).contains("think1"));
+        List<Transcript.Row> live=ProcessGroups.project(liveLoopTurn(),true,new HashMap<>());
+        assertEquals(0,live.stream().filter(r->r.kind.equals("processMore")).count());
     }
 
     @Test public void segmentReturnsChildrenEvenWhenCollapsed(){
@@ -108,12 +108,12 @@ public class ProcessGroupsTest {
         assertFalse("true".equals(out.stream().filter(r->r.kind.equals("process")).findFirst().orElseThrow().params));
     }
 
-    @Test public void bigChipCanBeToggledOpenAndClosed(){
+    @Test public void finishedBigChipIgnoresStoredExpansion(){
         Map<String,Boolean> state=new HashMap<>();
         state.put("process:0",true);
-        assertTrue("true".equals(ProcessGroups.project(turn(),false,state).get(0).params));
-        state.put("process:0",false);
-        assertFalse("true".equals(ProcessGroups.project(turn(),false,state).get(0).params));
+        List<Transcript.Row> out=ProcessGroups.project(turn(),false,state);
+        assertEquals("false",out.get(0).params);
+        assertFalse(ids(out).contains("tool1"));
     }
 
     @Test public void filesTrailTheFinalReply(){
@@ -150,7 +150,8 @@ public class ProcessGroupsTest {
         Transcript.Row capsule=out.get(0);
         assertEquals("已完成 4 个步骤",capsule.title);
         assertFalse(capsule.failed);
-        assertTrue(out.stream().anyMatch(r->r.id.equals("tool1")&&r.failed));
+        assertFalse(out.stream().anyMatch(r->r.id.equals("tool1"))); // sheet data, not inline
+        assertTrue(ProcessGroups.segment(source,"process:0").stream().anyMatch(r->r.id.equals("tool1")&&r.failed));
     }
 
     @Test public void intermediateTextIsNotSwallowedByTheDisclosure(){
@@ -201,9 +202,10 @@ public class ProcessGroupsTest {
         assertEquals("false",collapsed.get(0).params);
         assertTrue(collapsed.stream().noneMatch(r->r.id.equals("step0")||r.id.equals("narrative")));
         Map<String,Boolean> open=new HashMap<>();open.put("process:0",true);
-        List<Transcript.Row> expanded=ProcessGroups.project(source,false,open);
-        assertTrue(expanded.stream().anyMatch(r->r.id.equals("step0")));
-        assertTrue(expanded.stream().anyMatch(r->r.kind.equals("processMore")&&"process:0".equals(r.params)));
+        List<Transcript.Row> stillCollapsed=ProcessGroups.project(source,false,open);
+        assertEquals(2,stillCollapsed.size());
+        assertFalse(stillCollapsed.stream().anyMatch(r->r.id.equals("step0")));
+        assertEquals(0,stillCollapsed.stream().filter(r->r.kind.equals("processMore")).count());
         assertEquals(290,ProcessGroups.segment(source,"process:0").size());
     }
 

@@ -273,10 +273,19 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
                 pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));
             }else pill.addView(ui.icon(r.failed?"warning":r.interrupted?"ban":"check",stateColor,17));
             TextView title=ui.text(r.title,13,r.failed?Ui.DANGER:Ui.INK);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setPadding(activity.dp(8),0,activity.dp(8),0);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);pill.addView(title);
-            // Collapsed points down (there is more to open); expanded points up (click to fold).
-            pill.addView(ui.icon(open?"chevronUp":"chevron",Ui.MUTED,16));
-            pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+(open?"，点击收起":"，点击展开"));
-            pill.setOnClickListener(v->{c.pauseFollow();c.setExpanded(r.id,!open);update(c.transcript.rows());activity.followChanged();});
+            if(r.done){
+                // Completed runs are a single entry point into the full-step sheet. The transcript
+                // never unfolds their children any more, so the chevron points sideways instead of
+                // advertising an inline expand/collapse.
+                pill.addView(ui.icon("right",Ui.MUTED,16));
+                pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+"，点击查看全部步骤");
+                pill.setOnClickListener(v->{c.pauseFollow();activity.showProcessOverview(r.id);});
+            }else{
+                // Collapsed points down (more to open); expanded points up (click to fold).
+                pill.addView(ui.icon(open?"chevronUp":"chevron",Ui.MUTED,16));
+                pill.setContentDescription(r.title+(r.text.isEmpty()?"":"，"+r.text)+(open?"，点击收起":"，点击展开"));
+                pill.setOnClickListener(v->{c.pauseFollow();c.setExpanded(r.id,!open);update(c.transcript.rows());activity.followChanged();});
+            }
             h.box.addView(pill,new LinearLayout.LayoutParams(-2,activity.dp(38)));return;
         }
 

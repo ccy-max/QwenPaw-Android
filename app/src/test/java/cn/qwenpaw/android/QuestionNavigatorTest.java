@@ -14,17 +14,18 @@ public class QuestionNavigatorTest {
         }
         Transcript transcript=new Transcript();transcript.history(messages);return transcript;
     }
-    @Test public void fourthQuestionResolvesAfterProcessExpansionChangesPositions(){
+    @Test public void fourthQuestionStaysPutWhenFinishedCapsulesIgnoreExpansionState(){
         Transcript t=history();List<QuestionNavigator.Question> questions=QuestionNavigator.questions(t.rows());
         assertEquals(10,questions.size());assertEquals("第 4 个问题",questions.get(3).text());
         Map<String,Boolean> expanded=new HashMap<>();List<Transcript.Row> collapsed=ProcessGroups.project(t.rows(),false,expanded);
         int before=QuestionNavigator.position(collapsed,questions.get(3));
-        // Expanding a segment reveals one step row plus the "查看全部步骤" footer.
+        // Finished capsules open the full-step sheet; a stale inline-expansion flag must not move
+        // the transcript or the question anchor.
         List<String> segments=collapsed.stream().filter(r->r.kind.equals("process")).map(r->r.id).limit(2).toList();
         for(String id:segments)expanded.put(id,true);
         List<Transcript.Row> visible=ProcessGroups.project(t.rows(),false,expanded);
         int after=QuestionNavigator.position(visible,questions.get(3));
-        assertEquals(before+segments.size()*2,after);assertEquals("u3",visible.get(after).messageId);
+        assertEquals(before,after);assertEquals("u3",visible.get(after).messageId);
     }
     @Test public void combinesUserBlocksAndAttachmentsButNotAssistantFiles(){
         Transcript t=new Transcript();t.history(Json.arr(

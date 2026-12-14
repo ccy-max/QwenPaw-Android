@@ -74,12 +74,12 @@ final class ProcessGroups {
                 // spinning/open until the next assistant text lands (or the turn ends).
                 boolean childrenDone=children.stream().allMatch(x->x.done||x.failed||x.interrupted);
                 boolean segmentDone=childrenDone&&hasLaterNarration(source,end,turn);
-                boolean open=expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):!segmentDone;
+                // Only a run that is still going can be opened inline. Once it is complete the
+                // capsule itself opens the full-step sheet; keeping children in the transcript
+                // made a finished 25-step block pour into the conversation.
+                boolean open=!segmentDone&&(expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true);
                 output.add(group(segmentId,turn,children,segmentDone,open));
-                if(open){
-                    output.addAll(children);
-                    output.add(moreRow(turn,segmentId));
-                }
+                if(open)output.addAll(children);
                 i=end;
                 continue;
             }
@@ -87,14 +87,9 @@ final class ProcessGroups {
                 if(inserted.add(r.turn)){
                     List<Transcript.Row> children=collapsedTurns.get(r.turn);
                     String groupId=turnKey(r.turn);
-                    // A finished turn always folds shut, matching the desktop transcript. Only the
-                    // big chip's own explicit toggle can reopen it; live segment keys are irrelevant.
-                    boolean open=expanded.containsKey(groupId)&&Boolean.TRUE.equals(expanded.get(groupId));
-                    output.add(group(groupId,r.turn,children,true,open));
-                    if(open){
-                        output.addAll(children);
-                        output.add(moreRow(r.turn,groupId));
-                    }
+                    // A finished turn always folds shut. Its capsule opens the full-step sheet
+                    // directly; it never expands the process log into the conversation.
+                    output.add(group(groupId,r.turn,children,true,false));
                 }
                 continue;
             }

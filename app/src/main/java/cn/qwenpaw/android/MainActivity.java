@@ -2090,7 +2090,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             final Transcript.Row step=steps.get(i);
             body.addView(processOverviewRow(step,i==0,i==steps.size()-1,()->showProcessDetail(step,segmentId)));
         }
-        processSheet("已处理",null,body);
+        processSheet("查看全部步骤",null,body);
     }
 
     private String processTitle(Transcript.Row row){
