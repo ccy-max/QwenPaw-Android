@@ -4,6 +4,7 @@ import io.noties.markwon.*;
 import io.noties.markwon.ext.tables.TablePlugin;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
 import io.noties.markwon.ext.tasklist.TaskListPlugin;
+import org.commonmark.node.Code;
 
 /** Shared renderer for chat messages and attachment previews. */
 final class ChatMarkdown {
@@ -31,13 +32,24 @@ final class ChatMarkdown {
                     float density=activity.getResources().getDisplayMetrics().density;
                     float scaled=activity.getResources().getDisplayMetrics().scaledDensity;
                     int code=Math.round(12*scaled);
-                    builder.codeBackgroundColor(Ui.SOFT).codeTextColor(Ui.INK)
+                    builder.codeBackgroundColor(Ui.CODE_BG).codeTextColor(Ui.INK)
                         .codeTypeface(android.graphics.Typeface.MONOSPACE).codeTextSize(code)
                         .codeBlockBackgroundColor(Ui.SOFT).codeBlockTextColor(Ui.INK)
                         .codeBlockTypeface(android.graphics.Typeface.MONOSPACE).codeBlockTextSize(code)
                         .codeBlockMargin(Math.round(10*density))
                         .headingTextSizeMultipliers(new float[]{1.45f,1.3f,1.18f,1.08f,1.02f,1f})
                         .blockQuoteColor(Ui.LINE);
+                }
+                /**
+                 * Inline code gets a rounded tag with a hairline outline. The default Markwon
+                 * CodeSpan only paints TextPaint.bgColor, which is a square rectangle and has no
+                 * border; replacing its span factory is the only way to keep that chrome local to
+                 * inline code (fenced code blocks are untouched).
+                 */
+                @Override public void configureSpansFactory(MarkwonSpansFactory.Builder builder){
+                    float density=activity.getResources().getDisplayMetrics().density;
+                    int padH=Math.round(4*density),padV=Math.round(1*density),radius=Math.round(4*density),stroke=Math.max(1,Math.round(density));
+                    builder.setFactory(Code.class,(configuration,props)->new CodeTagSpan(configuration.theme(),Ui.CODE_BG,Ui.CODE_LINE,padH,padV,radius,stroke));
                 }
             }).build();
     }

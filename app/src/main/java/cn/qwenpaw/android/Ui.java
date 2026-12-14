@@ -19,7 +19,8 @@ final class Ui {
     private static Typeface medium;
     static Typeface medium(){if(medium==null)medium=Typeface.create("sans-serif-medium",Typeface.NORMAL);return medium;}
     static int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfff9f9f9,
-        LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940;
+        LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940,
+        CHIP_BG=0xffeceef2, CODE_BG=0xffe9ebef, CODE_LINE=0xffd7dbe2;
     // Status colours exist only here. Every screen draws from these, so one state cannot end up
     // rendered in two different reds the way it did when the literals were copied between files.
     static int WARNING=0xffb45309, SUCCESS=0xff1f7a52,
@@ -53,6 +54,7 @@ final class Ui {
         if(dark){
             INK=0xffe6e9ef; MUTED=0xff9aa5b5; BG=0xff11151a;
             LINE=0xff2b333e; SOFT=0xff1b222b; TINT=0xff16263c;
+            CHIP_BG=0xff252d37; CODE_BG=0xff222a34; CODE_LINE=0xff3b4654;
             WHITE=0xff1a2029; SURFACE=0xff1a2029; SURFACE_ALT=0xff222a34;
             DANGER=0xffef8a82; WARNING=0xffe0a458; SUCCESS=0xff5fbf92;
             DANGER_BG=0xff2a1b1c; DANGER_LINE=0xff59312f;
@@ -61,6 +63,7 @@ final class Ui {
         }else{
             INK=0xff1b1f24; MUTED=0xff6b7280; BG=0xfff9f9f9;
             LINE=0xffe5e7eb; SOFT=0xfff3f4f6; TINT=0xffeaf1fe;
+            CHIP_BG=0xffeceef2; CODE_BG=0xffe9ebef; CODE_LINE=0xffd7dbe2;
             WHITE=Color.WHITE; SURFACE=Color.WHITE; SURFACE_ALT=0xfff7f8fa;
             DANGER=0xffb14940; WARNING=0xffb45309; SUCCESS=0xff1f7a52;
             DANGER_BG=0xfffbeeed; DANGER_LINE=0xfff0cfcc;
@@ -229,7 +232,7 @@ final class Ui {
     MaterialButton modeChip(String label,String icon,View.OnClickListener click){
         MaterialButton b=chip(label,icon,click);b.setCornerRadius(dp(17));b.setPadding(dp(12),0,dp(12),0);
         b.setInsetTop(dp(11));b.setInsetBottom(dp(11));
-        b.setIconSize(dp(15));b.setIconPadding(dp(5));tone(b,SOFT,INK);return b;
+        b.setIconSize(dp(15));b.setIconPadding(dp(5));tone(b,CHIP_BG,INK);return b;
     }
     void gapRow(LinearLayout parent,int width){parent.addView(new View(context),new LinearLayout.LayoutParams(dp(width),1));}
     /** White circular action button with a hairline border, as used in the top bar. */
