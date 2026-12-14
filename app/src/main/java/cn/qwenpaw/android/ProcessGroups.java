@@ -87,9 +87,12 @@ final class ProcessGroups {
                 if(inserted.add(r.turn)){
                     List<Transcript.Row> children=collapsedTurns.get(r.turn);
                     String groupId=turnKey(r.turn);
-                    // A finished turn always folds shut. Its capsule opens the full-step sheet
-                    // directly; it never expands the process log into the conversation.
-                    output.add(group(groupId,r.turn,children,true,false));
+                    // A finished turn is a two-level disclosure: opening it reveals the
+                    // intermediate narration and one capsule per contiguous run, not the raw
+                    // steps. Each of those capsules then opens its own full-step sheet.
+                    boolean open=expanded.containsKey(groupId)&&Boolean.TRUE.equals(expanded.get(groupId));
+                    output.add(group(groupId,r.turn,children,true,open));
+                    if(open)output.addAll(expandedTurn(source,r.turn));
                 }
                 continue;
             }
@@ -105,6 +108,26 @@ final class ProcessGroups {
         return output;
     }
 
+    /** Contents of an opened finished turn: intermediate prose plus one closed capsule per run. */
+    private static List<Transcript.Row> expandedTurn(List<Transcript.Row> source,int turn){
+        ArrayList<Transcript.Row> output=new ArrayList<>();
+        for(int i=0;i<source.size();i++){
+            Transcript.Row child=source.get(i);
+            if(child.turn!=turn)continue;
+            if(assistantText(child)&&"intermediate".equals(child.outputPhase)){
+                output.add(child);
+                continue;
+            }
+            if(!process(child))continue;
+            int end=i;
+            while(end+1<source.size()&&source.get(end+1).turn==turn&&process(source.get(end+1)))end++;
+            List<Transcript.Row> run=source.subList(i,end+1);
+            output.add(group(key(turn,run.get(0).id),turn,run,true,false));
+            i=end;
+        }
+        return output;
+    }
+
     /** True when an assistant text block of the same turn appears after {@code end}. */
     private static boolean hasLaterNarration(List<Transcript.Row> source,int end,int turn){
         for(int j=end+1;j<source.size();j++){
@@ -116,6 +139,8 @@ final class ProcessGroups {
     }
 
     static String turnKey(int turn){return "process:"+turn;}
+    /** The whole-turn disclosure id has no per-segment suffix: process:3 vs process:3:firstRow. */
+    static boolean turnGroup(String id){return id!=null&&id.startsWith("process:")&&id.indexOf(':',8)<0;}
 
     private static Transcript.Row moreRow(int turn,String groupId){
         Transcript.Row more=new Transcript.Row(moreId(groupId),"processMore","assistant");

@@ -108,12 +108,16 @@ public class ProcessGroupsTest {
         assertFalse("true".equals(out.stream().filter(r->r.kind.equals("process")).findFirst().orElseThrow().params));
     }
 
-    @Test public void finishedBigChipIgnoresStoredExpansion(){
+    @Test public void finishedBigChipExpandsToInnerCapsulesAndNarration(){
         Map<String,Boolean> state=new HashMap<>();
         state.put("process:0",true);
         List<Transcript.Row> out=ProcessGroups.project(turn(),false,state);
-        assertEquals("false",out.get(0).params);
-        assertFalse(ids(out).contains("tool1"));
+        assertEquals("true",out.get(0).params);
+        assertFalse(ids(out).contains("tool1")); // raw steps stay in the sheet
+        assertTrue(ids(out).contains("process:0:thought")); // first run capsule
+        assertTrue(ids(out).contains("process:0:thought2")); // file breaks the run
+        state.put("process:0",false);
+        assertFalse("true".equals(ProcessGroups.project(turn(),false,state).get(0).params));
     }
 
     @Test public void filesTrailTheFinalReply(){
@@ -202,10 +206,13 @@ public class ProcessGroupsTest {
         assertEquals("false",collapsed.get(0).params);
         assertTrue(collapsed.stream().noneMatch(r->r.id.equals("step0")||r.id.equals("narrative")));
         Map<String,Boolean> open=new HashMap<>();open.put("process:0",true);
-        List<Transcript.Row> stillCollapsed=ProcessGroups.project(source,false,open);
-        assertEquals(2,stillCollapsed.size());
-        assertFalse(stillCollapsed.stream().anyMatch(r->r.id.equals("step0")));
-        assertEquals(0,stillCollapsed.stream().filter(r->r.kind.equals("processMore")).count());
+        List<Transcript.Row> expanded=ProcessGroups.project(source,false,open);
+        assertEquals("true",expanded.get(0).params);
+        assertFalse(expanded.stream().anyMatch(r->r.id.equals("step0"))); // no raw steps
+        assertTrue(expanded.stream().anyMatch(r->r.kind.equals("process")&&r.id.equals("process:0:step0")));
+        assertTrue(expanded.stream().anyMatch(r->r.id.equals("narrative")));
+        assertEquals(3,expanded.stream().filter(r->r.kind.equals("process")).count()); // big + two runs
+        assertEquals(0,expanded.stream().filter(r->r.kind.equals("processMore")).count());
         assertEquals(290,ProcessGroups.segment(source,"process:0").size());
     }
 

@@ -14,18 +14,18 @@ public class QuestionNavigatorTest {
         }
         Transcript transcript=new Transcript();transcript.history(messages);return transcript;
     }
-    @Test public void fourthQuestionStaysPutWhenFinishedCapsulesIgnoreExpansionState(){
+    @Test public void fourthQuestionResolvesAfterOpeningFinishedTurnCapsules(){
         Transcript t=history();List<QuestionNavigator.Question> questions=QuestionNavigator.questions(t.rows());
         assertEquals(10,questions.size());assertEquals("第 4 个问题",questions.get(3).text());
         Map<String,Boolean> expanded=new HashMap<>();List<Transcript.Row> collapsed=ProcessGroups.project(t.rows(),false,expanded);
         int before=QuestionNavigator.position(collapsed,questions.get(3));
-        // Finished capsules open the full-step sheet; a stale inline-expansion flag must not move
-        // the transcript or the question anchor.
-        List<String> segments=collapsed.stream().filter(r->r.kind.equals("process")).map(r->r.id).limit(2).toList();
-        for(String id:segments)expanded.put(id,true);
+        // Opening whole-turn capsules reveals segment capsules and narration; the question anchor
+        // must still resolve to the same persisted message.
+        List<String> turns=collapsed.stream().filter(r->r.kind.equals("process")&&ProcessGroups.turnGroup(r.id)).map(r->r.id).limit(2).toList();
+        for(String id:turns)expanded.put(id,true);
         List<Transcript.Row> visible=ProcessGroups.project(t.rows(),false,expanded);
         int after=QuestionNavigator.position(visible,questions.get(3));
-        assertEquals(before,after);assertEquals("u3",visible.get(after).messageId);
+        assertTrue(after>before);assertEquals("u3",visible.get(after).messageId);
     }
     @Test public void combinesUserBlocksAndAttachmentsButNotAssistantFiles(){
         Transcript t=new Transcript();t.history(Json.arr(
