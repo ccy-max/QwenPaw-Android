@@ -108,6 +108,11 @@ public class UpdateReleaseTest {
         assertNull(UpdateRelease.parseSha256("not a hash"));
         assertNull(UpdateRelease.parseSha256(SHA.substring(1)));
     }
+    @Test public void streamingDigestIsHexEncodedNotRehashed()throws Exception{
+        byte[] bytes="abc".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        assertEquals(UpdateRelease.sha256(bytes),UpdateRelease.hex(digest.digest(bytes)));
+    }
     @Test public void sha256UsesStandardVector(){
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             UpdateRelease.sha256("abc".getBytes(java.nio.charset.StandardCharsets.UTF_8)));

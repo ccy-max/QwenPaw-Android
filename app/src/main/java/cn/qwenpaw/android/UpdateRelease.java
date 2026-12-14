@@ -148,12 +148,15 @@ final class UpdateRelease {
 
     static String sha256(byte[] value){
         try{
-            MessageDigest digest=MessageDigest.getInstance("SHA-256");
-            byte[] hash=digest.digest(value);
-            StringBuilder out=new StringBuilder(hash.length*2);
-            for(byte b:hash)out.append(String.format(Locale.ROOT,"%02x",b&255));
-            return out.toString();
+            return hex(MessageDigest.getInstance("SHA-256").digest(value));
         }catch(Exception e){throw new IllegalStateException("SHA-256 unavailable",e);}
+    }
+
+    /** Hex-encode an already-computed digest; hashing the digest bytes again would be a double hash. */
+    static String hex(byte[] hash){
+        StringBuilder out=new StringBuilder(hash.length*2);
+        for(byte b:hash)out.append(String.format(Locale.ROOT,"%02x",b&255));
+        return out.toString();
     }
 
     static boolean sha256Matches(String expected,String actual){

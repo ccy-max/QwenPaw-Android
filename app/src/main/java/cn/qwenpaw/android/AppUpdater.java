@@ -253,7 +253,7 @@ final class AppUpdater {
                     }
                 }
                 if(release.size>0&&total!=release.size)throw new IOException("安装包大小与发布信息不一致");
-                String actual=UpdateRelease.sha256(digest.digest());
+                String actual=UpdateRelease.hex(digest.digest());
                 if(!UpdateRelease.sha256Matches(expected,actual))throw new IOException("安装包 SHA-256 校验失败，请重新下载");
                 validatePackage(partial,release.version.code);
                 if(apk.exists()&&!apk.delete())throw new IOException("无法替换旧下载文件");
@@ -309,7 +309,7 @@ final class AppUpdater {
                 String expected=prefs.getString("pending_sha256","");
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");
                 try(InputStream in=new FileInputStream(apk)){byte[] bytes=new byte[32768];int n;while((n=in.read(bytes))!=-1)digest.update(bytes,0,n);}
-                if(expected.isEmpty()||!UpdateRelease.sha256Matches(expected,UpdateRelease.sha256(digest.digest())))
+                if(expected.isEmpty()||!UpdateRelease.sha256Matches(expected,UpdateRelease.hex(digest.digest())))
                     throw new IOException("下载文件已变化，请重新下载");
                 validatePackage(apk,prefs.getLong("pending_code",0));
                 ui(()->{
