@@ -87,6 +87,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private TextView liveProcessView;
     private String liveProcessSource="";
     private ScrollView liveProcessScroll;
+    /** The sheet's own follow state; chat auto-follow must not decide whether reasoning scrolls. */
+    private boolean liveProcessFollow=true;
     /** Tool-produced images, keyed by preview URL, so scrolling never re-downloads them. */
     private final java.util.LinkedHashMap<String,Bitmap> imageCache=new java.util.LinkedHashMap<>(16,0.75f,true);
     /** Byte budget, not a picture count: one 1600px photo can be ~10 MB. */
@@ -2227,6 +2229,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         scroll.addView(content,new FrameLayout.LayoutParams(-1,-2));
         box.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         liveProcessScroll=scroll;
+        // Follow the reasoning only while the sheet is at/near the bottom. Scrolling up to read an
+        // earlier paragraph pauses the follow instead of fighting the user on every delta.
+        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+            if(liveProcessId!=null&&liveProcessScroll==v)liveProcessFollow=!v.canScrollVertically(1);
+        });
 
         dialog.setContentView(box,new ViewGroup.LayoutParams(-1,-1));
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -2246,6 +2253,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // trackPanel installs its own dismiss listener, so clear the live view here instead of
         // overwriting it; a stale TextView would keep receiving text after the sheet is gone.
         activePanel=dialog;panelScope=c.scope();panelRefresh=null;
+        // Opening a long, already-streaming reasoning chain should land on its newest text too.
+        followProcessBottom();
         dialog.setOnDismissListener(d->{
             if(activePanel==dialog){activePanel=null;panelRefresh=null;}
             clearLiveSheet();
@@ -2253,8 +2262,18 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         return dialog;
     }
 
+    /** Scrolls a live reasoning sheet after the next layout pass, never over a user's scroll-up. */
+    private void followProcessBottom(){
+        if(liveProcessScroll==null||liveProcessId==null||!liveProcessFollow)return;
+        ScrollView target=liveProcessScroll;
+        target.postOnAnimation(()->{
+            if(target!=liveProcessScroll||!liveProcessFollow)return;
+            target.fullScroll(View.FOCUS_DOWN);
+        });
+    }
+
     private void clearLiveSheet(){
-        liveProcessId=null;liveProcessView=null;liveProcessSource="";liveProcessScroll=null;
+        liveProcessId=null;liveProcessView=null;liveProcessSource="";liveProcessScroll=null;liveProcessFollow=true;
     }
 
     /** Applies stream deltas to an open thinking sheet without rebuilding the dialog. */
@@ -2265,7 +2284,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             String text=row.text.isBlank()?"（思考中…）":row.text;
             if(text.equals(liveProcessSource))return;
             liveProcessSource=text;liveProcessView.setText(text);
-            if(liveProcessScroll!=null&&c.autoFollow)liveProcessScroll.post(()->liveProcessScroll.fullScroll(View.FOCUS_DOWN));
+            followProcessBottom();
             return;
         }
     }
