@@ -65,6 +65,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building $tag (versionName $version) from $GITHUB_SHA"
 
+      - name: Prepare Gradle wrapper
+        run: chmod +x ./gradlew
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
