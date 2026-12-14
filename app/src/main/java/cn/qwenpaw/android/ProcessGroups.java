@@ -136,9 +136,11 @@ final class ProcessGroups {
         long texts=children.stream().filter(ProcessGroups::assistantText).count();
         int count=(int)Math.max(1,children.stream().filter(ProcessGroups::process).count());
         group.interrupted=children.stream().anyMatch(x->x.interrupted);
-        group.failed=children.stream().anyMatch(x->x.failed||x.turnFailed);
+        // A failed step is an event inside the run, not the run's own outcome. Keeping the red
+        // warning on the row makes it findable when expanded; the capsule still reads as completed
+        // instead of turning the whole 25-step block into "执行失败".
+        group.failed=false;
         if(!done)group.title="正在执行中… · "+count+" 个步骤";
-        else if(group.failed)group.title="执行失败 · "+count+" 个步骤";
         else if(group.interrupted)group.title="已取消 · "+count+" 个步骤";
         else group.title="已完成 "+count+" 个步骤";
         ArrayList<String> counts=new ArrayList<>();

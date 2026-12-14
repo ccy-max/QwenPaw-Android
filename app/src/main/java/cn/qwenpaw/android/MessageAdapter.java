@@ -265,8 +265,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(r.kind.equals("process")){
             h.box.setPadding(0,activity.dp(2),0,activity.dp(2));boolean open=Boolean.parseBoolean(r.params);
             LinearLayout pill=ui.row();pill.setPadding(activity.dp(10),0,activity.dp(10),0);pill.setBackground(ui.shape(Ui.SURFACE,18,Ui.LINE));
-            // A finished segment reads green, a running one spins in the accent colour; red and
-            // grey are reserved for failure and cancellation so the three states never blur.
+            // The capsule summarizes the run, not each step: completed checks green, running
+            // spins, cancellation is grey. A failed step keeps its own red row when expanded; it
+            // never turns the whole capsule into "执行失败".
             int stateColor=r.failed?Ui.DANGER:r.interrupted?Ui.MUTED:r.done?Ui.SUCCESS:Ui.ACCENT;
             if(!r.done){
                 pill.addView(new SpinRing(activity,Ui.ACCENT),new LinearLayout.LayoutParams(activity.dp(15),activity.dp(15)));

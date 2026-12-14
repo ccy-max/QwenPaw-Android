@@ -132,11 +132,25 @@ public class ProcessGroupsTest {
         assertEquals("正在执行中… · 2 个步骤",running.get(0).title);
         source.get(0).done=true;
         source.get(0).failed=true;
-        assertEquals("执行失败 · 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
+        Transcript.Row failedChip=ProcessGroups.project(source,false,new HashMap<>()).get(0);
+        assertEquals("已完成 2 个步骤",failedChip.title);
+        assertFalse(failedChip.failed);
         source.get(0).failed=false;source.get(0).interrupted=true;
         assertEquals("已取消 · 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
         source.get(0).interrupted=false;source.get(0).turnFailed=true;
-        assertEquals("执行失败 · 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
+        assertEquals("已完成 2 个步骤",ProcessGroups.project(source,false,new HashMap<>()).get(0).title);
+    }
+
+    @Test public void failedStepStaysFailedButCapsuleStaysCompleted(){
+        List<Transcript.Row> source=new ArrayList<>(turn());
+        source.get(1).failed=true;
+        Map<String,Boolean> state=new HashMap<>();
+        state.put("process:0",true);
+        List<Transcript.Row> out=ProcessGroups.project(source,false,state);
+        Transcript.Row capsule=out.get(0);
+        assertEquals("已完成 4 个步骤",capsule.title);
+        assertFalse(capsule.failed);
+        assertTrue(out.stream().anyMatch(r->r.id.equals("tool1")&&r.failed));
     }
 
     @Test public void intermediateTextIsNotSwallowedByTheDisclosure(){
