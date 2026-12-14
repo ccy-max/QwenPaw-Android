@@ -53,6 +53,8 @@ QwenPaw Android 是基于 [QwenPaw](https://github.com/agentscope-ai/QwenPaw) �
 
 可通过 Gradle 属性 `appEdition`、`appUpdateOrigin`、`appUpdateChannel`、`appDefaultServer` 分别指定版本、升级源、只读通道和默认连接地址。公开源码默认升级源为 `https://app.gzsuy.vip`，默认连接地址与升级通道均为空。签名材料和发布令牌由仓库外的发布配置提供，不应提交到源码仓库。
 
+自动发版由 `.github/workflows/release.yml` 完成：推送 `vX.Y.Z` tag 或在 Actions 里手动运行 `Android Release`，会执行单测、lint、签名构建、APK 校验并创建 GitHub Release。具体步骤、签名 Secret 与首次安装注意事项见 [自动发版说明](docs/RELEASING.md)。
+
 ## 项目关系与许可
 
 本仓库是独立的安卓客户端，基于 [QwenPaw](https://github.com/agentscope-ai/QwenPaw) 的接口与交互实现。QwenPaw 项目使用 Apache-2.0；本仓库原创代码采用 [0BSD](LICENSE)。复用的第三方资源分别遵循其原有许可，详见 [第三方声明](THIRD_PARTY_NOTICES.md) 与 `third_party` 目录。
