@@ -145,6 +145,56 @@ public final class Transcript {
         String timestamp=ChatStore.timestampRaw(message);
         return timestamp.isEmpty()?"":timestamp+"\u0000"+Json.str(message,"role");
     }
+    /**
+     * The console hides the retrieval headline appended by the runtime, and horizontal rules
+     * between sections read as random lines on a phone. Apply both only to assistant prose so a
+     * user's own message is never rewritten.
+     */
+    static String cleanReply(String text,String role){
+        if(text==null||text.isEmpty()||!"assistant".equals(role))return text;
+        String out=stripHeadline(text);
+        return stripHorizontalRules(out);
+    }
+    private static String stripHeadline(String text){
+        String out=text;
+        while(true){
+            int end=out.length();
+            while(end>0&&Character.isWhitespace(out.charAt(end-1)))end--;
+            if(end==0||out.charAt(end-1)!='⟧')return out;
+            int start=out.lastIndexOf('⟦',end-1);
+            if(start<0)return out;
+            String block=out.substring(start,end);
+            if(!block.contains("|")&&!block.contains("｜"))return out;
+            out=out.substring(0,start).stripTrailing();
+        }
+    }
+    private static String stripHorizontalRules(String text){
+        StringBuilder out=new StringBuilder(text.length());boolean fence=false;
+        String[] lines=text.split("\n",-1);
+        for(String line:lines){
+            String trimmed=line.trim();
+            if(trimmed.startsWith("```")||trimmed.startsWith("~~~"))fence=!fence;
+            if(!fence&&isHorizontalRule(trimmed))continue;
+            if(out.length()>0)out.append('\n');
+            out.append(line);
+        }
+        // Removing a rule leaves two blank lines behind; keep the visual gap at one blank line.
+        String result=out.toString();
+        while(result.contains("\n\n\n"))result=result.replace("\n\n\n","\n\n");
+        return result.stripTrailing();
+    }
+    private static boolean isHorizontalRule(String line){
+        if(line.length()<3)return false;
+        char mark=line.charAt(0);
+        if(mark!='-'&&mark!='*'&&mark!='_')return false;
+        int count=0;
+        for(int i=0;i<line.length();i++){
+            char c=line.charAt(i);
+            if(c==mark)count++;
+            else if(c!=' '&&c!='\t')return false;
+        }
+        return count>=3;
+    }
     private static String clientReceipt(JSONObject message){
         JSONObject meta=Json.object(message.opt("metadata"));
         JSONObject inner=Json.object(meta.opt("metadata"));
@@ -269,7 +319,7 @@ public final class Transcript {
             if(row.id.equals(id)){
                 // Replace the Row instead of mutating it: the adapter still holds the previous
                 // object and compares text to decide whether the bound TextView needs a patch.
-                Row next=row.copy();next.text=text;rowsCache.set(i,next);
+                Row next=row.copy();next.text=cleanReply(text,row.role);rowsCache.set(i,next);
                 rowsRevision=revision;rowsError=error;return true;
             }
         }
@@ -327,6 +377,7 @@ public final class Transcript {
                 r.text=liveText(b,"text",entry.getKey(),i,blockPrefix);
                 if(r.text.isEmpty())r.text=liveText(b,"thinking",entry.getKey(),i,blockPrefix);
                 if(r.text.isEmpty())r.text=liveText(b,"reasoning",entry.getKey(),i,blockPrefix);
+                if(role.equals("assistant")&&r.kind.equals("text"))r.text=cleanReply(r.text,role);
                 // A reasoning block reports its own finished_at, so "still reasoning" is known even
                 // while the enclosing assistant message is only partially streamed.
                 boolean reasoning=type.equals("thinking")||type.equals("reasoning")||envelope.equals("reasoning");

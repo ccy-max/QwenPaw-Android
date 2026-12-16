@@ -74,6 +74,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private EditText input;
     private Button send,follow;
     private View followHolder;
+    private LinearLayout earlierLoading;
     private View topFade;
     private MaterialButton modelButton,loopButton,levelButton;
     private ImageView usageBadge;
@@ -611,7 +612,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         titleBox.setContentDescription(hasChat?"对话标题，点击打开对话操作":"对话标题");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
         // The hamburger duplicated the title tap (对话操作) and, in an empty chat, had nothing to
         // act on; the header keeps only back / title / search now.
-        LinearLayout.LayoutParams searchGap=new LinearLayout.LayoutParams(dp(48),dp(48));searchGap.leftMargin=dp(6);
+        LinearLayout.LayoutParams workspaceGap=new LinearLayout.LayoutParams(dp(48),dp(48));workspaceGap.leftMargin=dp(6);
+        top.addView(design.circleButton("智能体工作区","folder",false,v->openWorkspaceSheet()),workspaceGap);
+        LinearLayout.LayoutParams searchGap=new LinearLayout.LayoutParams(dp(48),dp(48));searchGap.leftMargin=dp(2);
         top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()),searchGap);
         page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
         accountLine=null;
@@ -624,6 +627,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // before it would flash the button for a frame on every incoming delta.
         list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();syncTopFade();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter=new MessageAdapter(this,c);list.setAdapter(adapter);center.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        earlierLoading=row();earlierLoading.setGravity(Gravity.CENTER);earlierLoading.setPadding(dp(12),dp(7),dp(14),dp(7));
+        earlierLoading.setBackground(design.shape(Ui.SURFACE,18,Ui.LINE));
+        earlierLoading.addView(new SpinRing(this,Ui.ACCENT),new LinearLayout.LayoutParams(dp(18),dp(18)));
+        TextView earlierText=text("正在加载更早消息…",12,MUTED);earlierText.setPadding(dp(8),0,0,0);earlierLoading.addView(earlierText);
+        earlierLoading.setContentDescription("正在加载更早消息");
+        earlierLoading.setVisibility(View.GONE);
+        FrameLayout.LayoutParams earlierParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        earlierParams.topMargin=dp(10);center.addView(earlierLoading,earlierParams);
         welcomeBuilt=false;empty=new FrameLayout(this);center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         // Scrolling to the newest message must not touch the process disclosures: clearing expanded
         // collapsed every step the user had opened, which read as the button "closing things".
@@ -782,7 +793,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // pills; adapter, scroll position and query survive a trip into a conversation.
         if(homePage!=null&&homePageAccount.equals(c.accountId)){
             setRoot(homePage);if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
-            updateHomeHeader();updateStatus();refreshInboxUnread();renderHomeRows();
+            updateHomeHeader();updateStatus();refreshInboxUnread();
+            // Rebuilding the list inside the pop transition made the cached home page hitch for
+            // one frame. It already has the rows from the last visit; repaint after the slide.
+            if(transitionRunning)ui.postDelayed(()->{if("home".equals(screen))renderHomeRows();},440);
+            else renderHomeRows();
             long now=android.os.SystemClock.uptimeMillis();
             if(c.agents.length()>0&&now-homeRefreshedAt>5000){homeRefreshedAt=now;loadHomeChats();}
             if(now-homeGroupsRefreshedAt>5000){homeGroupsRefreshedAt=now;c.refreshChatGroups();}
@@ -1166,7 +1181,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
     }
     @Override public void changed(){
-        if(pagingScope!=c.scope()){pagingScope=c.scope();loadingEarlier=false;}
+        if(pagingScope!=c.scope()){pagingScope=c.scope();loadingEarlier=false;showEarlierLoading(false);}
         refreshProcessSheetLive();
         if((activePanel!=null||activePopup!=null)&&panelScope!=c.scope()){if(activePanel!=null)activePanel.dismiss();if(activePopup!=null)activePopup.dismiss();}
         else if(panelRefresh!=null)panelRefresh.run();
@@ -1252,6 +1267,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      * Reveals one more page when the user reaches the very top. RecyclerView is anchored to the
      * row that was visible, so the page appears above without moving the text being read.
      */
+    private void showEarlierLoading(boolean show){
+        if(earlierLoading!=null)earlierLoading.setVisibility(show?View.VISIBLE:View.GONE);
+    }
     private void loadEarlierRows(){
         if(loadingEarlier||adapter==null||list==null||c.autoFollow||!screen.equals("chat"))return;
         Object manager=list.getLayoutManager();
@@ -1259,7 +1277,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         int firstVisible=layout.findFirstVisibleItemPosition();
         if(firstVisible>0)return;
         if(adapter.canLoadEarlier()){
-            loadingEarlier=true;
+            loadingEarlier=true;showEarlierLoading(true);
             list.post(()->{
                 try{
                     if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>0)return;
@@ -1271,19 +1289,19 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                     int added=adapter.getItemCount()-before;
                     if(added>0)layout.scrollToPositionWithOffset(added,offset);
                     followChanged();
-                }finally{loadingEarlier=false;}
+                }finally{loadingEarlier=false;showEarlierLoading(false);}
             });
             return;
         }
         if(!c.hasEarlier())return;
-        loadingEarlier=true;
+        loadingEarlier=true;showEarlierLoading(true);
         List<Transcript.Row> current=adapter.rows();
         Transcript.Row anchor=firstVisible>=0&&firstVisible<current.size()?current.get(firstVisible):null;
         View first=layout.findViewByPosition(firstVisible);
         int offset=first==null?0:first.getTop()-list.getPaddingTop();
         long scope=c.scope();
         c.loadEarlier(()->{
-            loadingEarlier=false;
+            loadingEarlier=false;showEarlierLoading(false);
             if(scope!=c.scope()||adapter==null||list==null||!screen.equals("chat"))return;
             adapter.showEarlier();
             adapter.update(c.transcript.rows());
@@ -2010,6 +2028,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         List<MoreItem> items=new ArrayList<>();
         items.add(new MoreItem("对话"));
         items.add(new MoreItem("搜索当前对话","search",true,false,this::searchMessages));
+        items.add(new MoreItem("智能体工作区","folder",true,false,this::openWorkspaceSheet));
         items.add(new MoreItem("导出当前对话","download",false,false,this::exportChat));
         items.add(new MoreItem("刷新 / 重连","loop",false,false,()->{
             if(allowNavigation("reconnect")){notice("正在刷新…");if("home".equals(screen)){loadHomeChats();c.refreshChatGroups();}else{c.statusError=false;c.status="正在重新连接…";c.emit();c.refreshCatalog();c.refreshChats(false);c.refreshChatGroups();if(c.chat!=null)c.reconnect();}}
@@ -2326,8 +2345,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
     }
 
-    private BottomSheetDialog sheet(String title,String subtitle,View body){return sheet(title,subtitle,body,false);}
-    private BottomSheetDialog sheet(String title,String subtitle,View body,boolean compact){
+    BottomSheetDialog sheet(String title,String subtitle,View body){return sheet(title,subtitle,body,false);}
+    BottomSheetDialog sheet(String title,String subtitle,View body,boolean compact){
         if(activePanel!=null)activePanel.dismiss();
         BottomSheetDialog dialog=new BottomSheetDialog(this);LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),dp(16));box.setBackground(design.shape(BG,28,0));
         View handle=new View(this);handle.setBackground(design.shape(Ui.LINE,3,0));LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;box.addView(handle,handleParams);design.gap(box,16);
@@ -2429,6 +2448,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         int position=QuestionNavigator.position(adapter.rows(),question);
         if(position<0){notice("这次提问已不在当前对话中");return;}
         ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(position,0);followChanged();
+    }
+    void openWorkspaceSheet(){
+        if(c.chat==null){notice("发送第一条消息后可设置会话专属目录");return;}
+        new ChatWorkspaceSheet(this,c).show();
     }
     private void searchMessages(){if(adapter==null){notice("先打开一个对话再搜索");return;}List<Transcript.Row> rows=adapter.allRows();ArrayList<String> texts=new ArrayList<>();ArrayList<String> ids=new ArrayList<>();for(Transcript.Row r:rows){if(r.kind.equals("text")){texts.add((r.role.equals("user")?"你：":"QwenPaw：")+r.text);ids.add(r.id);}}showSearchList("搜索当前对话",texts,index->{c.autoFollow=false;String id=ids.get(index);int row=adapter.visibleIndexById(id);if(row<0){adapter.revealRowId(id);adapter.update(c.transcript.rows());row=adapter.visibleIndexById(id);}if(row>=0)list.scrollToPosition(row);followChanged();});}
     public void copy(String text){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("QwenPaw",text));notice("已复制");}

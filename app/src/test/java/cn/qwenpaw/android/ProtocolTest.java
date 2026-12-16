@@ -90,6 +90,19 @@ public class ProtocolTest {
         assertEquals("new answer",rows.get(2).text);
     }
     private JSONObject message(String id,String role,String text){return Json.obj("id",id,"role",role,"content",Json.arr(Json.obj("type","text","text",text)));}
+    @Test public void assistantReplyHidesHeadlineAndHorizontalRules(){
+        String text="正文\n\n---\n\n第二段\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n⟦ 任务｜状态：完成｜锚点：x ⟧";
+        String clean=Transcript.cleanReply(text,"assistant");
+        assertFalse(clean.contains("\n---\n"));
+        assertFalse(clean.contains("⟦"));
+        assertTrue(clean.contains("| --- | --- |"));
+        assertTrue(clean.contains("第二段"));
+        assertEquals(text,Transcript.cleanReply(text,"user"));
+    }
+    @Test public void horizontalRulesInsideCodeFenceStay(){
+        String text="```\n---\n```";
+        assertTrue(Transcript.cleanReply(text,"assistant").contains("---"));
+    }
     @Test public void indicesAreBounded(){Transcript t=new Transcript();JSONObject d=delta(1,"x");Json.put(d,"index",Integer.MAX_VALUE);t.accept(d);assertFalse(t.error.isEmpty());}
     @Test public void sequenceNumbersResetBetweenTurns(){Transcript t=new Transcript();t.accept(delta(1,"a"));t.beginTurn();t.accept(delta(1,"b"));assertEquals("ab",t.rows().get(0).text);}
     private JSONArray syntheticMessages(){return Json.arr(

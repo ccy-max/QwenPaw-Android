@@ -37,70 +37,29 @@ final class ProcessGroups {
             }
         }
 
-        // A finished turn folds into one disclosure, like the desktop transcript: the whole loop
-        // (steps plus its intermediate narration) collapses under a single "已完成 N 个步骤" chip,
-        // leaving only the final reply outside. The live turn keeps per-run chips so progress is
-        // visible while the agent is still working.
-        Map<Integer,List<Transcript.Row>> collapsedTurns=new LinkedHashMap<>();
-        Set<String> hidden=new HashSet<>();
-        for(Transcript.Row r:source){
-            boolean live=running&&r.turn==lastTurn;
-            if(live)continue;
-            boolean intermediate=assistantText(r)&&!"final".equals(r.outputPhase);
-            if(process(r)||intermediate){
-                collapsedTurns.computeIfAbsent(r.turn,k->new ArrayList<>()).add(r);
-            }
-        }
-        for(Map.Entry<Integer,List<Transcript.Row>> entry:collapsedTurns.entrySet()){
-            boolean hasStep=entry.getValue().stream().anyMatch(ProcessGroups::process);
-            if(!hasStep)continue;
-            for(Transcript.Row r:entry.getValue())hidden.add(r.id);
-        }
-
+        // Finished turns keep the same one-level disclosure as the live turn: prose between tool
+        // rounds stays visible, and each contiguous process run folds into its own chip. The old
+        // whole-turn chip hid that prose and nested every run under a second disclosure.
         ArrayList<Transcript.Row> output=new ArrayList<>();
-        Set<Integer> inserted=new HashSet<>();
         for(int i=0;i<source.size();i++){
             Transcript.Row r=source.get(i);
             boolean live=running&&r.turn==lastTurn;
-            if(live&&process(r)){
+            if(process(r)){
                 int turn=r.turn,end=i;
                 while(end+1<source.size()&&process(source.get(end+1))&&source.get(end+1).turn==turn)end++;
                 List<Transcript.Row> children=source.subList(i,end+1);
                 String segmentId=key(turn,children.get(0).id);
-                // A run counts as finished only once the agent has moved on to new narration after
-                // it. Steps completing is not enough: the model often pauses between a tool result
-                // and its next thought, and marking the chip green there made it flip back to
-                // "正在执行中" as soon as the next step arrived. If the pause is real, the chip stays
-                // spinning/open until the next assistant text lands (or the turn ends).
                 boolean childrenDone=children.stream().allMatch(x->x.done||x.failed||x.interrupted);
-                boolean segmentDone=childrenDone&&hasLaterNarration(source,end,turn);
-                // Only a run that is still going can be opened inline. Once it is complete the
-                // capsule itself opens the full-step sheet; keeping children in the transcript
-                // made a finished 25-step block pour into the conversation.
-                boolean open=!segmentDone&&(expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true);
+                boolean segmentDone=live?childrenDone&&hasLaterNarration(source,end,turn):true;
+                boolean open=live&&!segmentDone&&(expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true);
                 output.add(group(segmentId,turn,children,segmentDone,open));
                 if(open)output.addAll(children);
                 i=end;
                 continue;
             }
-            if(!live&&hidden.contains(r.id)){
-                if(inserted.add(r.turn)){
-                    List<Transcript.Row> children=collapsedTurns.get(r.turn);
-                    String groupId=turnKey(r.turn);
-                    // A finished turn is a two-level disclosure: opening it reveals the
-                    // intermediate narration and one capsule per contiguous run, not the raw
-                    // steps. Each of those capsules then opens its own full-step sheet.
-                    boolean open=expanded.containsKey(groupId)&&Boolean.TRUE.equals(expanded.get(groupId));
-                    output.add(group(groupId,r.turn,children,true,open));
-                    if(open)output.addAll(expandedTurn(source,r.turn));
-                }
-                continue;
-            }
             output.add(r);
         }
         output=new ArrayList<>(attachFilesToReply(output));
-        // While a turn is running but has produced nothing yet, keep a visible "thinking" row
-        // so the wait never looks like a dead screen.
         if(running&&!hasAssistantOutput(output,lastTurn)){
             Transcript.Row typing=new Transcript.Row("typing:"+lastTurn,"typing","assistant");typing.turn=lastTurn;
             output.add(typing);
