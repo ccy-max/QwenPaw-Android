@@ -16,7 +16,7 @@ public class StreamRecoveryTest {
     }
     @Test public void mainSurfacePathsExcludeAppOwnedChats() {
         assertEquals("/chats?channel=console&archived=false&include_app_owned=false",ChatHistory.listPath(false));
-        assertEquals("/chats/a%2Fb?include_app_owned=false",ChatHistory.detailPath("a/b"));
+        assertEquals("/chats/a%2Fb?include_app_owned=false&full_history=false",ChatHistory.detailPath("a/b"));
         assertEquals("/chats/a%2Fb/status",ChatHistory.statusPath("a/b"));
     }
     @Test public void pendingPromptIsRestoredUntilHistoryHasItsReceipt() {

@@ -49,6 +49,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private PullToRefreshLayout homeRefresh;
     private MessageAdapter adapter;
     private boolean loadingEarlier;
+    /** Scope that owns the in-flight earlier-page load; a chat switch releases the latch. */
+    private long pagingScope=-1;
     private int lastRowsKey;
     private TextView status,title,accountLine;
     private LinearLayout titleBox;
@@ -1164,6 +1166,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
     }
     @Override public void changed(){
+        if(pagingScope!=c.scope()){pagingScope=c.scope();loadingEarlier=false;}
         refreshProcessSheetLive();
         if((activePanel!=null||activePopup!=null)&&panelScope!=c.scope()){if(activePanel!=null)activePanel.dismiss();if(activePopup!=null)activePopup.dismiss();}
         else if(panelRefresh!=null)panelRefresh.run();
@@ -1253,20 +1256,40 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(loadingEarlier||adapter==null||list==null||c.autoFollow||!screen.equals("chat"))return;
         Object manager=list.getLayoutManager();
         if(!(manager instanceof LinearLayoutManager layout))return;
-        if(layout.findFirstVisibleItemPosition()>0||!adapter.canLoadEarlier())return;
+        int firstVisible=layout.findFirstVisibleItemPosition();
+        if(firstVisible>0)return;
+        if(adapter.canLoadEarlier()){
+            loadingEarlier=true;
+            list.post(()->{
+                try{
+                    if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>0)return;
+                    int before=adapter.getItemCount();
+                    View first=layout.findViewByPosition(0);
+                    int offset=first==null?0:first.getTop()-list.getPaddingTop();
+                    if(!adapter.expandWindow(MessageAdapter.PAGE))return;
+                    adapter.update(c.transcript.rows());
+                    int added=adapter.getItemCount()-before;
+                    if(added>0)layout.scrollToPositionWithOffset(added,offset);
+                    followChanged();
+                }finally{loadingEarlier=false;}
+            });
+            return;
+        }
+        if(!c.hasEarlier())return;
         loadingEarlier=true;
-        list.post(()->{
-            try{
-                if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>0)return;
-                int before=adapter.getItemCount();
-                View first=layout.findViewByPosition(0);
-                int offset=first==null?0:first.getTop()-list.getPaddingTop();
-                if(!adapter.expandWindow(MessageAdapter.PAGE))return;
-                adapter.update(c.transcript.rows());
-                int added=adapter.getItemCount()-before;
-                if(added>0)layout.scrollToPositionWithOffset(added,offset);
-                followChanged();
-            }finally{loadingEarlier=false;}
+        List<Transcript.Row> current=adapter.rows();
+        Transcript.Row anchor=firstVisible>=0&&firstVisible<current.size()?current.get(firstVisible):null;
+        View first=layout.findViewByPosition(firstVisible);
+        int offset=first==null?0:first.getTop()-list.getPaddingTop();
+        long scope=c.scope();
+        c.loadEarlier(()->{
+            loadingEarlier=false;
+            if(scope!=c.scope()||adapter==null||list==null||!screen.equals("chat"))return;
+            adapter.showEarlier();
+            adapter.update(c.transcript.rows());
+            int at=anchor==null||anchor.kind.equals("tail")?-1:adapter.visibleIndexById(anchor.id);
+            if(at>=0)layout.scrollToPositionWithOffset(at,offset);else list.scrollToPosition(0);
+            followChanged();
         });
     }
     private void scrollBottom(){

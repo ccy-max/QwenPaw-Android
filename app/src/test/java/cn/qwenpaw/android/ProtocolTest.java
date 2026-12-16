@@ -71,6 +71,25 @@ public class ProtocolTest {
     }
 
     @Test public void reasoningEnvelopeCreatesCollapsibleRow(){Transcript t=new Transcript();t.history(Json.arr(Json.obj("id","a","type","reasoning","role","assistant","status","completed","content",Json.arr(Json.obj("type","text","text","thinking")))));assertEquals("thinking",t.rows().get(0).kind);assertTrue(t.rows().get(0).done);}
+    @Test public void olderHistoryPagePrependsAndDropsBoundaryDuplicate(){
+        Transcript t=new Transcript();
+        t.history(Json.arr(message("u2","user","second"),message("a2","assistant","answer two")));
+        t.prepend(Json.arr(message("u1","user","first"),message("a1","assistant","answer one"),message("u2","user","second")));
+        List<Transcript.Row> rows=t.rows();
+        assertEquals("first",rows.get(0).text);
+        assertEquals(2,rows.stream().filter(r->r.role.equals("user")).count());
+        assertEquals("second",rows.stream().filter(r->r.role.equals("user")).skip(1).findFirst().orElseThrow().text);
+    }
+    @Test public void latestPageMergesWithoutLosingOlderRows(){
+        Transcript t=new Transcript();
+        t.history(Json.arr(message("u1","user","first"),message("a1","assistant","old answer")));
+        t.merge(Json.arr(message("a1","assistant","fresh answer"),message("a2","assistant","new answer")));
+        List<Transcript.Row> rows=t.rows();
+        assertEquals("first",rows.get(0).text);
+        assertEquals("fresh answer",rows.get(1).text);
+        assertEquals("new answer",rows.get(2).text);
+    }
+    private JSONObject message(String id,String role,String text){return Json.obj("id",id,"role",role,"content",Json.arr(Json.obj("type","text","text",text)));}
     @Test public void indicesAreBounded(){Transcript t=new Transcript();JSONObject d=delta(1,"x");Json.put(d,"index",Integer.MAX_VALUE);t.accept(d);assertFalse(t.error.isEmpty());}
     @Test public void sequenceNumbersResetBetweenTurns(){Transcript t=new Transcript();t.accept(delta(1,"a"));t.beginTurn();t.accept(delta(1,"b"));assertEquals("ab",t.rows().get(0).text);}
     private JSONArray syntheticMessages(){return Json.arr(

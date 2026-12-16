@@ -80,6 +80,76 @@ public final class Transcript {
         terminal=true;closed=true;
         if(cachedRows!=null){rowsCache=cachedRows;rowsRevision=revision;rowsError=error;}
     }
+    /**
+     * Prepends one older history page. Ids already present are ignored; a page boundary can repeat
+     * the first existing message, and some servers regenerate ids on every read, so an equal
+     * timestamp+role at the boundary is treated as the same message too.
+     */
+    public void prepend(JSONArray older) {
+        if(older==null||older.length()==0)return;
+        LinkedHashMap<String,JSONObject> merged=new LinkedHashMap<>();
+        for(int i=0;i<older.length();i++){
+            JSONObject message=Json.object(older.opt(i));
+            String key=id(message,"older-"+i);
+            if(!merged.containsKey(key))merged.put(key,message);
+        }
+        if(!messages.isEmpty()&&older.length()>0){
+            JSONObject first=messages.values().iterator().next();
+            JSONObject last=Json.object(older.opt(older.length()-1));
+            String firstId=id(first,""),lastId=id(last,"");
+            boolean same=!firstId.isEmpty()&&firstId.equals(lastId);
+            if(!same){
+                String ts=ChatStore.timestampRaw(first),role=Json.str(first,"role");
+                same=!ts.isEmpty()&&ts.equals(ChatStore.timestampRaw(last))&&role.equals(Json.str(last,"role"));
+            }
+            if(same)merged.remove(lastId.isEmpty()?id(last,"older-"+(older.length()-1)):lastId);
+        }
+        for(Map.Entry<String,JSONObject> entry:messages.entrySet())if(!merged.containsKey(entry.getKey()))merged.put(entry.getKey(),entry.getValue());
+        messages.clear();messages.putAll(merged);
+        // Turn numbers shift when older user messages are inserted; the old indices no longer refer
+        // to the same turns. closed/row.done still describe completed history correctly.
+        endedTurns.clear();stoppedTurns.clear();
+        revision++;rowsCache=null;rowsRevision=-1;
+    }
+    /**
+     * Merges the latest page into the existing transcript. A settle request only carries the last
+     * few messages now; replacing the whole transcript with it would throw away pages the user
+     * already loaded. Incoming messages update matching ids in place and append new ones.
+     */
+    public void merge(JSONArray latest) {
+        if(latest==null||latest.length()==0)return;
+        // Some server versions regenerate ids on every read; timestamp+role survives that. Keep the
+        // mapping only for the latest merge, so the scan stays proportional to this small page.
+        Map<String,String> stableKeys=new HashMap<>();
+        for(Map.Entry<String,JSONObject> entry:messages.entrySet()){
+            String stable=stableKey(entry.getValue());
+            if(!stable.isEmpty())stableKeys.put(stable,entry.getKey());
+        }
+        for(int i=0;i<latest.length();i++){
+            JSONObject message=Json.object(latest.opt(i));
+            String receipt=clientReceipt(message);
+            if(!receipt.isEmpty()&&messages.containsKey(receipt)){
+                // The optimistic bubble is keyed by the client receipt; the server stores its own id.
+                messages.remove(receipt);deliveries.remove(receipt);
+            }
+            String stable=stableKey(message),oldKey=stable.isEmpty()?null:stableKeys.get(stable);
+            String incomingId=id(message,"");
+            if(oldKey!=null&&!oldKey.equals(incomingId)){
+                messages.remove(oldKey);
+            }
+            snapshot(message,"merge-"+i);
+        }
+        rowsCache=null;rowsRevision=-1;
+    }
+    private static String stableKey(JSONObject message){
+        String timestamp=ChatStore.timestampRaw(message);
+        return timestamp.isEmpty()?"":timestamp+"\u0000"+Json.str(message,"role");
+    }
+    private static String clientReceipt(JSONObject message){
+        JSONObject meta=Json.object(message.opt("metadata"));
+        JSONObject inner=Json.object(meta.opt("metadata"));
+        return Json.str(inner,"qwenpaw_client_message_id",Json.str(meta,"qwenpaw_client_message_id"));
+    }
     /** Local delivery state for optimistic messages: pending → sent, or failed when the server rejects/never confirms. */
     public enum Delivery { SENT, PENDING, FAILED }
     private final Map<String,Delivery> deliveries=new LinkedHashMap<>();

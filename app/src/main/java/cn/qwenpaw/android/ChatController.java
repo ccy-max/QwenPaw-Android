@@ -98,6 +98,9 @@ public final class ChatController {
     private final java.util.HashMap<String,Long> historySavedAt=new java.util.HashMap<>();
     /** Guards the store preload: a slow read must not overwrite the live network answer. */
     private long detailGen,detailLoaded;
+    /** Cursor for the next older page; empty when the server has no more history. */
+    private String historyNextBefore="";
+    private boolean historyHasMore=false,historyLoadingEarlier=false;
     /** Background home warm-up: one chat at a time, and never for a chat the user has opened. */
     private String prefetchingChat="";
     /** True while the transcript came from the local page and no server detail has landed yet. */
@@ -110,8 +113,8 @@ public final class ChatController {
     private final java.util.LinkedHashMap<String,RowCache> rowsByChat=new java.util.LinkedHashMap<>(4,0.75f,true){
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,RowCache> eldest){return size()>4;}
     };
-    private static final class Detail{final JSONObject json;final JSONArray history;final java.util.List<Transcript.Row> rows;
-        Detail(JSONObject j,JSONArray h,java.util.List<Transcript.Row> r){json=j;history=h;rows=r;}}
+    private static final class Detail{final JSONObject json;final JSONArray history;final java.util.List<Transcript.Row> rows;final String nextBefore;final boolean hasMore;
+        Detail(JSONObject j,JSONArray h,java.util.List<Transcript.Row> r,String n,boolean m){json=j;history=h;rows=r;nextBefore=n;hasMore=m;}}
     private static final class Prefetch{final JSONArray history;final java.util.List<Transcript.Row> rows;final long at;final String stamp;
         Prefetch(JSONArray h,java.util.List<Transcript.Row> r,long t,String s){history=h;rows=r;at=t;stamp=s;}}
     private static final class RowCache{final String stamp;final int count;final java.util.List<Transcript.Row> rows;
@@ -368,7 +371,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -482,6 +485,7 @@ public final class ChatController {
         saveDraft();invalidate();chat=Json.copy(spec);attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
         draft=setting("draft","");remember("lastChat",chat.optString("id"));
         String chatId=chat.optString("id");
+        historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;
         int days=appPrefs().cacheDays();
         JSONArray cached=chatId.isEmpty()?null:historyCache.get(chatId);
         Long savedAt=historySavedAt.get(chatId);
@@ -517,7 +521,9 @@ public final class ChatController {
             boolean needRows=prebuild||knownStamp==null||!historyStamp(messages).equals(knownStamp);
             List<Transcript.Row> rows=null;
             if(needRows)try{rows=Transcript.buildRows(messages);}catch(Exception ignored){}
-            return new Detail(json,null,rows);
+            JSONObject meta=Json.object(json.opt("history"));
+            String nextBefore=Json.str(meta,"next_before");
+            return new Detail(json,null,rows,nextBefore,meta.optBoolean("has_more",false)&&!nextBefore.isEmpty());
         },d->{
             JSONObject r=d.json;
             busy=false;
@@ -528,6 +534,7 @@ public final class ChatController {
             }
             // Prefer the fresh detail status; the list entry may be stale if the run just ended.
             boolean active="running".equals(Json.str(r,"status",Json.str(spec,"status")));
+            historyNextBefore=d.nextBefore;historyHasMore=d.hasMore;
             JSONArray history=d.history!=null?d.history:Json.array(r.opt("messages"));
             // Only rebuild the list when the server actually has something new, otherwise the
             // cached transcript would flash and re-layout for nothing. Compare a cheap stamp
@@ -542,7 +549,10 @@ public final class ChatController {
                 // stringify of up to 1.4 MB on the main thread.
                 historyCache.put(chatId,history);
                 historyStamp.put(chatId,stamp);
-                transcript.history(history,d.rows);
+                // The detail is now only the latest page. Merge it into rows already loaded from
+                // the local cold page or an older network page instead of replacing them.
+                if(transcript.hasHistory())transcript.merge(history);
+                else transcript.history(history,d.rows);
             }
             detailLoaded=req;localOnly=false;
             historySavedAt.put(chatId,System.currentTimeMillis());
@@ -577,6 +587,63 @@ public final class ChatController {
                 if(localOnly)expandLocal(chatId,req);
             }else{failure(e);refreshCatalog();refreshLoop();pollApprovals();}
         });
+    }
+    /** Whether the server has an older page beyond the rows currently in memory. */
+    public boolean hasEarlier(){return chat!=null&&historyHasMore&&!historyNextBefore.isEmpty()&&!historyLoadingEarlier;}
+    /**
+     * Loads one older page from /chats/{id}/messages. The 2.3+ detail endpoint only returns the
+     * latest page; 2.2.x ignores full_history and has no history metadata, so hasEarlier() stays
+     * false and the old full-history behaviour is unchanged.
+     */
+    public void loadEarlier(Runnable done){
+        if(chat==null||historyLoadingEarlier||!historyHasMore||historyNextBefore.isEmpty()){
+            if(done!=null)done.run();return;
+        }
+        final String chatId=Json.str(chat,"id"),cursor=historyNextBefore;
+        final long req=detailGen;
+        historyLoadingEarlier=true;
+        String path="/chats/"+ApiClient.enc(chatId)+"/messages?before="+ApiClient.enc(cursor)+"&limit=40&max_bytes=4194304&include_app_owned=false";
+        task(a->Json.object(a.call("GET",path,null)),page->{
+            if(req!=detailGen||!chatId.equals(openChatId)){
+                if(done!=null)done.run();return;
+            }
+            JSONArray older=Json.array(page.opt("messages"));
+            String next=Json.str(page,"next_before");
+            transcript.prepend(older);
+            historyNextBefore=next;
+            historyHasMore=page.optBoolean("has_more",false)&&!next.isEmpty()&&older.length()>0;
+            cacheOlder(chatId,older);
+            historyLoadingEarlier=false;
+            if(!running){statusError=false;status="已连接";}
+            emit();
+            if(done!=null)done.run();
+        },e->{
+            if(req==detailGen&&chatId.equals(openChatId)){
+                historyLoadingEarlier=false;
+                if(e instanceof ApiClient.ApiException a&&a.status==401){failure(e);}
+                else if(running)notice("更早的消息加载失败，请重试");
+                else{statusError=true;status="更早的消息加载失败，请重试";notice(status);emit();}
+            }
+            if(done!=null)done.run();
+        });
+    }
+    private void cacheOlder(String chatId,JSONArray older){
+        if(older==null||older.length()==0)return;
+        JSONArray existing=historyCache.get(chatId);
+        JSONArray combined=new JSONArray();
+        HashSet<String> seen=new HashSet<>();
+        for(int i=0;i<older.length();i++){
+            JSONObject message=Json.object(older.opt(i));String key=Json.str(message,"id",String.valueOf(i));
+            if(seen.add(key))combined.put(message);
+        }
+        if(existing!=null)for(int i=0;i<existing.length();i++){
+            JSONObject message=Json.object(existing.opt(i));String key=Json.str(message,"id",String.valueOf(i));
+            if(seen.add(key))combined.put(message);
+        }
+        historyCache.put(chatId,combined);
+        historyStamp.put(chatId,historyStamp(combined));
+        historySavedAt.put(chatId,System.currentTimeMillis());
+        rowsByChat.remove(chatId);
     }
     /**
      * Signature of a history that survives the server regenerating message ids on every read.
@@ -971,6 +1038,9 @@ public final class ChatController {
         else if(turn.stopRequested())scheduleStopCheck(turnId);else scheduleReconnect(turnId);
     }
     private void settleIdle(long turnId,Exception error,JSONObject r) {
+            JSONObject meta=Json.object(r.opt("history"));
+            historyNextBefore=Json.str(meta,"next_before");
+            historyHasMore=meta.optBoolean("has_more",false)&&!historyNextBefore.isEmpty();
             JSONArray history=Json.array(r.opt("messages"));
             boolean receiptFound=pendingReceipt.isEmpty() || ChatHistory.hasReceipt(history,pendingReceipt);
             if(error!=null&&!receiptFound)transcript.markDelivery(pendingReceipt,Transcript.Delivery.FAILED);
@@ -983,7 +1053,7 @@ public final class ChatController {
             // lacking this request's receipt must not erase its streamed result or prompt.
             if(history.length()>0 && receiptFound) {
                 UsageSnapshot liveUsage=transcript.metrics;boolean live=transcript.liveMetrics;
-                transcript.history(history);
+                transcript.merge(history);
                 // Prefer the server history when it reports the session cache rate: a live snapshot from
                 // the stream only knows this turn's counters, and restoring it over the fresh history is
                 // exactly what left the badge on "—" after every turn finished.

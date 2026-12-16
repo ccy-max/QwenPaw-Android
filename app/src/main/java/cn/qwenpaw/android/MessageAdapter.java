@@ -184,6 +184,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         keepStartOnNextUpdate=true;
         return true;
     }
+    /** Reveals every row currently in memory after an older network page was prepended. */
+    void showEarlier(){windowStart=0;windowStartId="";keepStartOnNextUpdate=true;}
     /** Kept as a hook for the follow logic; details now live in a bottom sheet, not inline. */
     void followProcessDetails(ViewGroup group){}
     @Override public int getItemCount(){return rows.size();}

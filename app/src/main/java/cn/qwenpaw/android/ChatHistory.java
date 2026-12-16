@@ -14,7 +14,7 @@ final class ChatHistory {
     static final long PENDING_TTL_MS=24L*60*60*1000;
     /** Main-surface list/detail paths; PawApp-owned chats stay inside their owning app like on the web. */
     static String listPath(boolean archived) {return "/chats?channel=console&archived="+archived+"&include_app_owned=false";}
-    static String detailPath(String chatId) {return "/chats/"+ApiClient.enc(chatId)+"?include_app_owned=false";}
+    static String detailPath(String chatId) {return "/chats/"+ApiClient.enc(chatId)+"?include_app_owned=false&full_history=false";}
     static String statusPath(String chatId) {return "/chats/"+ApiClient.enc(chatId)+"/status";}
     /** Whether persisted history already contains the user message sent with this client receipt. */
     static boolean hasReceipt(JSONArray history,String receipt) {
