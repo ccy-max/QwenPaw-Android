@@ -625,7 +625,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // button state is recomputed rather than only when a scroll event happens to fire. When we
         // are still following, the scroll runs first and recomputes from the new position; checking
         // before it would flash the button for a frame on every incoming delta.
-        list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();syncTopFade();};list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();syncTopFade();};((FollowRecyclerView)list).onTopPull=this::loadEarlierRows;list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter=new MessageAdapter(this,c);list.setAdapter(adapter);center.addView(list,new FrameLayout.LayoutParams(-1,-1));
         earlierLoading=row();earlierLoading.setGravity(Gravity.CENTER);earlierLoading.setPadding(dp(12),dp(7),dp(14),dp(7));
         earlierLoading.setBackground(design.shape(Ui.SURFACE,18,Ui.LINE));
@@ -688,7 +688,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // Re-arming at the bottom must respect the setting; otherwise turning the
                 // "auto follow" toggle off would silently switch itself back on on scroll.
                 else if(!below&&!c.autoFollow&&appPrefs().autoFollow()){c.autoFollow=true;adapter.followProcessDetails(v);}
-                if(dy<0&&!v.canScrollVertically(-1))loadEarlierRows();
+                if(dy<0&&v.getLayoutManager() instanceof LinearLayoutManager lm&&lm.findFirstVisibleItemPosition()<=1)loadEarlierRows();
                 followChanged();
             }
         });
@@ -1275,12 +1275,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         Object manager=list.getLayoutManager();
         if(!(manager instanceof LinearLayoutManager layout))return;
         int firstVisible=layout.findFirstVisibleItemPosition();
-        if(firstVisible>0)return;
+        if(firstVisible>1)return;
         if(adapter.canLoadEarlier()){
             loadingEarlier=true;showEarlierLoading(true);
             list.post(()->{
                 try{
-                    if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>0)return;
+                    if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>1)return;
                     int before=adapter.getItemCount();
                     View first=layout.findViewByPosition(0);
                     int offset=first==null?0:first.getTop()-list.getPaddingTop();
