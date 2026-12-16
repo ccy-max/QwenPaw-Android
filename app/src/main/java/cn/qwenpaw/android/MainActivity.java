@@ -670,6 +670,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             new int[]{Ui.BG,0x00ffffff|(Ui.BG&0x00FFFFFF)}));
         topFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         center.addView(topFade,new FrameLayout.LayoutParams(-1,dp(40),Gravity.TOP));
+        if(earlierLoading!=null)earlierLoading.bringToFront();
         topFade.setVisibility(View.INVISIBLE);
         follow.bringToFront();
         list.addOnScrollListener(new RecyclerView.OnScrollListener(){

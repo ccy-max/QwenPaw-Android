@@ -592,7 +592,7 @@ public final class ChatController {
     public boolean hasEarlier(){return chat!=null&&historyHasMore&&!historyNextBefore.isEmpty()&&!historyLoadingEarlier;}
     /**
      * Loads one older page from /chats/{id}/messages. The server's limit counts turns, not
-     * messages, so eight turns keeps one swipe from dumping dozens of step chips at once. The 2.3+ detail endpoint only returns the
+     * messages, so five turns keeps one swipe from dumping dozens of step chips at once. The 2.3+ detail endpoint only returns the
      * latest page; 2.2.x ignores full_history and has no history metadata, so hasEarlier() stays
      * false and the old full-history behaviour is unchanged.
      */
@@ -603,7 +603,7 @@ public final class ChatController {
         final String chatId=Json.str(chat,"id"),cursor=historyNextBefore;
         final long req=detailGen;
         historyLoadingEarlier=true;
-        String path="/chats/"+ApiClient.enc(chatId)+"/messages?before="+ApiClient.enc(cursor)+"&limit=8&max_bytes=4194304&include_app_owned=false";
+        String path="/chats/"+ApiClient.enc(chatId)+"/messages?before="+ApiClient.enc(cursor)+"&limit=5&max_bytes=8388608&include_app_owned=false";
         task(a->Json.object(a.call("GET",path,null)),page->{
             if(req!=detailGen||!chatId.equals(openChatId)){
                 if(done!=null)done.run();return;
