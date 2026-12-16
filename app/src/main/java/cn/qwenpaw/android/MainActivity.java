@@ -1271,43 +1271,56 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(earlierLoading!=null)earlierLoading.setVisibility(show?View.VISIBLE:View.GONE);
     }
     private void loadEarlierRows(){
-        if(loadingEarlier||adapter==null||list==null||c.autoFollow||!screen.equals("chat"))return;
+        if(loadingEarlier||adapter==null||list==null||!screen.equals("chat"))return;
         Object manager=list.getLayoutManager();
         if(!(manager instanceof LinearLayoutManager layout))return;
         int firstVisible=layout.findFirstVisibleItemPosition();
         if(firstVisible>1)return;
-        if(adapter.canLoadEarlier()){
+        boolean shortPage=!list.canScrollVertically(1);
+        if(c.autoFollow&&!shortPage)return;
+        if(shortPage)c.pauseFollow();
+        // Prefer the server page while it still has older turns. Expanding the local window first
+        // revealed another 80 already-loaded rows on every swipe, which looked like a burst of new
+        // step chips and made the user swipe several times before a real network page arrived.
+        if(c.hasEarlier()){
             loadingEarlier=true;showEarlierLoading(true);
-            list.post(()->{
-                try{
-                    if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>1)return;
-                    int before=adapter.getItemCount();
-                    View first=layout.findViewByPosition(0);
-                    int offset=first==null?0:first.getTop()-list.getPaddingTop();
-                    if(!adapter.expandWindow(MessageAdapter.PAGE))return;
-                    adapter.update(c.transcript.rows());
-                    int added=adapter.getItemCount()-before;
-                    if(added>0)layout.scrollToPositionWithOffset(added,offset);
-                    followChanged();
-                }finally{loadingEarlier=false;showEarlierLoading(false);}
+            boolean atTop=firstVisible==0;
+            List<Transcript.Row> current=adapter.rows();
+            Transcript.Row anchor=firstVisible>=0&&firstVisible<current.size()?current.get(firstVisible):null;
+            View first=layout.findViewByPosition(firstVisible);
+            int offset=first==null?0:first.getTop()-list.getPaddingTop();
+            long scope=c.scope();
+            c.loadEarlier(()->{
+                loadingEarlier=false;showEarlierLoading(false);
+                if(scope!=c.scope()||adapter==null||list==null||!screen.equals("chat"))return;
+                adapter.showEarlier();
+                adapter.update(c.transcript.rows());
+                if(atTop){
+                    // The swipe started at the very top, so the user's intent is to read the newly
+                    // arrived older page, not to stay parked on the old first row.
+                    list.scrollToPosition(0);
+                }else{
+                    int at=anchor==null||anchor.kind.equals("tail")?-1:adapter.visibleIndexById(anchor.id);
+                    if(at>=0)layout.scrollToPositionWithOffset(at,offset);else list.scrollToPosition(0);
+                }
+                followChanged();
             });
             return;
         }
-        if(!c.hasEarlier())return;
+        if(!adapter.canLoadEarlier())return;
         loadingEarlier=true;showEarlierLoading(true);
-        List<Transcript.Row> current=adapter.rows();
-        Transcript.Row anchor=firstVisible>=0&&firstVisible<current.size()?current.get(firstVisible):null;
-        View first=layout.findViewByPosition(firstVisible);
-        int offset=first==null?0:first.getTop()-list.getPaddingTop();
-        long scope=c.scope();
-        c.loadEarlier(()->{
-            loadingEarlier=false;showEarlierLoading(false);
-            if(scope!=c.scope()||adapter==null||list==null||!screen.equals("chat"))return;
-            adapter.showEarlier();
-            adapter.update(c.transcript.rows());
-            int at=anchor==null||anchor.kind.equals("tail")?-1:adapter.visibleIndexById(anchor.id);
-            if(at>=0)layout.scrollToPositionWithOffset(at,offset);else list.scrollToPosition(0);
-            followChanged();
+        list.post(()->{
+            try{
+                if(adapter==null||list==null||layout.findFirstVisibleItemPosition()>1)return;
+                int before=adapter.getItemCount();
+                View first=layout.findViewByPosition(0);
+                int offset=first==null?0:first.getTop()-list.getPaddingTop();
+                if(!adapter.expandWindow(MessageAdapter.PAGE))return;
+                adapter.update(c.transcript.rows());
+                int added=adapter.getItemCount()-before;
+                if(added>0)layout.scrollToPositionWithOffset(added,offset);
+                followChanged();
+            }finally{loadingEarlier=false;showEarlierLoading(false);}
         });
     }
     private void scrollBottom(){
