@@ -383,10 +383,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         words.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         foot.addView(words,new LinearLayout.LayoutParams(0,-2,1));
 
-        MaterialButton gear=design.iconButton("应用设置","gear",v->{closeDrawer();openPage("app-settings",new Intent(this,AppSettingsActivity.class));});
-        gear.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.WHITE));
-        gear.setIconTint(android.content.res.ColorStateList.valueOf(INK));
-        gear.setStrokeWidth(dp(1));gear.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));
+        View gear=design.topCircleButton("应用设置","gear",v->{closeDrawer();openPage("app-settings",new Intent(this,AppSettingsActivity.class));});
         foot.addView(gear);
 
         View body=foot;body.setOnClickListener(v->{closeDrawer();accounts();});
@@ -833,12 +830,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         top.addView(homeWorkspacePill,agentParams);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         FrameLayout inboxBox=new FrameLayout(this);
-        inboxBox.addView(design.circleButton("收件箱","inbox",false,v->openInbox()));
+        inboxBox.addView(design.topCircleButton("收件箱","inbox",v->openInbox()));
         inboxDot=new View(this);inboxDot.setBackground(design.shape(Ui.DANGER,99,0));
         FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.TOP|Gravity.END);
-        dotParams.topMargin=dp(9);dotParams.rightMargin=dp(9);
+        dotParams.topMargin=dp(7);dotParams.rightMargin=dp(7);
         inboxBox.addView(inboxDot,dotParams);inboxDot.setVisibility(View.GONE);
-        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
         LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(40),dp(40));plusParams.leftMargin=dp(6);
         top.addView(design.topCircleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);

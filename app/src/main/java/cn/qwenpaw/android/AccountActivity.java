@@ -23,7 +23,8 @@ public final class AccountActivity extends AppCompatActivity {
     private LinearLayout body;
     private TextView message;
     private EditText currentPassword,newPassword,confirmation;
-    private MaterialButton save,back;
+    private MaterialButton save;
+    private View back;
     private boolean saving;
 
     @Override public void onCreate(Bundle state){

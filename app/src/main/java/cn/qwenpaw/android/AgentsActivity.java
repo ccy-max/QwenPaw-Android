@@ -113,15 +113,14 @@ public final class AgentsActivity extends ManagementActivity {
 
         LinearLayout actions = ui.row();
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.addView(ui.circleButton("编辑", "edit", false, v -> edit(agent)),
+        actions.addView(ui.topCircleButton("编辑", "edit", v -> edit(agent)),
                 new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40));
         gap.leftMargin = ui.dp(4);
-        actions.addView(ui.circleButton("复制", "copy", false, v -> copyDialog(agent)), gap);
+        actions.addView(ui.topCircleButton("复制", "copy", v -> copyDialog(agent)), gap);
         LinearLayout.LayoutParams gap2 = new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40));
         gap2.leftMargin = ui.dp(4);
-        actions.addView(ui.circleButton(enabled ? "停用" : "启用", enabled ? "ban" : "check", false,
-                v -> toggle(id, enabled)), gap2);
+        actions.addView(ui.topCircleButton(enabled ? "停用" : "启用", enabled ? "ban" : "check", v -> toggle(id, enabled)), gap2);
         actions.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         if (selected) {
             actions.addView(ui.text("当前", 12, Ui.ACCENT));

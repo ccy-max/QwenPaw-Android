@@ -256,7 +256,10 @@ final class Ui {
         int fill=accent?ACCENT:SURFACE,glyph=accent?onAccent():ACCENT;
         box.setBackground(shape(fill,20,0));
         box.setForeground(new RippleDrawable(ColorStateList.valueOf(0x15216653),null,shape(fill,20,0)));
-        box.setElevation(dp(2));box.setStateListAnimator(null);
+        box.setElevation(dp(3));box.setStateListAnimator(null);
+        if(android.os.Build.VERSION.SDK_INT>=28){
+            box.setOutlineAmbientShadowColor(0x26000000);box.setOutlineSpotShadowColor(0x26000000);
+        }
         box.setClickable(true);box.setFocusable(true);
         box.setContentDescription(label);box.setOnClickListener(click);
         ImageView image=icon(icon,glyph,18);
@@ -265,8 +268,13 @@ final class Ui {
         return box;
     }
     /** The one back button every secondary screen uses, matching the conversation header. */
-    MaterialButton backButton(String label,View.OnClickListener click){
-        return circleButton(label,"back",false,click);
+    View backButton(String label,View.OnClickListener click){
+        return topCircleButton(label,"back",click);
+    }
+    /** Qoder-like soft pill: white/tinted fill, no border, small shadow. */
+    MaterialButton softPill(String label,int background,int foreground,View.OnClickListener click){
+        MaterialButton b=compactPill(label,background,foreground,click);
+        b.setStrokeWidth(0);b.setElevation(dp(2));b.setStateListAnimator(null);return b;
     }
 
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
