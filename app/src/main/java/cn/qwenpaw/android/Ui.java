@@ -244,25 +244,29 @@ final class Ui {
         b.setContentDescription(label);return b;
     }
     /**
-     * Flat, borderless 40dp circular button for the five header actions (back, folder, search,
-     * plus, sidebar). MaterialButton's 48dp minHeight must be cleared or a 40dp layout renders as
-     * an oval; the same mistake made the first flat pass look like pills.
+     * Flat, borderless 40dp circular button for the five header actions. A plain FrameLayout is
+     * used instead of MaterialButton: MaterialButton's background/insets kept forcing a non-square
+     * measured size, which showed up as a clipped oval even when both dimensions were 40dp.
      */
-    MaterialButton topCircleButton(String label,String icon,View.OnClickListener click){
+    View topCircleButton(String label,String icon,View.OnClickListener click){
         return topCircleButton(label,icon,false,click);
     }
-    MaterialButton topCircleButton(String label,String icon,boolean accent,View.OnClickListener click){
-        MaterialButton b=button("",icon,false,click);
-        b.setMinHeight(0);b.setMinimumHeight(0);b.setInsetTop(0);b.setInsetBottom(0);
-        b.setPadding(0,0,0,0);b.setIconSize(dp(18));b.setIconPadding(0);b.setCornerRadius(dp(20));
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
-        b.setElevation(dp(2));b.setStateListAnimator(null);
-        if(accent)tone(b,ACCENT,onAccent());else tone(b,SURFACE,ACCENT);
-        b.setStrokeWidth(0);b.setContentDescription(label);return b;
+    View topCircleButton(String label,String icon,boolean accent,View.OnClickListener click){
+        FrameLayout box=new FrameLayout(context);
+        int fill=accent?ACCENT:SURFACE,glyph=accent?onAccent():ACCENT;
+        box.setBackground(shape(fill,20,0));
+        box.setForeground(new RippleDrawable(ColorStateList.valueOf(0x15216653),null,shape(fill,20,0)));
+        box.setElevation(dp(2));box.setStateListAnimator(null);
+        box.setClickable(true);box.setFocusable(true);
+        box.setContentDescription(label);box.setOnClickListener(click);
+        ImageView image=icon(icon,glyph,18);
+        box.addView(image,new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
+        box.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
+        return box;
     }
     /** The one back button every secondary screen uses, matching the conversation header. */
     MaterialButton backButton(String label,View.OnClickListener click){
-        return topCircleButton(label,"back",click);
+        return circleButton(label,"back",false,click);
     }
 
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */

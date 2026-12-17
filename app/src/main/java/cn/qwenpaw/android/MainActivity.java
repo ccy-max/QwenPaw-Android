@@ -603,7 +603,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";
         chatFirstPaintDone=false;deferFirstChatPaint=true;
         LinearLayout page=column();setRoot(page);
-        LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
+        LinearLayout top=row();top.setClipChildren(false);top.setClipToPadding(false);top.setPadding(0,dp(4),0,dp(4));
         top.addView(design.topCircleButton("返回会话列表","back",v->onBackPressed()));
         // A brand-new chat has no document yet, so it has no actions to manage. Both the title and
         // the menu button used to fall back to showHome(), which made the menu look like "back".
@@ -819,7 +819,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         homeSignature="";homeRowsKey="";
         LinearLayout page=column();setRoot(page);
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
-        LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
+        LinearLayout top=row();top.setClipChildren(false);top.setClipToPadding(false);top.setPadding(0,dp(4),0,dp(4));
         top.addView(design.topCircleButton("打开侧边栏","menu",v->openDrawer()));
         // The account name used to sit here; the agent picker is the thing worth one tap, so it
         // takes that slot and the account moves fully into the drawer.
@@ -1172,7 +1172,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(chatLoading!=null||!(empty instanceof FrameLayout box))return;
         chatLoading=column();chatLoading.setGravity(Gravity.CENTER);
         chatLoading.addView(new SpinRing(this,Ui.ACCENT),new LinearLayout.LayoutParams(dp(32),dp(32)));
-        TextView label=text("正在加载会话…",13,MUTED);label.setPadding(0,dp(12),0,0);chatLoading.addView(label);
+        chatLoading.setContentDescription("正在加载会话");
         box.addView(chatLoading,new FrameLayout.LayoutParams(-1,-1));chatLoading.bringToFront();
     }
     private void ensureWelcome(){
