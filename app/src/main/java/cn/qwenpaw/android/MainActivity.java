@@ -386,7 +386,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         MaterialButton gear=design.iconButton("应用设置","gear",v->{closeDrawer();openPage("app-settings",new Intent(this,AppSettingsActivity.class));});
         gear.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.WHITE));
         gear.setIconTint(android.content.res.ColorStateList.valueOf(INK));
-        gear.setElevation(dp(2));
+        gear.setStrokeWidth(dp(1));gear.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));
         foot.addView(gear);
 
         View body=foot;body.setOnClickListener(v->{closeDrawer();accounts();});
@@ -417,7 +417,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(c.signingIn && !target.equals(loginTarget))c.cancelLogin();
         screen="login";applyKeepScreenOn();dismissSlash();slashPopup=null;slashScroll=null;slashList=null;slashCatalogRequested=false;loginTarget=target;connectFrom=c.signIns;accountLine=null;titleBox=null;if(!c.signingIn)c.loginStatus="";
         LinearLayout outer=column();setRoot(outer);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);outer.addView(scroll,new LinearLayout.LayoutParams(-1,-1));LinearLayout form=column();form.setPadding(dp(8),dp(16),dp(8),dp(20));scroll.addView(form);
-        if(c.loggedIn){LinearLayout nav=row();nav.addView(design.circleButton("返回会话列表","back",false,v->{c.cancelLogin();showHome();}));form.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));design.gap(form,8);}
+        if(c.loggedIn){LinearLayout nav=row();nav.addView(design.topCircleButton("返回会话列表","back",v->{c.cancelLogin();showHome();}));form.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));design.gap(form,8);}
         LinearLayout brand=row();ImageView logo=design.icon("paw",ACCENT,32);brand.addView(logo);TextView word=design.heading("QwenPaw",20);word.setPadding(dp(10),0,0,0);brand.addView(word);form.addView(brand);design.gap(form,18);
         form.addView(design.heading("连接你的智能体",27));design.gap(form,10);TextView subtitle=text(account!=null?"账户 · "+Accounts.label(account):c.accounts.length()>0?"添加新账户，已保存的账户不受影响。":"想法、问题和灵感，都从这里开始。",13,MUTED);subtitle.setLineSpacing(dp(3),1);form.addView(subtitle);design.gap(form,10);
         String server=account!=null?Json.str(account,"base"):c.accounts.length()==0?c.base:BuildConfig.DEFAULT_SERVER;
@@ -604,7 +604,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         chatFirstPaintDone=false;deferFirstChatPaint=true;
         LinearLayout page=column();setRoot(page);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
-        top.addView(design.circleButton("返回会话列表","back",false,v->onBackPressed()));
+        top.addView(design.topCircleButton("返回会话列表","back",v->onBackPressed()));
         // A brand-new chat has no document yet, so it has no actions to manage. Both the title and
         // the menu button used to fall back to showHome(), which made the menu look like "back".
         final boolean hasChat=c.chat!=null;
@@ -615,9 +615,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The hamburger duplicated the title tap (对话操作) and, in an empty chat, had nothing to
         // act on; the header keeps only back / title / search now.
         LinearLayout.LayoutParams workspaceGap=new LinearLayout.LayoutParams(dp(40),dp(40));workspaceGap.leftMargin=dp(4);
-        top.addView(design.circleButton("智能体工作区","folder",false,v->openWorkspaceSheet()),workspaceGap);
+        top.addView(design.topCircleButton("智能体工作区","folder",v->openWorkspaceSheet()),workspaceGap);
         LinearLayout.LayoutParams searchGap=new LinearLayout.LayoutParams(dp(40),dp(40));searchGap.leftMargin=dp(4);
-        top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()),searchGap);
+        top.addView(design.topCircleButton("搜索当前对话","search",v->searchMessages()),searchGap);
         page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
         accountLine=null;
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
@@ -650,7 +650,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // collapsed every step the user had opened, which read as the button "closing things".
         follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
         design.tone((MaterialButton)follow,Ui.SURFACE,MUTED);
-        follow.setElevation(dp(3));
+        ((MaterialButton)follow).setStrokeWidth(dp(1));((MaterialButton)follow).setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));follow.setElevation(dp(3));
         // Floating over the transcript, centered just above the composer like the reference app.
         // 44dp is what the circle should look like; 48dp is what a finger needs. The wrapper takes
         // the extra 2dp ring and forwards taps, so the button is unchanged visually.
@@ -820,7 +820,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout page=column();setRoot(page);
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
         LinearLayout top=row();top.setPadding(0,dp(4),0,dp(2));
-        top.addView(design.circleButton("打开侧边栏","menu",false,v->openDrawer()));
+        top.addView(design.topCircleButton("打开侧边栏","menu",v->openDrawer()));
         // The account name used to sit here; the agent picker is the thing worth one tap, so it
         // takes that slot and the account moves fully into the drawer.
         homeWorkspacePill=design.agentSwitcher(agentName(),v->agents(v));
@@ -838,9 +838,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.TOP|Gravity.END);
         dotParams.topMargin=dp(9);dotParams.rightMargin=dp(9);
         inboxBox.addView(inboxDot,dotParams);inboxDot.setVisibility(View.GONE);
-        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(48),dp(48)));
         LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(40),dp(40));plusParams.leftMargin=dp(6);
-        top.addView(design.circleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
+        top.addView(design.topCircleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);
@@ -945,8 +945,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void stylePill(MaterialButton button,boolean selected){
         if(button==null)return;
-        if(selected){design.tone(button,Ui.TINT,ACCENT);}
-        else{design.tone(button,Ui.SURFACE,INK);}
+        if(selected){design.tone(button,Ui.TINT,ACCENT);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
+        else{design.tone(button,Ui.SURFACE,INK);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
     }
     private void setHomeArchived(boolean archived){
         if(c.archived==archived){updateHomeHeader();return;}

@@ -99,7 +99,7 @@ abstract class ManagementActivity extends AppCompatActivity {
     protected com.google.android.material.button.MaterialButton danger(LinearLayout parent,String label,Runnable click){
         com.google.android.material.button.MaterialButton b=ui.button(label,null,false,v->{if(!busy)click.run();});
         ui.tone(b,Ui.DANGER_BG,Ui.DANGER);
-        b.setElevation(ui.dp(1.5f));
+        b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
         parent.addView(b,new LinearLayout.LayoutParams(-1,-2));
         return b;
     }

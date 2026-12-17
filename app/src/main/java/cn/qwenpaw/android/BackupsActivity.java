@@ -97,6 +97,8 @@ public final class BackupsActivity extends ManagementActivity {
         com.google.android.material.button.MaterialButton remove=ui.button("删除",null,false,
             v->confirmDelete(id,Json.str(meta,"name","这个备份")));
         ui.tone(remove,Ui.DANGER_BG,Ui.DANGER);
+        remove.setStrokeWidth(ui.dp(1));
+        remove.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
         actions.addView(remove,p);
         c.addView(actions);
     }

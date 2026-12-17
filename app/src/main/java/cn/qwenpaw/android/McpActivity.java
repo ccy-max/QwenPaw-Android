@@ -94,6 +94,8 @@ public final class McpActivity extends ManagementActivity {
         com.google.android.material.button.MaterialButton remove=ui.button("删除",null,false,
             v->confirm("删除 MCP 服务器？","「"+Json.str(client,"name",key)+"」将从此智能体移除，无法恢复。",()->delete(key)));
         ui.tone(remove,Ui.DANGER_BG,Ui.DANGER);
+        remove.setStrokeWidth(ui.dp(1));
+        remove.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
         actions.addView(remove,q);
         c.addView(actions);
         ui.gap(c,8);

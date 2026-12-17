@@ -111,6 +111,8 @@ public final class PluginsActivity extends ManagementActivity {
         com.google.android.material.button.MaterialButton remove=ui.button("卸载", null, false, v -> confirm("卸载插件", "将卸载并删除插件 " + name + "。", () -> uninstall(id)));
         // Reads as the destructive choice next to the reversible "禁用".
         ui.tone(remove, Ui.DANGER_BG, Ui.DANGER);
+        remove.setStrokeWidth(ui.dp(1));
+        remove.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
         actions.addView(remove, removeParams);
         card.addView(actions);
         if (!Json.str(plugin, "frontend_entry").isBlank()) {

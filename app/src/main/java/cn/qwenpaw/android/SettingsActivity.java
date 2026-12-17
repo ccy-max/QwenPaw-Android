@@ -137,8 +137,8 @@ public final class SettingsActivity extends AppCompatActivity {
     private MaterialButton segment(String label,boolean selected){
         MaterialButton b=ui.button(label,null,false,v->{});
         b.setTextSize(12);b.setCornerRadius(ui.dp(14));
-        if(selected){ui.tone(b,Ui.TINT,Ui.ACCENT);}
-        else{ui.tone(b,Ui.WHITE,Ui.MUTED);}
+        if(selected){ui.tone(b,Ui.TINT,Ui.ACCENT);b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
+        else{ui.tone(b,Ui.WHITE,Ui.MUTED);b.setStrokeWidth(ui.dp(1));b.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
         return b;
     }
     private LinearLayout card(LinearLayout parent,String title){

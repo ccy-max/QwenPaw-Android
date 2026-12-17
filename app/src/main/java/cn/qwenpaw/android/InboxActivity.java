@@ -109,6 +109,8 @@ public final class InboxActivity extends AppCompatActivity {
     private MaterialButton chip(String label,String value){
         boolean on=value.equals(source)||("unread".equals(value)&&unreadOnly);
         MaterialButton b=ui.compactPill(label,on?Ui.TINT:Ui.SURFACE,on?Ui.ACCENT:Ui.MUTED,null);
+        b.setStrokeWidth(ui.dp(1));
+        b.setStrokeColor(android.content.res.ColorStateList.valueOf(on?Ui.ACCENT:Ui.LINE));
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,ui.dp(34));
         p.rightMargin=ui.dp(8);b.setLayoutParams(p);
         b.setOnClickListener(v->{
@@ -130,6 +132,7 @@ public final class InboxActivity extends AppCompatActivity {
             MaterialButton b=(MaterialButton)row.getChildAt(i);
             boolean on=i==1?unreadOnly:(i==0?"all".equals(source)&&!unreadOnly:values[i].equals(source)&&!unreadOnly);
             ui.tone(b,on?Ui.TINT:Ui.SURFACE,on?Ui.ACCENT:Ui.MUTED);
+            b.setStrokeColor(android.content.res.ColorStateList.valueOf(on?Ui.ACCENT:Ui.LINE));
         }
     }
 

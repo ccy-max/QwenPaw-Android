@@ -173,13 +173,14 @@ final class Ui {
     MaterialButton outlineButton(String label,String icon,View.OnClickListener click){
         MaterialButton b=button(label,icon,false,click);
         b.setBackgroundTintList(ColorStateList.valueOf(SURFACE));
-        b.setStrokeWidth(0);b.setTextColor(INK);return b;
+        b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));
+        b.setTextColor(INK);return b;
     }
     MaterialButton button(String label,String icon,boolean filled,View.OnClickListener click){
         MaterialButton b=new MaterialButton(context,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
         b.setText(label);b.setAllCaps(false);b.setTextSize(12);b.setLetterSpacing(0);b.setTypeface(medium());
         b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
-        b.setInsetTop(dp(4));b.setInsetBottom(dp(4));b.setCornerRadius(dp(20));b.setStrokeWidth(0);b.setElevation(dp(1.5f));b.setStateListAnimator(null);
+        b.setInsetTop(dp(4));b.setInsetBottom(dp(4));b.setCornerRadius(dp(20));b.setStrokeWidth(0);b.setElevation(0);b.setStateListAnimator(null);
         b.setPadding(dp(12),0,dp(12),0);tone(b,filled?ACCENT:SOFT,filled?WHITE:INK);
         if(icon!=null){b.setIcon(new Glyph(icon,filled?WHITE:INK));b.setIconSize(dp(18));b.setIconPadding(dp(6));b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);}
         b.setOnClickListener(click);return b;
@@ -203,7 +204,7 @@ final class Ui {
         b.setTextColor(fg);b.setIconTint(fg);b.setRippleColor(ColorStateList.valueOf(0x18326450));
     }
     MaterialButton iconButton(String label,String icon,View.OnClickListener click){
-        MaterialButton b=button("",icon,false,click);tone(b,Color.TRANSPARENT,ACCENT);b.setContentDescription(label);
+        MaterialButton b=button("",icon,false,click);tone(b,Color.TRANSPARENT,INK);b.setContentDescription(label);
         b.setIconSize(dp(18));b.setIconPadding(0);b.setPadding(dp(12),0,dp(12),0);b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));return b;
     }
     /**
@@ -234,21 +235,34 @@ final class Ui {
         b.setIconSize(dp(15));b.setIconPadding(dp(5));tone(b,CHIP_BG,INK);return b;
     }
     void gapRow(LinearLayout parent,int width){parent.addView(new View(context),new LinearLayout.LayoutParams(dp(width),1));}
-    /**
-     * Flat circular top-bar action: no border, a very soft shadow, and the accent colour for the
-     * glyph. 40dp keeps the header airy while staying above the 36dp comfort minimum.
-     */
+    /** Circular action button with a hairline border, for non-header actions. */
     MaterialButton circleButton(String label,String icon,boolean accent,View.OnClickListener click){
         MaterialButton b=button("",icon,accent,click);
+        b.setPadding(0,0,0,0);b.setIconSize(dp(20));b.setIconPadding(0);b.setCornerRadius(dp(24));
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+        if(accent)tone(b,ACCENT,onAccent());else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
+        b.setContentDescription(label);return b;
+    }
+    /**
+     * Flat, borderless 40dp circular button for the five header actions (back, folder, search,
+     * plus, sidebar). MaterialButton's 48dp minHeight must be cleared or a 40dp layout renders as
+     * an oval; the same mistake made the first flat pass look like pills.
+     */
+    MaterialButton topCircleButton(String label,String icon,View.OnClickListener click){
+        return topCircleButton(label,icon,false,click);
+    }
+    MaterialButton topCircleButton(String label,String icon,boolean accent,View.OnClickListener click){
+        MaterialButton b=button("",icon,false,click);
+        b.setMinHeight(0);b.setMinimumHeight(0);b.setInsetTop(0);b.setInsetBottom(0);
         b.setPadding(0,0,0,0);b.setIconSize(dp(18));b.setIconPadding(0);b.setCornerRadius(dp(20));
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
-        b.setElevation(dp(2.5f));b.setStateListAnimator(null);
+        b.setElevation(dp(2));b.setStateListAnimator(null);
         if(accent)tone(b,ACCENT,onAccent());else tone(b,SURFACE,ACCENT);
         b.setStrokeWidth(0);b.setContentDescription(label);return b;
     }
     /** The one back button every secondary screen uses, matching the conversation header. */
     MaterialButton backButton(String label,View.OnClickListener click){
-        return circleButton(label,"back",false,click);
+        return topCircleButton(label,"back",click);
     }
 
     /** Fully rounded selector pill: filled accent when current, white with a hairline otherwise. */
@@ -259,8 +273,8 @@ final class Ui {
         b.setInsetTop(0);b.setInsetBottom(0);
         b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(18));b.setPadding(dp(12),0,dp(12),0);
         b.setIconSize(dp(14));b.setIconPadding(dp(5));
-        if(selected)tone(b,TINT,ACCENT);else tone(b,SURFACE,INK);
-        b.setStrokeWidth(0);
+        if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
+        else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
         b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(36)));return b;
     }
     /**
