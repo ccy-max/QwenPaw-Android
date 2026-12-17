@@ -1026,6 +1026,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if("home".equals(screen)){
             homeError=false;homeMessage="";updateStatus();loadHomeChats();c.refreshChatGroups();return;
         }
+        if(c.earlierFailed()){
+            c.retryEarlier();loadingEarlier=false;showEarlierLoading(false);loadEarlierRows();return;
+        }
         c.statusError=false;c.status="正在重新连接…";c.emit();
         if(c.chat!=null&&c.loggedIn){c.refreshChats(false);c.reconnect();}
         else{c.refreshCatalog();c.refreshChats(false);c.refreshChatGroups();}

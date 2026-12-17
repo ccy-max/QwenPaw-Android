@@ -99,8 +99,10 @@ public final class ChatController {
     /** Guards the store preload: a slow read must not overwrite the live network answer. */
     private long detailGen,detailLoaded;
     /** Cursor for the next older page; empty when the server has no more history. */
+    /** Server-side hard upper bound for /chats/{id}/messages; 8 MiB returns 422. */
+    private static final int HISTORY_PAGE_MAX_BYTES=4*1024*1024;
     private String historyNextBefore="";
-    private boolean historyHasMore=false,historyLoadingEarlier=false;
+    private boolean historyHasMore=false,historyLoadingEarlier=false,historyEarlierFailed=false;
     /** Background home warm-up: one chat at a time, and never for a chat the user has opened. */
     private String prefetchingChat="";
     /** True while the transcript came from the local page and no server detail has landed yet. */
@@ -371,7 +373,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -485,7 +487,7 @@ public final class ChatController {
         saveDraft();invalidate();chat=Json.copy(spec);attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
         draft=setting("draft","");remember("lastChat",chat.optString("id"));
         String chatId=chat.optString("id");
-        historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;
+        historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;
         int days=appPrefs().cacheDays();
         JSONArray cached=chatId.isEmpty()?null:historyCache.get(chatId);
         Long savedAt=historySavedAt.get(chatId);
@@ -588,11 +590,16 @@ public final class ChatController {
             }else{failure(e);refreshCatalog();refreshLoop();pollApprovals();}
         });
     }
+    public boolean earlierFailed(){return historyEarlierFailed;}
+    /** Clears the banner state before the UI retries the failed older-page request. */
+    public void retryEarlier(){historyEarlierFailed=false;statusError=false;if(!running)status="已连接";emit();}
     /** Whether the server has an older page beyond the rows currently in memory. */
     public boolean hasEarlier(){return chat!=null&&historyHasMore&&!historyNextBefore.isEmpty()&&!historyLoadingEarlier;}
     /**
      * Loads one older page from /chats/{id}/messages. The server's limit counts turns, not
-     * messages, so three turns keeps one swipe from dumping dozens of step chips at once. The 2.3+ detail endpoint only returns the
+     * messages, so three turns keeps one swipe from dumping dozens of step chips at once. The
+     * server's max_bytes upper bound is 4 MiB; asking for 8 MiB gets a 422 before the page is read.
+     * The 2.3+ detail endpoint only returns the
      * latest page; 2.2.x ignores full_history and has no history metadata, so hasEarlier() stays
      * false and the old full-history behaviour is unchanged.
      */
@@ -603,7 +610,7 @@ public final class ChatController {
         final String chatId=Json.str(chat,"id"),cursor=historyNextBefore;
         final long req=detailGen;
         historyLoadingEarlier=true;
-        String path="/chats/"+ApiClient.enc(chatId)+"/messages?before="+ApiClient.enc(cursor)+"&limit=3&max_bytes=8388608&include_app_owned=false";
+        String path="/chats/"+ApiClient.enc(chatId)+"/messages?before="+ApiClient.enc(cursor)+"&limit=3&max_bytes="+HISTORY_PAGE_MAX_BYTES+"&include_app_owned=false";
         task(a->Json.object(a.call("GET",path,null)),page->{
             if(req!=detailGen||!chatId.equals(openChatId)){
                 if(done!=null)done.run();return;
@@ -614,13 +621,13 @@ public final class ChatController {
             historyNextBefore=next;
             historyHasMore=page.optBoolean("has_more",false)&&!next.isEmpty()&&older.length()>0;
             cacheOlder(chatId,older);
-            historyLoadingEarlier=false;
+            historyLoadingEarlier=false;historyEarlierFailed=false;
             if(!running){statusError=false;status="已连接";}
             emit();
             if(done!=null)done.run();
         },e->{
             if(req==detailGen&&chatId.equals(openChatId)){
-                historyLoadingEarlier=false;
+                historyLoadingEarlier=false;historyEarlierFailed=true;
                 if(e instanceof ApiClient.ApiException a&&a.status==401){failure(e);}
                 else if(running)notice("更早的消息加载失败，请重试");
                 else{statusError=true;status="更早的消息加载失败，请重试";notice(status);emit();}
