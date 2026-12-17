@@ -87,6 +87,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private boolean slashCatalogRequested;
     private Runnable panelRefresh;
     private BottomSheetDialog activePanel;
+    /** Nested process-sheet back action; non-null only on a detail opened from 查看全部步骤. */
+    private Runnable processPanelBack;
     /** While a thinking detail sheet is open, keep its paragraph following the stream. */
     private String liveProcessId;
     private TextView liveProcessView;
@@ -203,7 +205,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     @Override public void onBackPressed(){
         if(drawer!=null&&drawerPanel!=null&&drawer.isDrawerOpen(drawerPanel)){closeDrawer();return;}
         if(activePopup!=null&&activePopup.isShowing()){activePopup.dismiss();return;}
-        if(activePanel!=null&&activePanel.isShowing()){activePanel.dismiss();return;}
+        if(activePanel!=null&&activePanel.isShowing()){
+            Runnable back=processPanelBack;
+            if(back!=null){processPanelBack=null;back.run();}else activePanel.dismiss();
+            return;
+        }
         if("login".equals(screen)){
             if(c.loggedIn){c.cancelLogin();showHome();}
             else super.onBackPressed();
@@ -745,7 +751,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         send=design.iconButton("发送","arrow",v->{
             if(c.running){c.stop();return;}
             requestSend();
-        });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());tools.addView(send);composer.addView(tools);
+        });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());
+        ((MaterialButton)send).setCornerRadius(dp(24));((MaterialButton)send).setInsetTop(0);((MaterialButton)send).setInsetBottom(0);((MaterialButton)send).setPadding(0,0,0,0);((MaterialButton)send).setElevation(dp(2));
+        tools.addView(send);composer.addView(tools);
         // Landscape/tablet: the composer moves to a side column so the transcript gets the full
         // height. The side keeps approvals and attachments above a weight spacer, pinning the
         // composer to the bottom edge like a chat dock.
@@ -2303,7 +2311,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     /** Full-height sheet with a centred title, optional back arrow and a close button. */
     private BottomSheetDialog processSheet(String title,Runnable back,View content){
         if(activePanel!=null)activePanel.dismiss();
-        BottomSheetDialog dialog=new BottomSheetDialog(this);
+        BottomSheetDialog dialog=new BottomSheetDialog(this){
+            @Override public void onBackPressed(){
+                if(processPanelBack!=null){
+                    Runnable action=processPanelBack;processPanelBack=null;action.run();
+                }else super.onBackPressed();
+            }
+        };
+        processPanelBack=back;
         LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),dp(16));
         View handle=new View(this);handle.setBackground(design.shape(Ui.LINE,3,0));
         LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;
@@ -2312,8 +2327,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout heading=row();
         View left;
         if(back!=null){
-            MaterialButton backButton=design.iconButton("返回","back",null);
-            backButton.setOnClickListener(v->{dialog.dismiss();back.run();});
+            View backButton=design.topCircleButton("返回","back",null);
+            backButton.setOnClickListener(v->{processPanelBack=null;dialog.dismiss();back.run();});
             left=backButton;
         }else{
             left=new View(this);
@@ -2321,7 +2336,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         heading.addView(left,new LinearLayout.LayoutParams(dp(40),dp(40)));
         TextView name=design.heading(title,17);name.setGravity(Gravity.CENTER);
         heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        heading.addView(design.iconButton("关闭面板","close",v->dialog.dismiss()),new LinearLayout.LayoutParams(dp(40),dp(40)));
+        View closeButton=design.topCircleButton("关闭面板","close",v->{processPanelBack=null;dialog.dismiss();});
+        heading.addView(closeButton,new LinearLayout.LayoutParams(dp(40),dp(40)));
         box.addView(heading);design.gap(box,12);
 
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);
@@ -2369,7 +2385,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // Opening a long, already-streaming reasoning chain should land on its newest text too.
         followProcessBottom();
         dialog.setOnDismissListener(d->{
-            if(activePanel==dialog){activePanel=null;panelRefresh=null;}
+            if(activePanel==dialog){activePanel=null;panelRefresh=null;processPanelBack=null;}
             clearLiveSheet();
         });
         return dialog;
@@ -2402,7 +2418,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
     BottomSheetDialog sheet(String title,String subtitle,View body){return sheet(title,subtitle,body,false);}
     BottomSheetDialog sheet(String title,String subtitle,View body,boolean compact){
-        if(activePanel!=null)activePanel.dismiss();
+        if(activePanel!=null)activePanel.dismiss();processPanelBack=null;
         BottomSheetDialog dialog=new BottomSheetDialog(this);LinearLayout box=column();box.setPadding(dp(20),dp(10),dp(20),dp(16));box.setBackground(design.shape(BG,28,0));
         View handle=new View(this);handle.setBackground(design.shape(Ui.LINE,3,0));LinearLayout.LayoutParams handleParams=new LinearLayout.LayoutParams(dp(32),dp(4));handleParams.gravity=Gravity.CENTER_HORIZONTAL;box.addView(handle,handleParams);design.gap(box,16);
         LinearLayout heading=row();TextView name=design.heading(title,20);

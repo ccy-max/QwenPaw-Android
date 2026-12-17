@@ -38,6 +38,7 @@ final class ChatMarkdown {
                         .codeBlockTypeface(android.graphics.Typeface.MONOSPACE).codeBlockTextSize(code)
                         .codeBlockMargin(Math.round(10*density))
                         .headingTextSizeMultipliers(new float[]{1.45f,1.3f,1.18f,1.08f,1.02f,1f})
+                        .headingBreakHeight(0)
                         .blockQuoteColor(Ui.LINE);
                 }
                 /**
