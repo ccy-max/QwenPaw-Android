@@ -71,6 +71,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private int connectFrom;
     private View empty;
     private LinearLayout chatLoading;
+    private View welcomeView;
     private boolean welcomeBuilt;
     private EditText input;
     private Button send,follow;
@@ -644,7 +645,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         earlierMore.setVisibility(View.GONE);
         FrameLayout.LayoutParams moreParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         moreParams.topMargin=dp(10);center.addView(earlierMore,moreParams);
-        welcomeBuilt=false;chatLoading=null;empty=new FrameLayout(this);center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
+        welcomeBuilt=false;welcomeView=null;chatLoading=null;empty=new FrameLayout(this);center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         // Scrolling to the newest message must not touch the process disclosures: clearing expanded
         // collapsed every step the user had opened, which read as the button "closing things".
         follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
@@ -1176,7 +1177,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void ensureWelcome(){
         if(welcomeBuilt||!(empty instanceof FrameLayout box))return;
-        welcomeBuilt=true;box.addView(welcome(),new FrameLayout.LayoutParams(-1,-1));
+        welcomeBuilt=true;welcomeView=welcome();box.addView(welcomeView,new FrameLayout.LayoutParams(-1,-1));
+        if(chatLoading!=null)chatLoading.bringToFront();
     }
     private View welcome(){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);LinearLayout content=column();content.setGravity(Gravity.TOP);content.setPadding(dp(4),dp(22),dp(4),dp(20));scroll.addView(content);
@@ -1247,9 +1249,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             // window out, then scrollBottom() makes it do the tail a second time.
             if(firstPaint&&c.autoFollow&&adapter.getItemCount()>0)list.scrollToPosition(adapter.getItemCount()-1);
             boolean loadingChat=rows.isEmpty()&&c.loadingDetail();
-            if(loadingChat){ensureChatLoading();chatLoading.setVisibility(View.VISIBLE);chatLoading.bringToFront();}
-            else if(chatLoading!=null)chatLoading.setVisibility(View.GONE);
-            if(rows.isEmpty()&&!loadingChat)ensureWelcome();
+            if(loadingChat){
+                ensureChatLoading();chatLoading.setVisibility(View.VISIBLE);chatLoading.bringToFront();
+                if(welcomeView!=null)welcomeView.setVisibility(View.GONE);
+            }else{
+                if(chatLoading!=null)chatLoading.setVisibility(View.GONE);
+                if(rows.isEmpty()){ensureWelcome();if(welcomeView!=null)welcomeView.setVisibility(View.VISIBLE);}
+            }
             empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
             c.rememberRows(rows);
             lastChatPaint=android.os.SystemClock.uptimeMillis();
