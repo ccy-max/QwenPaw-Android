@@ -137,8 +137,6 @@ public final class AgentsActivity extends ManagementActivity {
             MaterialButton remove = ui.button("删除智能体", null, false,
                     v -> confirm("删除智能体", "将删除「" + name + "」及其工作区，无法恢复。", () -> delete(id)));
             ui.tone(remove, Ui.DANGER_BG, Ui.DANGER);
-            remove.setStrokeWidth(ui.dp(1));
-            remove.setStrokeColor(ColorStateList.valueOf(Ui.DANGER_LINE));
             danger.addView(remove, del);
             card.addView(danger);
         }

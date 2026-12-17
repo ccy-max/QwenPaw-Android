@@ -70,11 +70,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private String loginTarget="";
     private int connectFrom;
     private View empty;
+    private LinearLayout chatLoading;
     private boolean welcomeBuilt;
     private EditText input;
     private Button send,follow;
     private View followHolder;
-    private LinearLayout earlierLoading;
+    private LinearLayout earlierLoading,earlierMore;
     private View topFade;
     private MaterialButton modelButton,loopButton,levelButton;
     private ImageView usageBadge;
@@ -384,7 +385,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         MaterialButton gear=design.iconButton("应用设置","gear",v->{closeDrawer();openPage("app-settings",new Intent(this,AppSettingsActivity.class));});
         gear.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Ui.WHITE));
         gear.setIconTint(android.content.res.ColorStateList.valueOf(INK));
-        gear.setStrokeWidth(dp(1));gear.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));
+        gear.setElevation(dp(2));
         foot.addView(gear);
 
         View body=foot;body.setOnClickListener(v->{closeDrawer();accounts();});
@@ -612,9 +613,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         titleBox.setContentDescription(hasChat?"对话标题，点击打开对话操作":"对话标题");top.addView(titleBox,new LinearLayout.LayoutParams(0,dp(52),1));
         // The hamburger duplicated the title tap (对话操作) and, in an empty chat, had nothing to
         // act on; the header keeps only back / title / search now.
-        LinearLayout.LayoutParams workspaceGap=new LinearLayout.LayoutParams(dp(48),dp(48));workspaceGap.leftMargin=dp(6);
+        LinearLayout.LayoutParams workspaceGap=new LinearLayout.LayoutParams(dp(40),dp(40));workspaceGap.leftMargin=dp(4);
         top.addView(design.circleButton("智能体工作区","folder",false,v->openWorkspaceSheet()),workspaceGap);
-        LinearLayout.LayoutParams searchGap=new LinearLayout.LayoutParams(dp(48),dp(48));searchGap.leftMargin=dp(2);
+        LinearLayout.LayoutParams searchGap=new LinearLayout.LayoutParams(dp(40),dp(40));searchGap.leftMargin=dp(4);
         top.addView(design.circleButton("搜索当前对话","search",false,v->searchMessages()),searchGap);
         page.addView(top,new LinearLayout.LayoutParams(-1,dp(58)));
         accountLine=null;
@@ -635,12 +636,20 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         earlierLoading.setVisibility(View.GONE);
         FrameLayout.LayoutParams earlierParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         earlierParams.topMargin=dp(10);center.addView(earlierLoading,earlierParams);
-        welcomeBuilt=false;empty=new FrameLayout(this);center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
+        earlierMore=row();earlierMore.setGravity(Gravity.CENTER);
+        earlierMore.setPadding(dp(14),dp(8),dp(14),dp(8));
+        earlierMore.setBackground(design.shape(Ui.SURFACE,18,0));earlierMore.setElevation(dp(2));
+        TextView moreLabel=text("加载更早消息",12,ACCENT);moreLabel.setTypeface(design.medium());earlierMore.addView(moreLabel);
+        earlierMore.setContentDescription("加载更早消息");earlierMore.setClickable(true);earlierMore.setOnClickListener(v->loadEarlierRows());
+        earlierMore.setVisibility(View.GONE);
+        FrameLayout.LayoutParams moreParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        moreParams.topMargin=dp(10);center.addView(earlierMore,moreParams);
+        welcomeBuilt=false;chatLoading=null;empty=new FrameLayout(this);center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
         // Scrolling to the newest message must not touch the process disclosures: clearing expanded
         // collapsed every step the user had opened, which read as the button "closing things".
         follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
         design.tone((MaterialButton)follow,Ui.SURFACE,MUTED);
-        ((MaterialButton)follow).setStrokeWidth(dp(1));((MaterialButton)follow).setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));follow.setElevation(dp(3));
+        follow.setElevation(dp(3));
         // Floating over the transcript, centered just above the composer like the reference app.
         // 44dp is what the circle should look like; 48dp is what a finger needs. The wrapper takes
         // the extra 2dp ring and forwards taps, so the button is unchanged visually.
@@ -671,6 +680,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         topFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         center.addView(topFade,new FrameLayout.LayoutParams(-1,dp(40),Gravity.TOP));
         if(earlierLoading!=null)earlierLoading.bringToFront();
+        if(earlierMore!=null)earlierMore.bringToFront();
         topFade.setVisibility(View.INVISIBLE);
         follow.bringToFront();
         list.addOnScrollListener(new RecyclerView.OnScrollListener(){
@@ -690,7 +700,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 // "auto follow" toggle off would silently switch itself back on on scroll.
                 else if(!below&&!c.autoFollow&&appPrefs().autoFollow()){c.autoFollow=true;adapter.followProcessDetails(v);}
                 if(dy<0&&v.getLayoutManager() instanceof LinearLayoutManager lm&&lm.findFirstVisibleItemPosition()<=1)loadEarlierRows();
-                followChanged();
+                followChanged();syncEarlierHint();
             }
         });
         approvalBox=column();ScrollView approvalScroll=new ScrollView(this);approvalScroll.addView(approvalBox);
@@ -815,7 +825,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         homeWorkspacePill=design.agentSwitcher(agentName(),v->agents(v));
         // Reserve room for menu/inbox/plus first; a long agent name must never push the composer
         // button off screen (it used to).
-        int fixed=dp(196);
+        int fixed=dp(172);
         homeWorkspacePill.setMaxWidth(Math.max(dp(88),getResources().getDisplayMetrics().widthPixels-fixed));
         homeWorkspacePill.setContentDescription("切换智能体");
         LinearLayout.LayoutParams agentParams=new LinearLayout.LayoutParams(-2,dp(44));agentParams.leftMargin=dp(4);
@@ -827,8 +837,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.TOP|Gravity.END);
         dotParams.topMargin=dp(9);dotParams.rightMargin=dp(9);
         inboxBox.addView(inboxDot,dotParams);inboxDot.setVisibility(View.GONE);
-        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(48),dp(48));plusParams.leftMargin=dp(8);
+        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(40),dp(40));plusParams.leftMargin=dp(6);
         top.addView(design.circleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
@@ -934,8 +944,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void stylePill(MaterialButton button,boolean selected){
         if(button==null)return;
-        if(selected){design.tone(button,Ui.TINT,ACCENT);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.ACCENT));}
-        else{design.tone(button,Ui.SURFACE,INK);button.setStrokeWidth(dp(1));button.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));}
+        if(selected){design.tone(button,Ui.TINT,ACCENT);}
+        else{design.tone(button,Ui.SURFACE,INK);}
     }
     private void setHomeArchived(boolean archived){
         if(c.archived==archived){updateHomeHeader();return;}
@@ -1157,6 +1167,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }
     }
     /** Existing chats with a warm cache never show this, so do not pay for its cards up front. */
+    private void ensureChatLoading(){
+        if(chatLoading!=null||!(empty instanceof FrameLayout box))return;
+        chatLoading=column();chatLoading.setGravity(Gravity.CENTER);
+        chatLoading.addView(new SpinRing(this,Ui.ACCENT),new LinearLayout.LayoutParams(dp(32),dp(32)));
+        TextView label=text("正在加载会话…",13,MUTED);label.setPadding(0,dp(12),0,0);chatLoading.addView(label);
+        box.addView(chatLoading,new FrameLayout.LayoutParams(-1,-1));chatLoading.bringToFront();
+    }
     private void ensureWelcome(){
         if(welcomeBuilt||!(empty instanceof FrameLayout box))return;
         welcomeBuilt=true;box.addView(welcome(),new FrameLayout.LayoutParams(-1,-1));
@@ -1212,6 +1229,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(!input.getText().toString().equals(c.draft)){syncing=true;input.setText(c.draft);input.setSelection(input.length());syncing=false;}
         updateSlashPanel(input.getText().toString());
         int rowsKey=(c.transcript.revision()*31+(c.running?1:0))*31+c.expanded.hashCode();
+        rowsKey=rowsKey*31+(c.loadingDetail()?1:0);
         rowsKey=rowsKey*31+c.transcript.error.hashCode();
         if(rowsKey!=lastRowsKey){
             // Streaming revisions arrive faster than a full rebuild; coalesce to ~11 fps so the
@@ -1228,12 +1246,15 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             // Anchor the first layout at the tail: otherwise the list lays the top of its 80-row
             // window out, then scrollBottom() makes it do the tail a second time.
             if(firstPaint&&c.autoFollow&&adapter.getItemCount()>0)list.scrollToPosition(adapter.getItemCount()-1);
-            if(rows.isEmpty())ensureWelcome();
+            boolean loadingChat=rows.isEmpty()&&c.loadingDetail();
+            if(loadingChat){ensureChatLoading();chatLoading.setVisibility(View.VISIBLE);chatLoading.bringToFront();}
+            else if(chatLoading!=null)chatLoading.setVisibility(View.GONE);
+            if(rows.isEmpty()&&!loadingChat)ensureWelcome();
             empty.setVisibility(rows.isEmpty()?View.VISIBLE:View.GONE);
             c.rememberRows(rows);
             lastChatPaint=android.os.SystemClock.uptimeMillis();
         }
-        renderPrompts();renderAttachments();renderApprovals();followChanged();if(c.autoFollow)scrollBottom();
+        renderPrompts();renderAttachments();renderApprovals();followChanged();syncEarlierHint();if(c.autoFollow)scrollBottom();
     }
     /** Single send entry point for button, hardware Enter and soft IME action. */
     private void requestSend(){
@@ -1273,6 +1294,20 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      */
     private void showEarlierLoading(boolean show){
         if(earlierLoading!=null)earlierLoading.setVisibility(show?View.VISIBLE:View.GONE);
+        if(show){if(earlierMore!=null)earlierMore.setVisibility(View.GONE);}
+        else syncEarlierHint();
+    }
+    private void syncEarlierHint(){
+        if(earlierMore==null||list==null||!"chat".equals(screen))return;
+        boolean show=false;
+        if(!loadingEarlier&&c.hasEarlier()){
+            Object manager=list.getLayoutManager();int first=-1;
+            if(manager instanceof LinearLayoutManager lm)first=lm.findFirstVisibleItemPosition();
+            boolean shortPage=!list.canScrollVertically(1);
+            show=(first>=0&&first<=1&&(!c.autoFollow||shortPage));
+        }
+        earlierMore.setVisibility(show?View.VISIBLE:View.GONE);
+        if(show)earlierMore.bringToFront();
     }
     private void loadEarlierRows(){
         if(loadingEarlier||adapter==null||list==null||!screen.equals("chat"))return;

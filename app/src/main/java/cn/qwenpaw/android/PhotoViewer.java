@@ -1,7 +1,9 @@
 package cn.qwenpaw.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ContentValues;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -9,6 +11,10 @@ import android.graphics.Matrix;
 import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -19,6 +25,10 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import androidx.appcompat.widget.AppCompatImageView;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.OutputStream;
+import java.util.Locale;
 
 /**
  * Full-screen photo viewer in the WeChat/QQ idiom: black canvas, pinch-to-zoom, one-finger pan,
@@ -29,11 +39,15 @@ final class PhotoViewer extends Dialog {
         new PhotoViewer(activity,bitmap,title,afterDismiss,actionLabel,action).show();
     }
 
+    private final Activity activity;
+    private final Bitmap bitmap;
+    private final String title;
     private PhotoViewer(Activity activity,Bitmap bitmap,String title,Runnable afterDismiss,String actionLabel,Runnable action){
         super(activity,android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        this.activity=activity;this.bitmap=bitmap;this.title=title;
         setCanceledOnTouchOutside(false);
         FrameLayout root=new FrameLayout(activity);root.setBackgroundColor(Color.BLACK);
-        PhotoView photo=new PhotoView(activity,this::dismiss);photo.setImageBitmap(bitmap);
+        PhotoView photo=new PhotoView(activity,this::dismiss,this::showSaveMenu);photo.setImageBitmap(bitmap);
         root.addView(photo,new FrameLayout.LayoutParams(-1,-1));
 
         TextView close=chrome(activity,"×",24);
@@ -64,6 +78,57 @@ final class PhotoViewer extends Dialog {
             window.setNavigationBarColor(Color.BLACK);
         }
         setOnDismissListener(d->{if(afterDismiss!=null)afterDismiss.run();});
+    }
+    private void showSaveMenu(){
+        new AlertDialog.Builder(activity)
+            .setTitle("图片")
+            .setItems(new String[]{"保存到相册"},(dialog,which)->saveImage())
+            .setNegativeButton("取消",null)
+            .show();
+    }
+    private void saveImage(){
+        Bitmap copy;
+        try{copy=bitmap.copy(Bitmap.Config.ARGB_8888,false);}
+        catch(Exception e){Toast.makeText(activity,"保存失败：图片已释放",Toast.LENGTH_LONG).show();return;}
+        if(copy==null){Toast.makeText(activity,"保存失败：无法复制图片",Toast.LENGTH_LONG).show();return;}
+        String name=title;
+        new Thread(()->{
+            String error=null;
+            try{saveBitmap(activity,copy,name);}
+            catch(Exception e){error=e.getMessage()==null?"无法写入相册":e.getMessage();}
+            finally{copy.recycle();}
+            String message=error==null?"已保存到相册":("保存失败："+error);
+            activity.runOnUiThread(()->{if(!activity.isFinishing()&&!activity.isDestroyed())Toast.makeText(activity,message,Toast.LENGTH_LONG).show();});
+        },"save-image").start();
+    }
+    private static void saveBitmap(Activity activity,Bitmap bitmap,String title) throws Exception{
+        String base=title==null?"qwenpaw":title;
+        int dot=base.lastIndexOf('.');if(dot>0)base=base.substring(0,dot);
+        base=base.replaceAll("[\\\\/:*?\"<>|]","_").trim();
+        if(base.isEmpty())base="qwenpaw";
+        String name=base+".jpg";
+        ContentValues values=new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE,"image/jpeg");
+        if(Build.VERSION.SDK_INT>=29){
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_PICTURES+"/QwenPaw");
+            values.put(MediaStore.MediaColumns.IS_PENDING,1);
+            Uri target=activity.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            if(target==null)throw new java.io.IOException("无法在相册中创建文件");
+            try{
+                try(OutputStream out=activity.getContentResolver().openOutputStream(target)){
+                    if(out==null||!bitmap.compress(Bitmap.CompressFormat.JPEG,92,out))throw new java.io.IOException("图片编码失败");
+                }
+                ContentValues done=new ContentValues();done.put(MediaStore.MediaColumns.IS_PENDING,0);
+                activity.getContentResolver().update(target,done,null,null);
+            }catch(Exception e){
+                activity.getContentResolver().delete(target,null,null);throw e;
+            }
+        }else{
+            // API 26-28 fallback; needs WRITE_EXTERNAL_STORAGE on devices that predate scoped storage.
+            String saved=MediaStore.Images.Media.insertImage(activity.getContentResolver(),bitmap,name,null);
+            if(saved==null)throw new java.io.IOException("无法写入相册");
+        }
     }
     @Override public void show(){
         super.show();
@@ -100,11 +165,12 @@ final class PhotoViewer extends Dialog {
         private final Runnable close;
         private float scale=1f,lastX,lastY,downY;
 
-        PhotoView(Context context,Runnable close){
+        PhotoView(Context context,Runnable close,Runnable onLongPress){
             super(context);this.close=close;
             setScaleType(ScaleType.MATRIX);
             gestureDetector=new GestureDetector(context,new GestureDetector.SimpleOnGestureListener(){
                 @Override public boolean onSingleTapConfirmed(MotionEvent e){close.run();return true;}
+                @Override public void onLongPress(MotionEvent e){if(onLongPress!=null)onLongPress.run();}
                 @Override public boolean onDoubleTap(MotionEvent e){
                     matrix.set(base);
                     if(scale<=1.01f){

@@ -427,7 +427,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             LinearLayout holder=ui.column();
             ImageView image=new ImageView(activity);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(ui.shape(Ui.SOFT,16,Ui.LINE));
+            image.setBackground(ui.shape(Ui.SOFT,16,0));
+            image.setForeground(ui.shape(Color.TRANSPARENT,16,Ui.LINE));
             image.setClipToOutline(true);
             image.setContentDescription("图片："+r.title);
             // Tapping the picture is the obvious way to see it full size; no extra button needed.
@@ -628,7 +629,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         ImageView image=new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setAdjustViewBounds(true);
-        image.setBackground(ui.shape(Ui.SURFACE,10,Ui.LINE));
+        image.setBackground(ui.shape(Ui.SOFT,16,0));
+        image.setForeground(ui.shape(Color.TRANSPARENT,16,Ui.LINE));
+        image.setClipToOutline(true);
         image.setContentDescription("工具读取的图片，点按放大："+path);
         // Tapping the picture is the obvious gesture; a separate "全屏查看" button was one step too many.
         image.setOnClickListener(v->activity.previewToolImage(c.api(),path));

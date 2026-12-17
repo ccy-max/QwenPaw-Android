@@ -98,6 +98,7 @@ public final class ChatController {
     private final java.util.HashMap<String,Long> historySavedAt=new java.util.HashMap<>();
     /** Guards the store preload: a slow read must not overwrite the live network answer. */
     private long detailGen,detailLoaded;
+    private boolean detailLoading;
     /** Cursor for the next older page; empty when the server has no more history. */
     /** Server-side hard upper bound for /chats/{id}/messages; 8 MiB returns 422. */
     private static final int HISTORY_PAGE_MAX_BYTES=4*1024*1024;
@@ -373,7 +374,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -508,6 +509,7 @@ public final class ChatController {
         openChatId=chatId;localOnly=false;coldPage=false;
         // A cached chat paints right away; only a cold chat shows the loading banner.
         boolean paint=cached!=null||reuse;
+        detailLoading=!paint&&!chatId.isEmpty();
         busy=!paint;statusError=false;status=paint?"已连接":"正在读取对话…";
         emit();
         final long req=++detailGen;
@@ -556,7 +558,7 @@ public final class ChatController {
                 if(transcript.hasHistory())transcript.merge(history);
                 else transcript.history(history,d.rows);
             }
-            detailLoaded=req;localOnly=false;
+            detailLoaded=req;localOnly=false;detailLoading=false;
             historySavedAt.put(chatId,System.currentTimeMillis());
             // Refresh the disk copy off the main thread; an unchanged chat only bumps its mtime.
             if(days>0&&!chatId.isEmpty()){
@@ -581,7 +583,7 @@ public final class ChatController {
             refreshCatalog();refreshLoop();pollApprovals();
             if(active)reconnect();
         },e->{
-            busy=false;
+            busy=false;detailLoading=false;
             // With cache on screen an offline blip should not blank the conversation.
             if(transcript.hasHistory()){
                 statusError=true;status="离线 · 正在显示本地消息";emit();
@@ -590,6 +592,7 @@ public final class ChatController {
             }else{failure(e);refreshCatalog();refreshLoop();pollApprovals();}
         });
     }
+    public boolean loadingDetail(){return detailLoading;}
     public boolean earlierFailed(){return historyEarlierFailed;}
     /** Clears the banner state before the UI retries the failed older-page request. */
     public void retryEarlier(){historyEarlierFailed=false;statusError=false;if(!running)status="已连接";emit();}

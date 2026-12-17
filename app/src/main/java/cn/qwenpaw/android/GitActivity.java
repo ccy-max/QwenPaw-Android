@@ -117,8 +117,6 @@ public final class GitActivity extends ManagementActivity {
             com.google.android.material.button.MaterialButton discard=ui.button("丢弃",null,false,
                 v->confirm("丢弃这个文件的改动？","「"+path+"」的未暂存改动会被永久删除。",()->discard(path)));
             ui.tone(discard,Ui.DANGER_BG,Ui.DANGER);
-            discard.setStrokeWidth(ui.dp(1));
-            discard.setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.DANGER_LINE));
             actions.addView(discard,q);
         }
         box.addView(actions);
