@@ -241,7 +241,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(user){
             boolean pending=r.delivery==Transcript.Delivery.PENDING, failed=r.delivery==Transcript.Delivery.FAILED;
             // No "你" author line: the right-aligned bubble already makes the sender obvious.
-            LinearLayout bubble=ui.column();bubble.setBackground(ui.shape(pending?Ui.SOFT:failed?Ui.DANGER_BG:Ui.TINT,20,pending?Ui.LINE:failed?Ui.DANGER_LINE:0));
+            LinearLayout bubble=ui.column();bubble.setBackground(ui.shape(pending?Ui.SOFT:failed?Ui.DANGER_BG:Ui.TINT,20,pending?Ui.LINE:failed?Ui.DANGER_LINE:Ui.LINE));
             bubble.setPadding(activity.dp(12),activity.dp(8),activity.dp(12),activity.dp(8));
             // A wrapped TextView containing a table/code block can measure to a very narrow column
             // when nested in a wrap_content bubble. Long content gets the available width instead.
