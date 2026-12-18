@@ -80,6 +80,20 @@ public final class UsageSnapshot {
         return Math.max(0,Math.min(100,value));
     }
     public static long number(JSONObject o,String key){return Math.max(0,o.optLong(key,0));}
-    public static String count(long value){return String.format(Locale.CHINA,"%,d",value);}
+    /**
+     * Compact token count: K (thousand), M (million), E (亿 / 10^8), keeping two decimals under 10
+     * and one decimal above, with trailing zeros stripped (650K rather than 650.0K).
+     */
+    public static String count(long value){
+        if(value<1000)return Long.toString(Math.max(0,value));
+        double scaled;String unit;
+        if(value<1_000_000L){scaled=value/1_000d;unit="K";}
+        else if(value<100_000_000L){scaled=value/1_000_000d;unit="M";}
+        else{scaled=value/100_000_000d;unit="E";}
+        String text=String.format(Locale.CHINA,scaled<10?"%.2f":"%.1f",scaled);
+        while(text.endsWith("0"))text=text.substring(0,text.length()-1);
+        if(text.endsWith("."))text=text.substring(0,text.length()-1);
+        return text+unit;
+    }
     public static String ratio(double value){return String.format(Locale.CHINA,value>0&&value<1?"%.2f%%":"%.1f%%",value);}
 }

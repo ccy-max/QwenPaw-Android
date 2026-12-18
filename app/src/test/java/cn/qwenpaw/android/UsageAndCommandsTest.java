@@ -6,6 +6,18 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class UsageAndCommandsTest {
+    @Test public void tokenCountsUseCompactUnits(){
+        assertEquals("0",UsageSnapshot.count(0));
+        assertEquals("999",UsageSnapshot.count(999));
+        assertEquals("1K",UsageSnapshot.count(1000));
+        assertEquals("4.25K",UsageSnapshot.count(4248));
+        assertEquals("353.7K",UsageSnapshot.count(353684));
+        assertEquals("650K",UsageSnapshot.count(650000));
+        assertEquals("2.03M",UsageSnapshot.count(2026026));
+        assertEquals("9.6M",UsageSnapshot.count(9600000));
+        assertEquals("2.7E",UsageSnapshot.count(269577216));
+        assertEquals("3.48E",UsageSnapshot.count(348223964));
+    }
     @Test public void contextIsNotBilledInputAndUsesCurrentModelLimit(){
         UsageSnapshot s=UsageSnapshot.parse(Json.obj("usage",Json.obj("prompt_tokens",66674,"total_tokens",67501),"context_usage",Json.obj("estimated_tokens",807,"max_input_length",1000000)));
         assertEquals(807,s.tokens());assertEquals(.0807,s.percent(0),.00001);assertEquals(80.7,s.percent(1000),.00001);assertEquals(100,s.percent(100),0);
