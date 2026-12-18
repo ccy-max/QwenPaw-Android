@@ -41,10 +41,11 @@ public final class AppSettingsActivity extends AppCompatActivity {
         // with an 11sp muted caption underneath, and the same 58dp bar height.
         LinearLayout head=ui.row();head.setPadding(0,ui.dp(4),0,ui.dp(2));
         head.addView(ui.backButton("返回",v->finish()));
-        LinearLayout words=ui.column();words.setGravity(Gravity.CENTER_VERTICAL);words.setPadding(ui.dp(12),0,ui.dp(8),0);
-        words.addView(ui.heading("应用设置",20));
-        words.addView(ui.text("仅影响本机，与服务端无关",11,Ui.MUTED));
+        LinearLayout words=ui.column();words.setGravity(Gravity.CENTER);words.setPadding(0,0,0,0);
+        TextView headTitle=ui.heading("应用设置",20);headTitle.setGravity(Gravity.CENTER);words.addView(headTitle,new LinearLayout.LayoutParams(-1,-2));
+        TextView headSub=ui.text("仅影响本机，与服务端无关",11,Ui.MUTED);headSub.setGravity(Gravity.CENTER);words.addView(headSub,new LinearLayout.LayoutParams(-1,-2));
         head.addView(words,new LinearLayout.LayoutParams(0,ui.dp(52),1));
+        head.addView(new View(this),new LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)));
         root.addView(head,new LinearLayout.LayoutParams(-1,ui.dp(58)));
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
         // No scrollbar on the settings sheet: the hairline competed with the card borders.
@@ -134,7 +135,8 @@ public final class AppSettingsActivity extends AppCompatActivity {
     private LinearLayout card;
     private void section(String title,Runnable fill){
         TextView label=ui.heading(title,16);
-        label.setPadding(ui.dp(2),ui.dp(18),0,ui.dp(8));body.addView(label);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0,ui.dp(18),0,ui.dp(8));body.addView(label,new LinearLayout.LayoutParams(-1,-2));
         card=ui.column();card.setBackground(ui.shape(Ui.SURFACE,16,Ui.LINE));
         cardHasRows=false;
         body.addView(card);

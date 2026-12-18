@@ -108,10 +108,11 @@ public final class SettingsActivity extends AppCompatActivity {
         LinearLayout head=ui.row();head.setMinimumHeight(ui.dp(56));head.setPadding(0,ui.dp(2),0,ui.dp(2));
         View back=ui.backButton("返回对话",v->onBackPressed());
         head.addView(back);
-        LinearLayout titles=ui.column();titles.setGravity(Gravity.CENTER_VERTICAL);titles.setPadding(ui.dp(12),0,0,0);
-        titles.addView(ui.heading(new String[]{"运行配置","环境变量","Token 消耗分析"}[page],20));
-        titles.addView(ui.text(page==0?"当前智能体 · "+api.agent:page==1?"当前账户的运行环境":"当前账户 · 所有智能体",11,Ui.MUTED));
-        head.addView(titles,new LinearLayout.LayoutParams(0,ui.dp(44),1));root.addView(head);root.requestApplyInsets();
+        LinearLayout titles=ui.column();titles.setGravity(Gravity.CENTER);titles.setPadding(0,0,0,0);
+        TextView pageTitle=ui.heading(new String[]{"运行配置","环境变量","Token 消耗分析"}[page],20);pageTitle.setGravity(Gravity.CENTER);titles.addView(pageTitle,new LinearLayout.LayoutParams(-1,-2));
+        TextView pageSub=ui.text(page==0?"当前智能体 · "+api.agent:page==1?"当前账户的运行环境":"当前账户 · 所有智能体",11,Ui.MUTED);pageSub.setGravity(Gravity.CENTER);titles.addView(pageSub,new LinearLayout.LayoutParams(-1,-2));
+        head.addView(titles,new LinearLayout.LayoutParams(0,ui.dp(44),1));
+        head.addView(new View(this),new LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)));root.addView(head);root.requestApplyInsets();
         ui.gap(root,10);
         LinearLayout nav=ui.row();String[] pages={"运行配置","环境变量","Token 分析"};
         for(int i=0;i<pages.length;i++){
@@ -131,7 +132,7 @@ public final class SettingsActivity extends AppCompatActivity {
     }
     private void note(LinearLayout parent,String text,boolean warning){TextView v=ui.text(text,12,warning?Ui.DANGER:Ui.MUTED);v.setLineSpacing(ui.dp(4),1);v.setPadding(0,ui.dp(6),0,ui.dp(8));parent.addView(v);}
     private void section(LinearLayout parent,String title){
-        TextView v=ui.heading(title,13);v.setTextColor(Ui.MUTED);v.setPadding(ui.dp(4),ui.dp(14),ui.dp(4),ui.dp(6));parent.addView(v);
+        TextView v=ui.heading(title,13);v.setTextColor(Ui.MUTED);v.setGravity(Gravity.CENTER);v.setPadding(0,ui.dp(14),0,ui.dp(6));parent.addView(v,new LinearLayout.LayoutParams(-1,-2));
     }
     /** Segmented page switch: neutral fill when selected, never a large saturated block. */
     private MaterialButton segment(String label,boolean selected){
@@ -144,7 +145,7 @@ public final class SettingsActivity extends AppCompatActivity {
     private LinearLayout card(LinearLayout parent,String title){
         LinearLayout box=ui.column();ui.padding(box,16,14);box.setBackground(ui.shape(Ui.WHITE,18,Ui.LINE));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=ui.dp(10);parent.addView(box,lp);
-        if(!title.isEmpty()){box.addView(ui.heading(title,16));View line=new View(this);line.setBackgroundColor(Ui.LINE);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,ui.dp(1));lineParams.topMargin=ui.dp(10);lineParams.bottomMargin=ui.dp(4);box.addView(line,lineParams);}
+        if(!title.isEmpty()){TextView cardTitle=ui.heading(title,16);cardTitle.setGravity(Gravity.CENTER);box.addView(cardTitle,new LinearLayout.LayoutParams(-1,-2));View line=new View(this);line.setBackgroundColor(Ui.LINE);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,ui.dp(1));lineParams.topMargin=ui.dp(10);lineParams.bottomMargin=ui.dp(4);box.addView(line,lineParams);}
         return box;
     }
     private EditText edit(LinearLayout parent,String label,String value,boolean numeric){parent.addView(ui.text(label,13,Ui.INK));EditText e=new androidx.appcompat.widget.AppCompatEditText(this);e.setTextSize(15);e.setTextColor(Ui.INK);e.setSingleLine(true);e.setText(value);e.setHint(label);e.setContentDescription(label);e.setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(10));e.setMinHeight(ui.dp(48));e.setBackground(ui.shape(Ui.BG,10,Ui.LINE));if(numeric)e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=ui.dp(7);lp.bottomMargin=ui.dp(8);parent.addView(e,lp);return e;}

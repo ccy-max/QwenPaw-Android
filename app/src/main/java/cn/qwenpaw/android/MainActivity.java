@@ -1161,7 +1161,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 View dot=new View(MainActivity.this);dot.setBackground(design.shape(Ui.LINE,4,0));
                 LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.rightMargin=dp(8);first.addView(dot,dotParams);
                 TextView name=design.heading("",14);name.setMaxLines(1);name.setEllipsize(TextUtils.TruncateAt.END);first.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-                LinearLayout pinChip=column();pinChip.setBackground(design.shape(Ui.TINT,9,0));pinChip.setPadding(dp(3),dp(3),dp(3),dp(3));
+                LinearLayout pinChip=column();
                 pinChip.addView(design.icon("pin",Ui.ACCENT,14));
                 LinearLayout.LayoutParams pinParams=new LinearLayout.LayoutParams(dp(22),dp(22));pinParams.leftMargin=dp(6);first.addView(pinChip,pinParams);
                 words.addView(first);design.gap(words,4);
