@@ -5,3 +5,12 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Reflection in MainActivity widens DrawerLayout's left edge for the home-screen swipe.
+-keepclassmembers class androidx.drawerlayout.widget.DrawerLayout {
+    private androidx.customview.widget.ViewDragHelper mLeftDragger;
+    private static boolean sEdgeSizeUsingSystemGestureInsets;
+}
+-keepclassmembers class androidx.customview.widget.ViewDragHelper {
+    public void setEdgeSize(int);
+}

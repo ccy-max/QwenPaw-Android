@@ -440,7 +440,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             field.setAccessible(true);
             Object helper=field.get(drawer);
             java.lang.reflect.Method setEdge=helper.getClass().getMethod("setEdgeSize",int.class);
-            int edge=Math.max(dp(72),(int)(getResources().getDisplayMetrics().widthPixels*0.40f));
+            int edge=Math.max(dp(72),getResources().getDisplayMetrics().widthPixels);
             setEdge.invoke(helper,edge);
         }catch(Exception ignored){}
     }
