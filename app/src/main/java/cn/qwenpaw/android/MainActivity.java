@@ -765,8 +765,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             if(c.running){c.stop();return;}
             requestSend();
         });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());
-        ((MaterialButton)send).setCornerRadius(dp(24));((MaterialButton)send).setInsetTop(0);((MaterialButton)send).setInsetBottom(0);((MaterialButton)send).setPadding(0,0,0,0);((MaterialButton)send).setElevation(dp(2));
-        tools.addView(send);composer.addView(tools);
+        MaterialButton sendButton=(MaterialButton)send;
+        sendButton.setMinHeight(dp(40));sendButton.setMinimumHeight(dp(40));sendButton.setCornerRadius(dp(20));
+        sendButton.setInsetTop(0);sendButton.setInsetBottom(0);sendButton.setPadding(0,0,0,0);sendButton.setIconSize(dp(16));sendButton.setElevation(dp(2));
+        tools.addView(send,new LinearLayout.LayoutParams(dp(40),dp(40)));composer.addView(tools);
         // Landscape/tablet: the composer moves to a side column so the transcript gets the full
         // height. The side keeps approvals and attachments above a weight spacer, pinning the
         // composer to the bottom edge like a chat dock.
