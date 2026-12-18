@@ -440,7 +440,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             field.setAccessible(true);
             Object helper=field.get(drawer);
             java.lang.reflect.Method setEdge=helper.getClass().getMethod("setEdgeSize",int.class);
-            int edge=Math.max(dp(72),getResources().getDisplayMetrics().widthPixels);
+            int edge=Math.max(dp(80),(int)(getResources().getDisplayMetrics().widthPixels*0.30f));
             setEdge.invoke(helper,edge);
         }catch(Exception ignored){}
     }
@@ -899,7 +899,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         inboxBox.addView(inboxDot,dotParams);inboxDot.setVisibility(View.GONE);
         top.addView(inboxBox,new LinearLayout.LayoutParams(dp(44),dp(44)));
         LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(44),dp(44));plusParams.leftMargin=dp(6);
-        top.addView(design.topCircleButton("新建对话","plus",true,44,20,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
+        top.addView(design.topCircleButton("新建对话","plus",false,44,20,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);

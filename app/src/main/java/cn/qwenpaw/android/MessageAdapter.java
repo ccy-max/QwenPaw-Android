@@ -227,7 +227,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             // photo rows: the image is aligned to the right, leaving a blank white card behind it.
             h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));
             h.box.setBackground(null);
-            h.box.setPadding(activity.dp(user?48:4),activity.dp(4),activity.dp(user?0:4),activity.dp(8));
+            // Non-user rows line up with the process-step text at 2dp inside the page's 16dp gutter.
+        h.box.setPadding(activity.dp(user?48:2),activity.dp(4),activity.dp(user?0:2),activity.dp(8));
             // Same leak as the layout params: gravity and listeners belong to whichever row last
             // used this holder, so a file card could end up right-aligned or open a stale preview.
             h.box.setGravity(user?Gravity.END:Gravity.NO_GRAVITY);
@@ -323,7 +324,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         if(intermediate){
             // Intermediate prose speaks for itself; the old chat glyph + 「中间输出」label was
             // extra chrome above every block. Keep only the text and its reading padding.
-            h.box.setPadding(activity.dp(12),activity.dp(4),activity.dp(12),activity.dp(4));h.box.setBackground(null);
+            h.box.setPadding(activity.dp(2),activity.dp(4),activity.dp(2),activity.dp(4));h.box.setBackground(null);
         }else if(!user){
             LinearLayout author=ui.row();ImageView mark=ui.icon("paw",Ui.ACCENT,24);author.addView(mark);TextView name=ui.heading("QwenPaw",12);name.setPadding(activity.dp(8),0,0,0);author.addView(name);
             if(!r.outputPhase.isEmpty()){TextView phase=ui.text(r.outputPhase.equals("final")?"最终回复":"正在回复",11,Ui.ACCENT);phase.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(4));phase.setBackground(ui.shape(Ui.TINT,8,0));LinearLayout.LayoutParams badge=new LinearLayout.LayoutParams(-2,-2);badge.leftMargin=activity.dp(8);author.addView(phase,badge);}

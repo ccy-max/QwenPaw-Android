@@ -32,7 +32,7 @@ final class PullToRefreshLayout extends FrameLayout {
     private final ImageView arrow;
     private final SpinRing ring;
 
-    private float startY;
+    private float startX,startY;
     private float pull;
     private boolean dragging;
     private android.animation.ValueAnimator settle;
@@ -107,14 +107,19 @@ final class PullToRefreshLayout extends FrameLayout {
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                startX = event.getX();
                 startY = event.getY();
                 dragging = false;
                 cancelSettle();
                 return false;
             case MotionEvent.ACTION_MOVE:
                 if (refreshing || !atTop()) return false;
-                if (event.getY() - startY > slop) {
+                float dy = event.getY() - startY,dx = event.getX() - startX;
+                if (dy > slop && dy > Math.abs(dx) * 1.2f) {
                     dragging = true;
+                    // Once the pull is clearly vertical, stop DrawerLayout from stealing the rest
+                    // of this gesture for its left-edge swipe.
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
                 return false;
