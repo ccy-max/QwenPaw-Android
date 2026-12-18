@@ -66,9 +66,6 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     // detail updates are held until the transition settles.
     private boolean transitionRunning,deferFirstChatPaint,chatFirstPaintDone,pendingChatPaint;
     private boolean prefetchScheduled;
-    /** Home-screen swipe-right gesture that opens the sidebar drawer. */
-    private boolean sideSwipeTracking;
-    private float sideSwipeStartX,sideSwipeStartY;
     /** Account the sign-in form edits; empty adds a new one. connectFrom detects a sign-in completed while the form is shown. */
     private String loginTarget="";
     private int connectFrom;
@@ -205,28 +202,6 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if("chat".equals(screen)&&c.chat!=null&&chatId.equals(Json.str(c.chat,"id")))return;
         nextTransition=1;c.openById(chatId);showChat();
     }
-    @Override public boolean dispatchTouchEvent(MotionEvent ev){
-        int action=ev.getActionMasked();
-        if(action==MotionEvent.ACTION_DOWN){
-            sideSwipeTracking="home".equals(screen)&&!transitionRunning&&drawer!=null&&drawerPanel!=null
-                &&!drawer.isDrawerOpen(drawerPanel)&&!drawer.isDrawerVisible(drawerPanel)
-                &&ev.getX()<=getResources().getDisplayMetrics().widthPixels*0.40f;
-            sideSwipeStartX=ev.getX();sideSwipeStartY=ev.getY();
-        }else if(sideSwipeTracking&&action==MotionEvent.ACTION_MOVE){
-            float dx=ev.getX()-sideSwipeStartX,dy=Math.abs(ev.getY()-sideSwipeStartY);
-            if(dx>dp(48)&&dx>dy*1.35f){
-                sideSwipeTracking=false;
-                MotionEvent cancel=MotionEvent.obtain(ev);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
-                openDrawer();
-                return true;
-            }
-            if(dy>dp(24)&&dy>Math.abs(dx))sideSwipeTracking=false;
-        }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
-            sideSwipeTracking=false;
-        }
-        return super.dispatchTouchEvent(ev);
-    }
-
     @Override public void onBackPressed(){
         if(drawer!=null&&drawerPanel!=null&&drawer.isDrawerOpen(drawerPanel)){closeDrawer();return;}
         if(activePopup!=null&&activePopup.isShowing()){activePopup.dismiss();return;}
@@ -297,6 +272,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 }
             });
             setContentView(drawer);
+            configureHomeDrawerEdge();
             contentHost.setOnApplyWindowInsetsListener((v,insets)->{
                 v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;
             });contentHost.requestApplyInsets();
@@ -442,8 +418,34 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private AppPrefs appPrefs(){return ((PawApplication)getApplication()).appPrefs;}
 
-    private void openDrawer(){
+    /**
+     * Let DrawerLayout handle the whole gesture natively (follow-finger drag, scrim, velocity and
+     * snap) from the left 40% of the home screen instead of only opening after a threshold.
+     * DrawerLayout resets its dragger edge to the system default in onLayout on API 29+, so disable
+     * that override once and re-apply the wider edge after every layout.
+     */
+    private void configureHomeDrawerEdge(){
         if(drawer==null)return;
+        try{
+            java.lang.reflect.Field flag=DrawerLayout.class.getDeclaredField("sEdgeSizeUsingSystemGestureInsets");
+            flag.setAccessible(true);flag.setBoolean(null,false);
+        }catch(Exception ignored){}
+        drawer.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->applyDrawerEdgeSize());
+        applyDrawerEdgeSize();
+    }
+    private void applyDrawerEdgeSize(){
+        if(drawer==null)return;
+        try{
+            java.lang.reflect.Field field=DrawerLayout.class.getDeclaredField("mLeftDragger");
+            field.setAccessible(true);
+            Object helper=field.get(drawer);
+            java.lang.reflect.Method setEdge=helper.getClass().getMethod("setEdgeSize",int.class);
+            int edge=Math.max(dp(72),(int)(getResources().getDisplayMetrics().widthPixels*0.40f));
+            setEdge.invoke(helper,edge);
+        }catch(Exception ignored){}
+    }
+    private void openDrawer(){
+        if(drawer==null||drawerPanel==null)return;
         drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
         drawer.openDrawer(drawerPanel);
     }
