@@ -247,7 +247,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The outgoing page is the previous `root` reference, even though its view may have been
         // detached at the end of the last transition — cached pages (homePage/chatPage) are reused.
         // Only a real screen change (nextTransition set) should animate it.
-        View outgoing=(nextTransition!=0 && !cold && root!=null && root!=content)?root:null;
+        int transitionDir=nextTransition;
+        View outgoing=(transitionDir!=0 && !cold && root!=null && root!=content)?root:null;
         // Cached pages (homePage/chatPage) are reused across visits. A page that took part in an
         // earlier push was left translated/dimmed when its animation ended, and a plain reattach
         // (nextTransition==0, e.g. showHome() from the chat menu) does not run an animation to
@@ -277,14 +278,24 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         }else{
             contentHost.removeAllViews();
         }
-        // Keep the outgoing screen as a background layer during the push so both pages move —
+        // Keep the outgoing screen as a second layer during the push so both pages move —
         // otherwise only the new page animates and the switch reads as a plain slide.
         if(outgoing!=null){
-            // Background (old) first, incoming page on top so it slides over the old one.
             contentHost.removeView(outgoing);
-            contentHost.addView(outgoing,new FrameLayout.LayoutParams(-1,-1));
+            // Forward: incoming page sits on top and slides in over the old one.
+            // Back: the old chat page must stay on top and slide away, exposing the home page
+            // underneath. Putting the cached home page (dimmed 0.86) on top made the two pages
+            // blend into each other during the return transition.
+            if(transitionDir<0){
+                contentHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
+                contentHost.addView(outgoing,new FrameLayout.LayoutParams(-1,-1));
+            }else{
+                contentHost.addView(outgoing,new FrameLayout.LayoutParams(-1,-1));
+                contentHost.addView(root,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        }else{
+            contentHost.addView(root,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        contentHost.addView(root,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
         String sideSignature=c.accountLabel()+"|"+c.loggedIn+"|"+updater.version();
         if(drawerPanel==null||!sideSignature.equals(drawerSignature)){
             if(drawerPanel!=null)drawer.removeView(drawerPanel);
@@ -319,8 +330,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                     old.animate().translationX(-fullWidth*0.25f).alpha(0.86f)
                         .setDuration(420).setInterpolator(ease).start();
                 }else{
+                    // Pop: home is the opaque layer underneath; the chat page stays on top and
+                    // slides off to the right. Never fade the home layer over the chat.
                     root.setTranslationX(-fullWidth*0.25f);
-                    root.setAlpha(0.86f);
+                    root.setAlpha(1f);
                     old.setTranslationX(0f);old.setAlpha(1f);
                     old.animate().translationX(fullWidth).setDuration(420)
                         .setInterpolator(ease).start();
