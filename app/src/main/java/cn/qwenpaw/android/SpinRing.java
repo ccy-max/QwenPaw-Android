@@ -22,8 +22,8 @@ import android.view.View;
 final class SpinRing extends View {
     /** One full turn. Kept here so every ring shares one continuous timeline. */
     private static final long PERIOD_MS=900;
-    /** Fraction of the circle left open behind the sweep: the gap is what reads as "spinning". */
-    private static final float SWEEP_DEGREES=300f;
+    /** Visible arc length: matches the reference loader's quarter-circle stroke. */
+    private static final float SWEEP_DEGREES=90f;
 
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int color;
