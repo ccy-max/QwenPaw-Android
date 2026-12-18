@@ -988,8 +988,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout badgeTap=row();badgeTap.setPadding(dp(7),0,dp(7),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(24),dp(24)));
         badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));
-        optimizeButton=design.button("优化","spark",false,v->promptOptimize());
-        optimizeButton.setContentDescription("优化当前提示词");design.tone(optimizeButton,Color.TRANSPARENT,ACCENT);tools.addView(optimizeButton,new LinearLayout.LayoutParams(-2,dp(48)));
+        optimizeButton=design.iconButton("优化当前提示词","spark",v->promptOptimize());
+        // Icon-only action: accent when there is a draft to optimize, muted gray and disabled when empty.
+        optimizeButton.setText("");
+        optimizeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
+        optimizeButton.setIconTint(new android.content.res.ColorStateList(
+            new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+            new int[]{Ui.MUTED,ACCENT}));
+        optimizeButton.setRippleColor(android.content.res.ColorStateList.valueOf(0x18326450));
+        optimizeButton.setIconSize(dp(20));
+        tools.addView(optimizeButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
         // 输入框旁的“展开”把草稿带到全屏编辑器，长消息不必在四行里挤着写。
         tools.addView(design.iconButton("全屏输入","expand",v->fullscreenInput()));
@@ -1539,7 +1547,6 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));
         send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));
         if(optimizeButton!=null){
-            optimizeButton.setText(promptOptimizeBusy?"优化中…":"优化");
             optimizeButton.setEnabled(!promptOptimizeBusy && !c.running && !c.stopping() && !c.busy && c.uploads==0 && !c.draft.isBlank());
         }
     }
