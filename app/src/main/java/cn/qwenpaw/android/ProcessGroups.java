@@ -51,12 +51,7 @@ final class ProcessGroups {
                 String segmentId=key(turn,children.get(0).id);
                 boolean childrenDone=children.stream().allMatch(x->x.done||x.failed||x.interrupted);
                 boolean segmentDone=live?childrenDone&&hasLaterNarration(source,end,turn):true;
-                // While a turn is running only the still-active segment opens inline. Once the
-                // conversation is finished (history reopen), keep the step rows visible: collapsing
-                // every finished run left only the final reply in historical chats.
-                boolean open=live
-                    ?!segmentDone&&(expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true)
-                    :!running;
+                boolean open=live&&!segmentDone&&(expanded.containsKey(segmentId)?Boolean.TRUE.equals(expanded.get(segmentId)):true);
                 output.add(group(segmentId,turn,children,segmentDone,open));
                 if(open)output.addAll(children);
                 i=end;

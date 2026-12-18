@@ -19,7 +19,7 @@ public class ProcessGroupsTest {
 
     @Test public void completedTurnKeepsProseAndFoldsEachRunSeparately(){
         List<Transcript.Row> out=ProcessGroups.project(loopTurn(),false,new HashMap<>());
-        assertEquals(List.of("process:0:think1","think1","explain1","process:0:call1","call1","think2","explain2","process:0:call2","call2","process:0:think3","think3","answer","file"),ids(out));
+        assertEquals(List.of("process:0:think1","explain1","process:0:call1","explain2","process:0:call2","process:0:think3","answer","file"),ids(out));
         assertEquals(4,out.stream().filter(r->r.kind.equals("process")).count());
         assertTrue(out.stream().noneMatch(r->ProcessGroups.turnGroup(r.id)));
         assertEquals("已完成 1 个步骤",out.get(0).title);
@@ -40,11 +40,9 @@ public class ProcessGroupsTest {
         assertEquals(0,out.stream().filter(r->r.kind.equals("tool")||r.kind.equals("thinking")||r.kind.equals("processMore")).count());
     }
 
-    @Test public void finishedHistoryKeepsStepsOpenAndOnlyRunningSegmentsStartOpen(){
+    @Test public void completedTurnStartsCollapsedAndOnlyRunningSegmentsStartOpen(){
         List<Transcript.Row> done=ProcessGroups.project(loopTurn(),false,new HashMap<>());
-        assertTrue(done.stream().filter(r->r.kind.equals("process")).allMatch(r->"true".equals(r.params)));
-        assertTrue(ids(done).contains("think1"));
-        assertTrue(ids(done).contains("call1"));
+        assertTrue(done.stream().filter(r->r.kind.equals("process")).noneMatch(r->"true".equals(r.params)));
         List<Transcript.Row> live=ProcessGroups.project(liveLoopTurn(),true,new HashMap<>());
         assertEquals(1,live.stream().filter(r->r.kind.equals("process")&&r.params.equals("true")).count());
         assertEquals("正在执行中… · 1 个步骤",live.stream().filter(r->r.kind.equals("process")&&r.params.equals("true")).findFirst().orElseThrow().title);
@@ -71,7 +69,7 @@ public class ProcessGroupsTest {
         state.put("process:0",true);
         List<Transcript.Row> finished=ProcessGroups.project(loopTurn(),false,state);
         assertEquals(0,finished.stream().filter(r->r.kind.equals("processMore")).count());
-        assertTrue(ids(finished).contains("think1"));
+        assertFalse(ids(finished).contains("think1"));
         List<Transcript.Row> live=ProcessGroups.project(liveLoopTurn(),true,new HashMap<>());
         assertEquals(0,live.stream().filter(r->r.kind.equals("processMore")).count());
     }
@@ -103,26 +101,24 @@ public class ProcessGroupsTest {
         assertEquals("false",withNarration.get(0).params);
     }
 
-    @Test public void finishedTurnShowsItsStepsInline(){
+    @Test public void finishedTurnIgnoresLiveSegmentExpansionAndFoldsShut(){
         Map<String,Boolean> state=new HashMap<>();
-        state.put("process:0:thought",false);
+        state.put("process:0:thought",true);
         List<Transcript.Row> out=ProcessGroups.project(turn(),false,state);
         assertEquals(2,out.stream().filter(r->r.kind.equals("process")).count());
-        assertTrue(out.stream().filter(r->r.kind.equals("process")).allMatch(r->"true".equals(r.params)));
-        assertTrue(ids(out).contains("thought"));
-        assertTrue(ids(out).contains("tool1"));
+        assertTrue(out.stream().filter(r->r.kind.equals("process")).noneMatch(r->"true".equals(r.params)));
     }
 
-    @Test public void finishedTurnHasPerRunHeadersWithChildren(){
+    @Test public void finishedTurnHasOnlyPerRunCapsules(){
         Map<String,Boolean> state=new HashMap<>();
         state.put("process:0",true);
         List<Transcript.Row> out=ProcessGroups.project(turn(),false,state);
         assertEquals(2,out.stream().filter(r->r.kind.equals("process")).count());
         assertTrue(out.stream().noneMatch(r->ProcessGroups.turnGroup(r.id)));
-        assertTrue(ids(out).contains("tool1"));
+        assertFalse(ids(out).contains("tool1"));
         assertTrue(ids(out).contains("process:0:thought"));
         assertTrue(ids(out).contains("process:0:thought2"));
-        assertTrue(out.stream().filter(r->r.kind.equals("process")).allMatch(r->"true".equals(r.params)));
+        assertTrue(out.stream().filter(r->r.kind.equals("process")).noneMatch(r->"true".equals(r.params)));
     }
 
     @Test public void filesTrailTheFinalReply(){
@@ -159,7 +155,7 @@ public class ProcessGroupsTest {
         Transcript.Row capsule=out.get(0);
         assertEquals("已完成 2 个步骤",capsule.title);
         assertFalse(capsule.failed);
-        assertTrue(out.stream().anyMatch(r->r.id.equals("tool1"))); // history shows steps inline
+        assertFalse(out.stream().anyMatch(r->r.id.equals("tool1"))); // sheet data, not inline
         assertTrue(ProcessGroups.segment(source,"process:0").stream().anyMatch(r->r.id.equals("tool1")&&r.failed));
     }
 
@@ -198,22 +194,21 @@ public class ProcessGroupsTest {
         assertEquals(List.of(0,0,0,1,1),t.rows().stream().map(x->x.turn).toList());
     }
 
-    @Test public void longFinishedTurnExpandsStepsForHistory(){
+    @Test public void longFinishedTurnKeepsOnlyStepChips(){
         List<Transcript.Row> source=new ArrayList<>();
         for(int i=0;i<290;i++){
             source.add(row("step"+i,i%2==0?"tool":"thinking",0));
             if(i==100)source.add(row("narrative","text",0));
         }
         source.add(row("final","text",0));
-        List<Transcript.Row> out=ProcessGroups.project(source,false,new HashMap<>());
-        assertEquals(294,out.size());
-        assertTrue(ids(out).contains("narrative"));
-        assertTrue(ids(out).contains("step0"));
-        assertTrue(ids(out).contains("step289"));
-        assertEquals(2,out.stream().filter(r->r.kind.equals("process")).count());
-        assertTrue(out.stream().noneMatch(r->ProcessGroups.turnGroup(r.id)));
-        assertTrue(out.stream().filter(r->r.kind.equals("process")).allMatch(r->"true".equals(r.params)));
-        assertEquals(0,out.stream().filter(r->r.kind.equals("processMore")).count());
+        List<Transcript.Row> collapsed=ProcessGroups.project(source,false,new HashMap<>());
+        assertEquals(4,collapsed.size());
+        assertEquals("narrative",collapsed.get(1).id);
+        assertTrue(collapsed.stream().noneMatch(r->r.id.equals("step0")));
+        assertEquals(2,collapsed.stream().filter(r->r.kind.equals("process")).count());
+        assertTrue(collapsed.stream().noneMatch(r->ProcessGroups.turnGroup(r.id)));
+        assertTrue(collapsed.stream().filter(r->r.kind.equals("process")).allMatch(r->"false".equals(r.params)));
+        assertEquals(0,collapsed.stream().filter(r->r.kind.equals("processMore")).count());
         assertEquals(290,ProcessGroups.segment(source,"process:0").size());
     }
 
