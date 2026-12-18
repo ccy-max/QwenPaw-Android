@@ -764,10 +764,20 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         send=design.iconButton("发送","arrow",v->{
             if(c.running){c.stop();return;}
             requestSend();
-        });design.tone((MaterialButton)send,ACCENT,Ui.onAccent());
+        });
         MaterialButton sendButton=(MaterialButton)send;
+        // Composer palette: a soft CHIP_BG disc with a readable muted arrow when idle, flipping to
+        // the filled accent disc only when there is something to send (or a run to stop).
+        sendButton.setBackgroundTintList(new android.content.res.ColorStateList(
+            new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+            new int[]{Ui.CHIP_BG,ACCENT}));
+        android.content.res.ColorStateList sendFg=new android.content.res.ColorStateList(
+            new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+            new int[]{Ui.MUTED,Ui.onAccent()});
+        sendButton.setIconTint(sendFg);sendButton.setTextColor(sendFg);
+        sendButton.setRippleColor(android.content.res.ColorStateList.valueOf(0x18326450));
         sendButton.setMinHeight(dp(40));sendButton.setMinimumHeight(dp(40));sendButton.setCornerRadius(dp(20));
-        sendButton.setInsetTop(0);sendButton.setInsetBottom(0);sendButton.setPadding(0,0,0,0);sendButton.setIconSize(dp(16));sendButton.setElevation(dp(2));
+        sendButton.setInsetTop(0);sendButton.setInsetBottom(0);sendButton.setPadding(0,0,0,0);sendButton.setIconSize(dp(16));sendButton.setElevation(dp(1));
         tools.addView(send,new LinearLayout.LayoutParams(dp(40),dp(40)));composer.addView(tools);
         // Landscape/tablet: the composer moves to a side column so the transcript gets the full
         // height. The side keeps approvals and attachments above a weight spacer, pinning the
