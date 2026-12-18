@@ -666,6 +666,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // collapsed every step the user had opened, which read as the button "closing things".
         follow=design.iconButton("回到最新","down",v->{userScrolling=false;list.stopScroll();c.autoFollow=true;followChanged();scrollBottom();});
         design.tone((MaterialButton)follow,Ui.SURFACE,MUTED);
+        ((MaterialButton)follow).setCornerRadius(dp(22));((MaterialButton)follow).setInsetTop(0);((MaterialButton)follow).setInsetBottom(0);((MaterialButton)follow).setPadding(0,0,0,0);
+        ((MaterialButton)follow).setIconSize(dp(20));
         ((MaterialButton)follow).setStrokeWidth(dp(1));((MaterialButton)follow).setStrokeColor(android.content.res.ColorStateList.valueOf(Ui.LINE));follow.setElevation(dp(3));
         // Floating over the transcript, centered just above the composer like the reference app.
         // 44dp is what the circle should look like; 48dp is what a finger needs. The wrapper takes
@@ -850,47 +852,46 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout page=column();setRoot(page);
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
         LinearLayout top=row();top.setClipChildren(false);top.setClipToPadding(false);top.setPadding(0,dp(4),0,dp(4));
-        top.addView(design.topCircleButton("打开侧边栏","menu",v->openDrawer()));
+        top.addView(design.topCircleButton("打开侧边栏","menu",false,44,20,v->openDrawer()));
         // The account name used to sit here; the agent picker is the thing worth one tap, so it
         // takes that slot and the account moves fully into the drawer.
         homeWorkspacePill=design.agentSwitcher(agentName(),v->agents(v));
         // Reserve room for menu/inbox/plus first; a long agent name must never push the composer
         // button off screen (it used to).
-        int fixed=dp(172);
+        int fixed=dp(180);
         homeWorkspacePill.setMaxWidth(Math.max(dp(88),getResources().getDisplayMetrics().widthPixels-fixed));
         homeWorkspacePill.setContentDescription("切换智能体");
         LinearLayout.LayoutParams agentParams=new LinearLayout.LayoutParams(-2,dp(44));agentParams.leftMargin=dp(4);
         top.addView(homeWorkspacePill,agentParams);
         top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         FrameLayout inboxBox=new FrameLayout(this);
-        inboxBox.addView(design.topCircleButton("收件箱","inbox",v->openInbox()));
+        inboxBox.addView(design.topCircleButton("收件箱","inbox",false,44,20,v->openInbox()),new FrameLayout.LayoutParams(dp(44),dp(44)));
         inboxDot=new View(this);inboxDot.setBackground(design.shape(Ui.DANGER,99,0));
         FrameLayout.LayoutParams dotParams=new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.TOP|Gravity.END);
-        dotParams.topMargin=dp(7);dotParams.rightMargin=dp(7);
+        dotParams.topMargin=dp(8);dotParams.rightMargin=dp(8);
         inboxBox.addView(inboxDot,dotParams);inboxDot.setVisibility(View.GONE);
-        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(40),dp(40)));
-        LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(40),dp(40));plusParams.leftMargin=dp(6);
-        top.addView(design.topCircleButton("新建对话","plus",true,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
+        top.addView(inboxBox,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout.LayoutParams plusParams=new LinearLayout.LayoutParams(dp(44),dp(44));plusParams.leftMargin=dp(6);
+        top.addView(design.topCircleButton("新建对话","plus",true,44,20,v->confirmNewChat()),plusParams);page.addView(top,new LinearLayout.LayoutParams(-1,dp(64)));
         HorizontalScrollView pills=new FadeScrollView(this,Ui.BG,dp(30));pills.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout selectors=row();pills.addView(selectors);
         homeAllPill=design.pill("全部",null,!c.archived,v->setHomeArchived(false));selectors.addView(homeAllPill);
-        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(36));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
+        homeArchivedPill=design.pill("已归档",null,c.archived,v->setHomeArchived(true));LinearLayout.LayoutParams archivedParams=new LinearLayout.LayoutParams(-2,dp(32));archivedParams.leftMargin=dp(8);selectors.addView(homeArchivedPill,archivedParams);
         // Search moved out of its own toggle button and into the empty space right of the tabs;
         // the button it used to live in now opens the inbox.
-        homeSearch=field("","");homeSearch.setTextSize(13);homeSearch.setSingleLine(true);
-        // The row is a set of pills (46–48dp, fully rounded); a 14dp field radius read as a
-        // different component. Match the pill curvature at this height.
-        homeSearch.setBackground(design.shape(Ui.SURFACE,18,Ui.LINE));
+        homeSearch=field("","");homeSearch.setTextSize(12);homeSearch.setSingleLine(true);
+        // Compact filters: 32dp pills and search share the same 16dp radius.
+        homeSearch.setBackground(design.shape(Ui.SURFACE,16,Ui.LINE));
         // 52dp of vertical padding inside a 40dp row clipped the text; centre it instead.
         homeSearch.setPadding(dp(14),0,dp(14),0);homeSearch.setGravity(Gravity.CENTER_VERTICAL);
         homeSearch.setMinHeight(0);homeSearch.setMinimumHeight(0);
         homeSearch.setCompoundDrawablePadding(dp(8));
         Ui.Glyph searchIcon=new Ui.Glyph("search",Ui.MUTED);
-        searchIcon.setBounds(0,0,dp(16),dp(16));
+        searchIcon.setBounds(0,0,dp(14),dp(14));
         homeSearch.setCompoundDrawables(searchIcon,null,null,null);
         // Hint is a sibling label because EditText draws the caret on top of its own hint, which
         // made the first character look shaved off the moment the field got focus.
-        TextView searchHint=text("搜索会话",13,MUTED);
+        TextView searchHint=text("搜索会话",12,MUTED);
         searchHint.setGravity(Gravity.CENTER_VERTICAL);
         searchHint.setPadding(Math.max(homeSearch.getCompoundPaddingLeft(),dp(38)),0,dp(14),0);
         searchHint.setClickable(false);searchHint.setFocusable(false);
@@ -903,10 +904,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         searchBox.addView(homeSearch,new FrameLayout.LayoutParams(-1,-1));
         searchBox.addView(searchHint,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout tabs=row();tabs.setGravity(Gravity.CENTER_VERTICAL);
-        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(40)));
-        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(36),1);searchParams.leftMargin=dp(8);
+        tabs.addView(pills,new LinearLayout.LayoutParams(-2,dp(36)));
+        LinearLayout.LayoutParams searchParams=new LinearLayout.LayoutParams(0,dp(32),1);searchParams.leftMargin=dp(8);
         tabs.addView(searchBox,searchParams);
-        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(40));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
+        LinearLayout.LayoutParams pillsParams=new LinearLayout.LayoutParams(-1,dp(36));pillsParams.topMargin=dp(2);page.addView(tabs,pillsParams);
         addStatusBanner(page);
         FrameLayout center=new FrameLayout(this);
         homeList=new ListView(this);homeList.setDivider(null);homeList.setDividerHeight(0);homeList.setVerticalScrollBarEnabled(false);homeList.setPadding(0,dp(2),0,dp(20));homeList.setClipToPadding(false);homeList.setSelector(design.ripple(Ui.SOFT,12));

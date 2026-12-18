@@ -252,19 +252,22 @@ final class Ui {
         return topCircleButton(label,icon,false,click);
     }
     View topCircleButton(String label,String icon,boolean accent,View.OnClickListener click){
+        return topCircleButton(label,icon,accent,40,18,click);
+    }
+    View topCircleButton(String label,String icon,boolean accent,int size,int iconSize,View.OnClickListener click){
         FrameLayout box=new FrameLayout(context);
         int fill=accent?ACCENT:SURFACE,glyph=accent?onAccent():ACCENT;
-        box.setBackground(shape(fill,20,0));
-        box.setForeground(new RippleDrawable(ColorStateList.valueOf(0x15216653),null,shape(fill,20,0)));
+        box.setBackground(shape(fill,size/2,0));
+        box.setForeground(new RippleDrawable(ColorStateList.valueOf(0x15216653),null,shape(fill,size/2,0)));
         box.setElevation(dp(3));box.setStateListAnimator(null);
         if(android.os.Build.VERSION.SDK_INT>=28){
             box.setOutlineAmbientShadowColor(0x26000000);box.setOutlineSpotShadowColor(0x26000000);
         }
         box.setClickable(true);box.setFocusable(true);
         box.setContentDescription(label);box.setOnClickListener(click);
-        ImageView image=icon(icon,glyph,18);
-        box.addView(image,new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));
-        box.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
+        ImageView image=icon(icon,glyph,iconSize);
+        box.addView(image,new FrameLayout.LayoutParams(dp(iconSize),dp(iconSize),Gravity.CENTER));
+        box.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size)));
         return box;
     }
     /** The one back button every secondary screen uses, matching the conversation header. */
@@ -283,11 +286,11 @@ final class Ui {
         // MaterialButton insets its background by 4dp for elevation, so a 46dp pill painted only
         // 38dp tall and looked shorter than the adjacent search field. Let the shape fill the view.
         b.setInsetTop(0);b.setInsetBottom(0);
-        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(18));b.setPadding(dp(12),0,dp(12),0);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setCornerRadius(dp(16));b.setPadding(dp(11),0,dp(11),0);
         b.setIconSize(dp(14));b.setIconPadding(dp(5));
         if(selected){tone(b,TINT,ACCENT);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(ACCENT));}
         else{tone(b,SURFACE,INK);b.setStrokeWidth(dp(1));b.setStrokeColor(ColorStateList.valueOf(LINE));}
-        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(36)));return b;
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2,dp(32)));return b;
     }
     /**
      * Borderless agent switcher in the home header: plain label with a chevron on the trailing
@@ -495,7 +498,7 @@ final class Ui {
             case "gear"->"M12,8a4,4 0,1 0,0.01,0 M19.4,15a1.6,1.6 0,0 0,0.3 1.8l0.1,0.1l-2.2,2.2l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,-0.3l-0.1,0.1a1.6,1.6 0,0 0,-1 1.5V21h-3.1v-0.2a1.6,1.6 0,0 0,-1,-1.5l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,0.3l-0.1,0.1L4.2,17l0.1,-0.1a1.6,1.6 0,0 0,0.3,-1.8l-0.1,-0.1a1.6,1.6 0,0 0,-1.5,-1H3v-3.1h0.2a1.6,1.6 0,0 0,1.5,-1l0.1,-0.1a1.6,1.6 0,0 0,-0.3,-1.8L4.2,7l2.2,-2.2l0.1,0.1a1.6,1.6 0,0 0,1.8,0.3l0.1,-0.1a1.6,1.6 0,0 0,1,-1.5V3h3.1v0.2a1.6,1.6 0,0 0,1,1.5l0.1,0.1a1.6,1.6 0,0 0,1.8,-0.3L19.8,7l-0.1,0.1a1.6,1.6 0,0 0,-0.3,1.8l0.1,0.1a1.6,1.6 0,0 0,1.5,1H21v3.1h-0.2a1.6,1.6 0,0 0,-1.4,1Z";
             default->"M12,3L21,12L12,21L3,12Z";
         };}
-        {paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.05f);}
+        {paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.45f);}
         @Override public void draw(Canvas canvas){canvas.save();Rect b=getBounds();canvas.translate(b.left,b.top);canvas.scale(b.width()/24f,b.height()/24f);paint.setColor(color);canvas.drawPath(path,paint);canvas.restore();}
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
         @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);}
