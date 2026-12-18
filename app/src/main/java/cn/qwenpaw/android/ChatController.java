@@ -581,7 +581,7 @@ public final class ChatController {
             statusError=false;status="已连接";emit();
             // Detail first; catalog is useful chrome but must not compete with the transcript paint.
             refreshCatalog();refreshLoop();pollApprovals();
-            if(active)reconnect();
+            if(active)reconnect();else preloadEarlier(chatId,req,4);
         },e->{
             busy=false;detailLoading=false;
             // With cache on screen an offline blip should not blank the conversation.
@@ -598,6 +598,17 @@ public final class ChatController {
     public void retryEarlier(){historyEarlierFailed=false;statusError=false;if(!running)status="已连接";emit();}
     /** Whether the server has an older page beyond the rows currently in memory. */
     public boolean hasEarlier(){return chat!=null&&historyHasMore&&!historyNextBefore.isEmpty()&&!historyLoadingEarlier;}
+    /**
+     * A history page only holds a few turns / blocks. Opening a long conversation used to show
+     * just the tail of its last turn (often a single final reply), with earlier pages hidden
+     * behind a scroll-up load. Pull four bounded older pages in the background so recent
+     * intermediate outputs are already present; further pages still load on scroll.
+     */
+    private void preloadEarlier(String chatId,long req,int remaining){
+        if(remaining<=0||req!=detailGen||running||chatId==null||!chatId.equals(openChatId)
+                ||historyLoadingEarlier||!historyHasMore||historyNextBefore.isEmpty())return;
+        loadEarlier(()->preloadEarlier(chatId,req,remaining-1));
+    }
     /**
      * Loads one older page from /chats/{id}/messages. The server's limit counts turns, not
      * messages, so three turns keeps one swipe from dumping dozens of step chips at once. The

@@ -21,6 +21,11 @@ public class MessageWindowTest {
         assertEquals(20,MessageAdapter.resolveStart(rows("r",100),0,"",true,false));
     }
 
+    @Test public void followingTheTailKeepsTheNewestWindowAfterOlderPagesPrepend() {
+        // Preloading older pages must actually expose their rows instead of pinning the old first row.
+        assertEquals(120,MessageAdapter.resolveStart(rows("r",200),150,"r150",true,false));
+    }
+
     @Test public void keepsTheFirstVisibleRowWhenHistoryArrivesAbove() {
         List<Transcript.Row> all=rows("r",200);
         assertEquals(150,MessageAdapter.resolveStart(all,150,"r150",false,false));

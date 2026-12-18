@@ -96,13 +96,8 @@ public final class Transcript {
         if(!messages.isEmpty()&&older.length()>0){
             JSONObject first=messages.values().iterator().next();
             JSONObject last=Json.object(older.opt(older.length()-1));
-            String firstId=id(first,""),lastId=id(last,"");
-            boolean same=!firstId.isEmpty()&&firstId.equals(lastId);
-            if(!same){
-                String ts=ChatStore.timestampRaw(first),role=Json.str(first,"role");
-                same=!ts.isEmpty()&&ts.equals(ChatStore.timestampRaw(last))&&role.equals(Json.str(last,"role"));
-            }
-            if(same)merged.remove(lastId.isEmpty()?id(last,"older-"+(older.length()-1)):lastId);
+            String lastId=id(last,"");
+            if(sameHistoryMessage(first,last))merged.remove(lastId.isEmpty()?id(last,"older-"+(older.length()-1)):lastId);
         }
         for(Map.Entry<String,JSONObject> entry:messages.entrySet())if(!merged.containsKey(entry.getKey()))merged.put(entry.getKey(),entry.getValue());
         messages.clear();messages.putAll(merged);
@@ -144,6 +139,26 @@ public final class Transcript {
     private static String stableKey(JSONObject message){
         String timestamp=ChatStore.timestampRaw(message);
         return timestamp.isEmpty()?"":timestamp+"\u0000"+Json.str(message,"role");
+    }
+    /**
+     * Whether two history messages at a page boundary are the same record. The old check treated
+     * any equal timestamp+role as a duplicate, but every assistant message in one turn shares the
+     * turn timestamp, so prepending dropped a legitimate step at each boundary. Prefer the stable
+     * transcript position/original id and fall back to identical content, not just the timestamp.
+     */
+    private boolean sameHistoryMessage(JSONObject a,JSONObject b){
+        String aid=id(a,""),bid=id(b,"");
+        if(!aid.isEmpty()&&aid.equals(bid))return true;
+        JSONObject am=Json.object(a.opt("metadata")),bm=Json.object(b.opt("metadata"));
+        String ao=Json.str(am,"original_id"),bo=Json.str(bm,"original_id");
+        if(!ao.isEmpty()&&ao.equals(bo))return true;
+        JSONObject ap=Json.object(am.opt("qwenpaw_transcript_position")),bp=Json.object(bm.opt("qwenpaw_transcript_position"));
+        String at=Json.str(ap,"turn_id"),bt=Json.str(bp,"turn_id");
+        if(!at.isEmpty()&&at.equals(bt)&&Json.str(ap,"ordinal").equals(Json.str(bp,"ordinal")))return true;
+        String timestamp=ChatStore.timestampRaw(a);
+        if(timestamp.isEmpty()||!timestamp.equals(ChatStore.timestampRaw(b))||!Json.str(a,"role").equals(Json.str(b,"role")))return false;
+        Object ac=a.opt("content"),bc=b.opt("content");
+        return ac!=null&&bc!=null&&ac.toString().equals(bc.toString());
     }
     /**
      * The console hides the retrieval headline appended by the runtime, and horizontal rules
@@ -367,7 +382,10 @@ public final class Transcript {
                     r.interrupted=state.equals("interrupted") || resultStatus.equals("canceled") || resultStatus.equals("cancelled");
                     r.failed=state.equals("error") || state.equals("denied") || resultStatus.equals("failed") || resultStatus.equals("rejected");
                     r.done=r.interrupted || r.failed || (!Arrays.asList("created","in_progress","running").contains(resultStatus) && !Arrays.asList("pending","running","queued").contains(state));
-                    extractFiles(output,key,result,0);
+                    // view_image / view_video / view_audio render their media through the
+                    // collapsible tool row. Extracting the same embedded picture again produced a
+                    // second, always-visible image card underneath the expanded row.
+                    if(!inlineMediaTool(r.title))extractFiles(output,key,result,0);
                     continue;
                 }
                 if(Arrays.asList("file","image","video","audio","data").contains(type)) { extractFiles(b,key,result,0,role); continue; }
@@ -462,6 +480,9 @@ public final class Transcript {
             if(!texts.isEmpty())return String.join("\n",texts);
         }
         return Json.text(value);
+    }
+    private static boolean inlineMediaTool(String name){
+        return "view_image".equals(name)||"view_video".equals(name)||"view_audio".equals(name);
     }
     private void extractFiles(Object raw,String key,List<Row> out,int depth) {
         extractFiles(raw,key,out,depth,"assistant");

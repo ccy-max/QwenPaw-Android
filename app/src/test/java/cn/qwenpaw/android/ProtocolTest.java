@@ -57,6 +57,21 @@ public class ProtocolTest {
             Json.obj("id","output","type","plugin_call_output","role","assistant","content",Json.arr(Json.obj("type","data","data",Json.obj("call_id","shared","output","[{\"type\":\"data\",\"source\":{\"type\":\"url\",\"url\":\"file:///tmp/a.txt\"},\"name\":\"a.txt\"}]"))))
         ));assertEquals(2,t.rows().size());assertEquals("plugin",t.rows().get(0).kind);assertTrue(t.rows().get(0).done);assertEquals("file",t.rows().get(1).kind);assertEquals("a.txt",t.rows().get(1).title);
     }
+    @Test public void viewImageOutputDoesNotCreateADuplicateFileRow(){
+        Transcript t=new Transcript();t.history(Json.arr(
+            Json.obj("id","u","role","user","content","看这张图"),
+            Json.obj("id","call","type","plugin_call","role","assistant","status","completed","content",Json.arr(
+                Json.obj("type","data","data",Json.obj("call_id","c1","name","view_image","arguments","{\"image_path\":\"/tmp/shot.png\"}")))),
+            Json.obj("id","out","type","plugin_call_output","role","tool","status","completed","content",Json.arr(
+                Json.obj("type","data","data",Json.obj("call_id","c1","name","view_image",
+                    "output","[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"AAAA\"}}]"))))
+        ));
+        List<Transcript.Row> rows=t.rows();
+        assertEquals(2,rows.size());
+        assertEquals("plugin",rows.get(1).kind);
+        assertEquals("view_image",rows.get(1).title);
+        assertTrue("the inline tool preview owns the image",rows.stream().noneMatch(r->r.kind.equals("file")));
+    }
     @Test public void pluginAndComponentCallsKeepTheirKinds(){
         Transcript t=new Transcript();t.history(Json.arr(
             Json.obj("id","q","role","user","content","go"),
@@ -79,6 +94,16 @@ public class ProtocolTest {
         assertEquals("first",rows.get(0).text);
         assertEquals(2,rows.stream().filter(r->r.role.equals("user")).count());
         assertEquals("second",rows.stream().filter(r->r.role.equals("user")).skip(1).findFirst().orElseThrow().text);
+    }
+    @Test public void prependKeepsDistinctAssistantMessagesSharingTheTurnTimestamp(){
+        String ts="2026-12-18T00:00:00+00:00";
+        Transcript t=new Transcript();
+        t.history(Json.arr(Json.obj("id","a2","role","assistant","metadata",Json.obj("timestamp",ts),"content","second")));
+        t.prepend(Json.arr(Json.obj("id","a1","role","assistant","metadata",Json.obj("timestamp",ts),"content","first")));
+        List<Transcript.Row> rows=t.rows();
+        assertEquals(2,rows.size());
+        assertEquals("first",rows.get(0).text);
+        assertEquals("second",rows.get(1).text);
     }
     @Test public void latestPageMergesWithoutLosingOlderRows(){
         Transcript t=new Transcript();

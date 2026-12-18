@@ -159,6 +159,9 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
      * then keep the window bounded and never smaller than the initial page.
      */
     static int resolveStart(List<Transcript.Row> all,int start,String firstId,boolean autoFollow,boolean keepStart){
+        // While following the live tail, keep the window at the newest page. Anchoring the old
+        // first row after older history pages are prepended hid those newly loaded pages.
+        if(autoFollow&&!keepStart)return Math.max(0,all.size()-INITIAL_PAGE);
         boolean anchored=false;
         if(firstId!=null&&!firstId.isEmpty()){
             int at=rowIndex(all,firstId);
@@ -220,6 +223,10 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // Attachment rows are drawn before the user-bubble branch: that branch returns early and
         // no bubble can wrap them, which is why an uploaded picture showed up as a literal "image".
         if(r.kind.equals("file")){
+            // Recycled holders leak the previous row's white file-card background and margins into
+            // photo rows: the image is aligned to the right, leaving a blank white card behind it.
+            h.box.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));
+            h.box.setBackground(null);
             h.box.setPadding(activity.dp(user?48:4),activity.dp(4),activity.dp(user?0:4),activity.dp(8));
             // Same leak as the layout params: gravity and listeners belong to whichever row last
             // used this holder, so a file card could end up right-aligned or open a stale preview.

@@ -495,7 +495,7 @@ final class Ui {
             case "gear"->"M12,8a4,4 0,1 0,0.01,0 M19.4,15a1.6,1.6 0,0 0,0.3 1.8l0.1,0.1l-2.2,2.2l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,-0.3l-0.1,0.1a1.6,1.6 0,0 0,-1 1.5V21h-3.1v-0.2a1.6,1.6 0,0 0,-1,-1.5l-0.1,-0.1a1.6,1.6 0,0 0,-1.8,0.3l-0.1,0.1L4.2,17l0.1,-0.1a1.6,1.6 0,0 0,0.3,-1.8l-0.1,-0.1a1.6,1.6 0,0 0,-1.5,-1H3v-3.1h0.2a1.6,1.6 0,0 0,1.5,-1l0.1,-0.1a1.6,1.6 0,0 0,-0.3,-1.8L4.2,7l2.2,-2.2l0.1,0.1a1.6,1.6 0,0 0,1.8,0.3l0.1,-0.1a1.6,1.6 0,0 0,1,-1.5V3h3.1v0.2a1.6,1.6 0,0 0,1,1.5l0.1,0.1a1.6,1.6 0,0 0,1.8,-0.3L19.8,7l-0.1,0.1a1.6,1.6 0,0 0,-0.3,1.8l0.1,0.1a1.6,1.6 0,0 0,1.5,1H21v3.1h-0.2a1.6,1.6 0,0 0,-1.4,1Z";
             default->"M12,3L21,12L12,21L3,12Z";
         };}
-        {paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.65f);}
+        {paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.05f);}
         @Override public void draw(Canvas canvas){canvas.save();Rect b=getBounds();canvas.translate(b.left,b.top);canvas.scale(b.width()/24f,b.height()/24f);paint.setColor(color);canvas.drawPath(path,paint);canvas.restore();}
         @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
         @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);}
