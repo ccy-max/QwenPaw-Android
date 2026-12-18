@@ -43,7 +43,7 @@ public final class AppSettingsActivity extends AppCompatActivity {
         head.addView(ui.backButton("返回",v->finish()));
         LinearLayout words=ui.column();words.setGravity(Gravity.CENTER);words.setPadding(0,0,0,0);
         TextView headTitle=ui.heading("应用设置",20);headTitle.setGravity(Gravity.CENTER);words.addView(headTitle,new LinearLayout.LayoutParams(-1,-2));
-        TextView headSub=ui.text("仅影响本机，与服务端无关",11,Ui.MUTED);headSub.setGravity(Gravity.CENTER);words.addView(headSub,new LinearLayout.LayoutParams(-1,-2));
+        TextView headSub=ui.text("本机偏好与插件配置",11,Ui.MUTED);headSub.setGravity(Gravity.CENTER);words.addView(headSub,new LinearLayout.LayoutParams(-1,-2));
         head.addView(words,new LinearLayout.LayoutParams(0,ui.dp(52),1));
         head.addView(new View(this),new LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)));
         root.addView(head,new LinearLayout.LayoutParams(-1,ui.dp(58)));
@@ -122,6 +122,12 @@ public final class AppSettingsActivity extends AppCompatActivity {
                     intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(intent);finish();
                 }).show());
+        });
+        section("插件",()->{
+            action("提示词优化","提示词增强 · 默认模板、模板/变量管理与优化设置",false,
+                v->startActivity(new Intent(this,PromptOptimizerSettingsActivity.class)));
+            action("插件管理","安装、启用、禁用服务器插件",false,
+                v->startActivity(new Intent(this,PluginsActivity.class)));
         });
         section("关于",()->{
             String version="";try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}

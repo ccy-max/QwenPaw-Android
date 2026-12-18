@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 public final class ApiClient {
     public static final MediaType JSON=MediaType.get("application/json; charset=utf-8");
     public final String base, token, agent;
+    private final String sessionId;
     private static final OkHttpClient HTTP=new OkHttpClient.Builder().connectTimeout(20,TimeUnit.SECONDS)
         .readTimeout(90,TimeUnit.SECONDS).writeTimeout(90,TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false)
@@ -19,7 +20,10 @@ public final class ApiClient {
     // QwenPaw SSE has no keepalive and tools/approvals can be silent for minutes; ChatController's
     // watchdog checks /chats/{id}/status instead of letting a socket timeout kill a healthy run.
     private static final OkHttpClient STREAM=HTTP.newBuilder().readTimeout(0,TimeUnit.SECONDS).build();
-    public ApiClient(String base,String token,String agent) { this.base=base;this.token=token;this.agent=agent; }
+    public ApiClient(String base,String token,String agent) { this(base,token,agent,""); }
+    public ApiClient(String base,String token,String agent,String sessionId) { this.base=base;this.token=token;this.agent=agent;this.sessionId=sessionId==null?"":sessionId; }
+    /** Same account/agent binding plus X-Session-Id, used by session-scoped plugin calls. */
+    public ApiClient withSession(String session){ return new ApiClient(base,token,agent,session); }
     public static String enc(String s) { try {return java.net.URLEncoder.encode(s,"UTF-8").replace("+","%20");}catch(java.io.UnsupportedEncodingException impossible){throw new AssertionError(impossible);} }
     public String url(String path) { return base+"/api"+path; }
     private Request.Builder request(String url) {
@@ -27,6 +31,7 @@ public final class ApiClient {
         if(sameOrigin(HttpUrl.get(base),HttpUrl.get(url))) {
             if(!token.isEmpty()) b.header("Authorization","Bearer "+token);
             b.header("X-Agent-Id",agent);
+            if(!sessionId.isEmpty()) b.header("X-Session-Id",sessionId);
         }
         return b;
     }
@@ -80,6 +85,17 @@ public final class ApiClient {
         RequestBody data=method.equals("GET") || method.equals("HEAD") ? null : RequestBody.create(body==null?"":body.toString(),JSON);
         try(Response response=client.newCall(request(url(path)).method(method,data).build()).execute()) {
             check(response); String raw=response.body()==null?"":response.body().string();
+            return raw.isEmpty()?new JSONObject():Json.parse(raw);
+        }
+    }
+    /** Build a plain JSON API call so callers such as prompt optimization can cancel it. */
+    public Call apiCall(String method,String path,Object body){
+        RequestBody data=method.equals("GET") || method.equals("HEAD") ? null : RequestBody.create(body==null?"":body.toString(),JSON);
+        return HTTP.newCall(request(url(path)).method(method,data).build());
+    }
+    public Object executeApiCall(Call call) throws IOException {
+        try(Response response=call.execute()){
+            check(response);String raw=response.body()==null?"":response.body().string();
             return raw.isEmpty()?new JSONObject():Json.parse(raw);
         }
     }

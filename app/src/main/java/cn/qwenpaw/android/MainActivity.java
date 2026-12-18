@@ -66,6 +66,22 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     // detail updates are held until the transition settles.
     private boolean transitionRunning,deferFirstChatPaint,chatFirstPaintDone,pendingChatPaint;
     private boolean prefetchScheduled;
+
+    // Prompt optimizer (server plugin) state
+    private MaterialButton optimizeButton;
+    private okhttp3.Call promptOptimizeCall;
+    private boolean promptOptimizeBusy;
+    private int promptOptimizeSeq;
+    private final Handler promptOptimizeHandler=new Handler(Looper.getMainLooper());
+    private Runnable promptOptimizeTicker;
+    private BottomSheetDialog promptOptimizeSheet;
+    private TextView promptOptimizeElapsed;
+    private long promptOptimizeStartedAt;
+    private JSONObject promptOptimizeParams;
+    private String promptOptimizeTemplate="",promptOptimizeOriginal="",promptOptimizeLastResult="",promptOptimizeModel="";
+    private int promptOptimizeIterations;
+    private long promptOptimizeScope;
+    private JSONObject promptOptimizeDebug=new JSONObject();
     /** Account the sign-in form edits; empty adds a new one. connectFrom detects a sign-in completed while the form is shown. */
     private String loginTarget="";
     private int connectFrom;
@@ -192,7 +208,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     @Override protected void onStart(){super.onStart();if(c!=null&&!isFinishing())c.attach(this);ui.postDelayed(()->{if(!isFinishing()&&!isDestroyed())updater.check(false);},1500);}
     @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();if("home".equals(screen))refreshInboxUnread();}
     @Override protected void onStop(){if(c!=null){c.saveDraft();c.detach(this);}super.onStop();}
-    @Override protected void onDestroy(){if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
+    @Override protected void onDestroy(){releasePromptOptimize();if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         String chatId=intent.getStringExtra(Notifier.EXTRA_CHAT);
@@ -530,6 +546,191 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
      * Full-screen editor for long drafts. The composer is capped at five lines, so composing a long
      * message in it is awkward; this gives the same draft a full page and writes it back unchanged.
      */
+    /** Chat-page entry: optimize the current composer draft with the configured default template. */
+    private void promptOptimize(){
+        if(promptOptimizeBusy)return;
+        if(c==null||c.running||c.stopping()||c.busy){notice("请等待当前任务结束");return;}
+        String draft=c.draft==null?"":c.draft.trim();
+        if(draft.isEmpty()){notice("请先输入要优化的提示词");return;}
+        startPromptOptimize(draft,draft,"","",0,null);
+    }
+
+    private void startPromptOptimize(final String userInput,final String original,final String lastOptimized,final String iterateInput,final int iteration,final JSONObject fixedParams){
+        if(c==null||!c.loggedIn)return;
+        final int seq=++promptOptimizeSeq;
+        promptOptimizeScope=c.scope();
+        stopPromptOptimizeTicker();
+        if(promptOptimizeCall!=null){promptOptimizeCall.cancel();promptOptimizeCall=null;}
+        promptOptimizeBusy=true;updateSend();
+        promptOptimizeTemplate=fixedParams==null?"":Json.str(fixedParams,"template_name","");
+        showPromptOptimizeLoading(fixedParams==null?"正在读取默认模板与优化设置…":("使用「"+promptOptimizeTemplate+"」优化"));
+        final String base=c.base,token=c.token,agent=c.agent;
+        final String sessionId=c.chat==null?"":Json.str(c.chat,"session_id","");
+        new Thread(()->{
+            try{
+                ApiClient api=new ApiClient(base,token,agent).withSession(sessionId);
+                PromptOptimizerClient client=new PromptOptimizerClient(api);
+                JSONObject params=fixedParams;
+                if(params==null){
+                    JSONArray templates=client.templates();
+                    if(templates.length()==0)throw new IOException("暂无可用模板，请先在应用设置 → 插件 → 提示词优化中新建模板");
+                    JSONObject settings=client.settings();
+                    String tid=PromptOptimizerClient.resolveDefaultTemplateId(templates,appPrefs().promptOptimizerTemplate());
+                    JSONObject tpl=PromptOptimizerClient.findTemplate(templates,tid);
+                    params=Json.obj("template_id",tid,"template_name",Json.str(tpl,"name",tid),
+                        "model_id",Json.str(settings,"model_id",""),"include_context",settings.optBoolean("include_context",false),
+                        "context_rounds",settings.optInt("context_rounds",5),"settings_priority",settings.optBoolean("settings_priority",true));
+                }
+                final JSONObject useParams=params;
+                JSONObject body=PromptOptimizerClient.optimizeBody(useParams,Json.str(useParams,"template_id"),userInput,original,lastOptimized,iterateInput);
+                okhttp3.Call call=client.optimizeCall(body);
+                if(seq!=promptOptimizeSeq){call.cancel();return;}
+                promptOptimizeCall=call;
+                JSONObject response=client.executeOptimize(call);
+                if(seq!=promptOptimizeSeq)return;
+                JSONObject result=response.optJSONObject("result");
+                if(result==null)throw new IOException("服务器未返回有效优化结果");
+                String text=Json.str(result,"optimized_text","").trim();
+                if(text.isEmpty())throw new IOException("优化结果为空，请检查模型配置或稍后重试");
+                final String finalText=text;
+                final String templateName=Json.str(result,"template_name",Json.str(useParams,"template_name",""));
+                final String modelUsed=Json.str(result,"model_used","");
+                final JSONObject debug=response.optJSONObject("debug");
+                runOnUiThread(()->{
+                    if(seq!=promptOptimizeSeq||isFinishing()||isDestroyed())return;
+                    promptOptimizeCall=null;promptOptimizeBusy=false;
+                    stopPromptOptimizeTicker();
+                    if(promptOptimizeSheet!=null){BottomSheetDialog d=promptOptimizeSheet;promptOptimizeSheet=null;d.dismiss();}
+                    if(promptOptimizeScope!=c.scope()){updateSend();return;}
+                    promptOptimizeParams=useParams;promptOptimizeTemplate=templateName;promptOptimizeOriginal=original;
+                    promptOptimizeLastResult=finalText;promptOptimizeIterations=iteration;promptOptimizeModel=modelUsed;
+                    promptOptimizeDebug=debug==null?new JSONObject():debug;
+                    updateSend();showPromptOptimizeResult();
+                });
+            }catch(Exception e){
+                if(seq!=promptOptimizeSeq)return;
+                final String message=PromptOptimizerClient.friendlyError(e);
+                runOnUiThread(()->{
+                    if(seq!=promptOptimizeSeq||isFinishing()||isDestroyed())return;
+                    promptOptimizeCall=null;promptOptimizeBusy=false;
+                    stopPromptOptimizeTicker();
+                    if(promptOptimizeSheet!=null){BottomSheetDialog d=promptOptimizeSheet;promptOptimizeSheet=null;d.dismiss();}
+                    if(promptOptimizeScope!=c.scope()){updateSend();return;}
+                    updateSend();new MaterialAlertDialogBuilder(this).setTitle("优化失败").setMessage(message).setPositiveButton("知道了",null).show();
+                });
+            }
+        },"prompt-optimize").start();
+    }
+
+    private void showPromptOptimizeLoading(String subtitle){
+        LinearLayout box=column();box.setGravity(Gravity.CENTER_HORIZONTAL);box.setPadding(0,dp(22),0,dp(8));
+        ProgressBar bar=new ProgressBar(this);box.addView(bar,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        design.gap(box,14);
+        box.addView(design.heading("正在优化提示词…",16));
+        design.gap(box,6);
+        promptOptimizeElapsed=text("已用时 0s",12,MUTED);box.addView(promptOptimizeElapsed);
+        design.gap(box,18);
+        MaterialButton cancel=design.outlineButton("取消优化",null,v->cancelPromptOptimize());
+        cancel.setCornerRadius(dp(14));box.addView(cancel,new LinearLayout.LayoutParams(-1,dp(44)));
+        promptOptimizeSheet=sheet("提示词优化",subtitle,box,true);
+        final BottomSheetDialog dialog=promptOptimizeSheet;
+        dialog.setOnDismissListener(d->{if(promptOptimizeBusy&&promptOptimizeSheet==dialog)cancelPromptOptimize();});
+        promptOptimizeStartedAt=SystemClock.uptimeMillis();
+        promptOptimizeTicker=new Runnable(){
+            public void run(){
+                if(!promptOptimizeBusy||promptOptimizeElapsed==null)return;
+                long sec=Math.max(0,(SystemClock.uptimeMillis()-promptOptimizeStartedAt)/1000);
+                promptOptimizeElapsed.setText("已用时 "+sec+"s");
+                promptOptimizeHandler.postDelayed(this,500);
+            }
+        };
+        promptOptimizeHandler.post(promptOptimizeTicker);
+    }
+    private void stopPromptOptimizeTicker(){
+        if(promptOptimizeTicker!=null){promptOptimizeHandler.removeCallbacks(promptOptimizeTicker);promptOptimizeTicker=null;}
+    }
+    private void cancelPromptOptimize(){
+        promptOptimizeSeq++;
+        promptOptimizeBusy=false;stopPromptOptimizeTicker();
+        if(promptOptimizeCall!=null){promptOptimizeCall.cancel();promptOptimizeCall=null;}
+        if(promptOptimizeSheet!=null){BottomSheetDialog d=promptOptimizeSheet;promptOptimizeSheet=null;d.dismiss();}
+        updateSend();notice("已取消优化");
+    }
+    private void releasePromptOptimize(){
+        promptOptimizeSeq++;promptOptimizeBusy=false;stopPromptOptimizeTicker();
+        if(promptOptimizeCall!=null){promptOptimizeCall.cancel();promptOptimizeCall=null;}
+        if(promptOptimizeSheet!=null){BottomSheetDialog d=promptOptimizeSheet;promptOptimizeSheet=null;d.dismiss();}
+    }
+
+    private void showPromptOptimizeResult(){
+        if(promptOptimizeLastResult==null||promptOptimizeLastResult.isEmpty())return;
+        LinearLayout body=column();
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content=column();
+        content.addView(text("原始输入",11,MUTED));design.gap(content,4);
+        TextView orig=text(promptOptimizeOriginal,13,INK);orig.setTextIsSelectable(true);orig.setLineSpacing(dp(2),1);
+        orig.setBackground(design.shape(Ui.SOFT,12,0));orig.setPadding(dp(12),dp(10),dp(12),dp(10));content.addView(orig,new LinearLayout.LayoutParams(-1,-2));
+        design.gap(content,14);
+        content.addView(text("优化结果",11,MUTED));design.gap(content,4);
+        TextView result=text(promptOptimizeLastResult,14,INK);result.setTextIsSelectable(true);result.setLineSpacing(dp(3),1);
+        result.setBackground(design.shape(Ui.SURFACE,12,Ui.LINE));result.setPadding(dp(12),dp(12),dp(12),dp(12));content.addView(result,new LinearLayout.LayoutParams(-1,-2));
+        design.gap(content,12);
+        String meta=promptOptimizeTemplate+(promptOptimizeIterations>0?" · 已迭代 "+promptOptimizeIterations+" 次":"")+(promptOptimizeModel.isEmpty()?"":" · "+promptOptimizeModel);
+        content.addView(text(meta,11,MUTED));
+        scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));design.gap(body,12);
+        final BottomSheetDialog[] dialogRef=new BottomSheetDialog[1];
+        MaterialButton fill=design.button("填入输入框",null,true,v->{dialogRef[0].dismiss();applyPromptOptimizeResultToDraft();});
+        fill.setCornerRadius(dp(14));body.addView(fill,new LinearLayout.LayoutParams(-1,dp(46)));design.gap(body,8);
+        LinearLayout row1=row();
+        MaterialButton copy=design.outlineButton("复制",null,v->copy(promptOptimizeLastResult));copy.setCornerRadius(dp(14));row1.addView(copy,new LinearLayout.LayoutParams(0,dp(42),1));design.gapRow(row1,8);
+        MaterialButton iterate=design.outlineButton("迭代优化","spark",v->{dialogRef[0].dismiss();startPromptOptimize(promptOptimizeLastResult,promptOptimizeOriginal,promptOptimizeLastResult,promptOptimizeLastResult,promptOptimizeIterations+1,promptOptimizeParams);});
+        iterate.setCornerRadius(dp(14));row1.addView(iterate,new LinearLayout.LayoutParams(0,dp(42),1));body.addView(row1);design.gap(body,8);
+        LinearLayout row2=row();
+        MaterialButton retry=design.outlineButton("重新优化","loop",v->{dialogRef[0].dismiss();startPromptOptimize(promptOptimizeOriginal,promptOptimizeOriginal,"","",0,promptOptimizeParams);});
+        retry.setCornerRadius(dp(14));row2.addView(retry,new LinearLayout.LayoutParams(0,dp(42),1));design.gapRow(row2,8);
+        MaterialButton detail=design.outlineButton("请求详情",null,v->showPromptOptimizeDetail());
+        detail.setCornerRadius(dp(14));row2.addView(detail,new LinearLayout.LayoutParams(0,dp(42),1));body.addView(row2);
+        String subtitle=promptOptimizeTemplate+(promptOptimizeIterations>0?" · 迭代 "+promptOptimizeIterations+" 次":"");
+        dialogRef[0]=sheet("提示词优化",subtitle,body);
+    }
+    private void applyPromptOptimizeResultToDraft(){
+        if(c==null||c.running)return;
+        final String result=promptOptimizeLastResult;if(result==null||result.isEmpty())return;
+        String current=c.draft==null?"":c.draft;
+        if(!current.isBlank()&&!current.equals(promptOptimizeOriginal)&&!current.trim().equals(result.trim())){
+            new MaterialAlertDialogBuilder(this).setTitle("填入优化结果？").setMessage("输入框内容已变化，填入会替换当前草稿。")
+                .setNegativeButton("取消",null).setPositiveButton("填入",(d,w)->setComposerDraft(result)).show();
+        }else setComposerDraft(result);
+    }
+    private void setComposerDraft(String value){
+        c.draft=value;c.saveDraft();
+        if(input!=null){syncing=true;input.setText(value);input.setSelection(value.length());syncing=false;}
+        updateSend();updateSlashPanel(value);notice("已填入输入框");
+    }
+    private void showPromptOptimizeDetail(){
+        JSONObject debug=promptOptimizeDebug==null?new JSONObject():promptOptimizeDebug;
+        String system=Json.str(debug,"rendered_system_prompt",""),user=Json.str(debug,"rendered_user_prompt","");
+        JSONObject custom=debug.optJSONObject("custom_variables");String vars=custom==null?"":Json.text(custom);
+        String project=debug.has("project_info")&&!debug.isNull("project_info")?Json.text(debug.opt("project_info")):"";
+        LinearLayout box=column();
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content=column();
+        addDetailBlock(content,"System Prompt",system);
+        addDetailBlock(content,"User Prompt",user);
+        addDetailBlock(content,"自定义变量",vars);
+        if(!project.isEmpty())addDetailBlock(content,"项目信息",project);
+        if(content.getChildCount()==0)content.addView(text("没有可展示的请求详情",13,MUTED));
+        scroll.addView(content);box.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        new MaterialAlertDialogBuilder(this).setTitle("请求详情").setView(box).setPositiveButton("关闭",null).show();
+    }
+    private void addDetailBlock(LinearLayout parent,String title,String value){
+        if(value==null||value.isEmpty())return;
+        parent.addView(text(title,11,MUTED));design.gap(parent,4);
+        TextView t=text(value,12,INK);t.setTextIsSelectable(true);t.setLineSpacing(dp(2),1);
+        t.setBackground(design.shape(Ui.SURFACE,12,Ui.LINE));t.setPadding(dp(12),dp(10),dp(12),dp(10));
+        parent.addView(t,new LinearLayout.LayoutParams(-1,-2));design.gap(parent,12);
+    }
+
     private void fullscreenInput(){
         final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         LinearLayout page=column();page.setBackgroundColor(Ui.BG);page.setPadding(dp(16),dp(14),dp(16),dp(10));
@@ -786,7 +987,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         usageBadge=new ImageView(this);usageBadge.setContentDescription("上下文用量");usageBadge.setImageDrawable(new Ui.UsageBadge(0,0,false));usageSignature="";usageDrawable=null;
         LinearLayout badgeTap=row();badgeTap.setPadding(dp(7),0,dp(7),0);badgeTap.addView(usageBadge,new LinearLayout.LayoutParams(dp(24),dp(24)));
         badgeTap.setOnClickListener(v->contextUsage());badgeTap.setContentDescription("上下文用量");modes.addView(badgeTap,new LinearLayout.LayoutParams(-2,dp(48)));
-        LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
+        LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));
+        optimizeButton=design.button("优化","spark",false,v->promptOptimize());
+        optimizeButton.setContentDescription("优化当前提示词");design.tone(optimizeButton,Color.TRANSPARENT,ACCENT);tools.addView(optimizeButton,new LinearLayout.LayoutParams(-2,dp(48)));
+        MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
         // 输入框旁的“展开”把草稿带到全屏编辑器，长消息不必在四行里挤着写。
         tools.addView(design.iconButton("全屏输入","expand",v->fullscreenInput()));
         tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
@@ -1263,6 +1467,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     @Override public void changed(){
         if(pagingScope!=c.scope()){pagingScope=c.scope();loadingEarlier=false;showEarlierLoading(false);}
+        if(promptOptimizeBusy&&promptOptimizeScope!=c.scope()){releasePromptOptimize();promptOptimizeBusy=false;updateSend();}
         refreshProcessSheetLive();
         if((activePanel!=null||activePopup!=null)&&panelScope!=c.scope()){if(activePanel!=null)activePanel.dismiss();if(activePopup!=null)activePopup.dismiss();}
         else if(panelRefresh!=null)panelRefresh.run();
@@ -1328,7 +1533,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         else c.send();
     }
 
-    private void updateSend(){if(send==null)return;send.setContentDescription(c.stopping()?"正在停止":c.running?"停止":"发送");((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));}
+    private void updateSend(){
+        if(send==null)return;
+        send.setContentDescription(c.stopping()?"正在停止":c.running?"停止":"发送");
+        ((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));
+        send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));
+        if(optimizeButton!=null){
+            optimizeButton.setText(promptOptimizeBusy?"优化中…":"优化");
+            optimizeButton.setEnabled(!promptOptimizeBusy && !c.running && !c.stopping() && !c.busy && c.uploads==0 && !c.draft.isBlank());
+        }
+    }
     /** Retries a failed user message; the bubble flips back to "发送中" immediately. */
     public void retrySend(Transcript.Row row){
         if(row==null||row.messageId.isEmpty())return;

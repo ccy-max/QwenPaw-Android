@@ -18,7 +18,8 @@ final class AppPrefs {
         ENTER_SEND="app.enterSend", FOLLOW_BUTTON="app.followButton",
         KEEP_AWAKE="app.keepAwake", LAUNCH_LAST="app.launchLast", LAST_SCREEN="app.lastScreen",
         NOTIFY_APPROVAL="app.notifyApproval", NOTIFY_CHAT="app.notifyChat",
-        NOTIFY_MAIL="app.notifyMail", NOTIFY_TASK="app.notifyTask", CACHE_DAYS="app.cacheDays";
+        NOTIFY_MAIL="app.notifyMail", NOTIFY_TASK="app.notifyTask", CACHE_DAYS="app.cacheDays",
+        PROMPT_OPT_TEMPLATE="prompt_optimizer.default_template_id";
 
     /** Theme modes match AppCompatDelegate values plus FOLLOW=0 used as "follow system". */
     static final int THEME_FOLLOW=0, THEME_LIGHT=1, THEME_DARK=2;
@@ -94,6 +95,8 @@ final class AppPrefs {
     boolean notifyMail(){return notifyMail;}
     boolean notifyTask(){return notifyTask;}
     boolean notifyAny(){return notifyApproval||notifyChat||notifyMail||notifyTask;}
+    String promptOptimizerTemplate(){return prefs.getString(PROMPT_OPT_TEMPLATE,"");}
+    void promptOptimizerTemplate(String value){prefs.edit().putString(PROMPT_OPT_TEMPLATE,value==null?"":value).apply();}
 
     void theme(int value){theme=clamp(value,0,2);prefs.edit().putInt(THEME,theme).apply();}
     void fontIndex(int value){fontIndex=clamp(value,0,FONT_LABELS.length-1);prefs.edit().putInt(FONT,fontIndex).apply();}
