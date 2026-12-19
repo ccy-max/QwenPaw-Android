@@ -1,6 +1,8 @@
 package cn.qwenpaw.android;
 
 import android.app.Dialog;
+import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -36,7 +38,7 @@ import java.util.List;
  * filtered total and unread count, which is what the header and the "load more" trigger use.
  */
 public final class InboxActivity extends AppCompatActivity {
-    private static final int PAGE=30;
+    private static final int PAGE=30,REQ_DETAIL=711;
     private Ui ui;
     private ChatController c;
     private ListView list;
@@ -65,20 +67,19 @@ public final class InboxActivity extends AppCompatActivity {
         summary=ui.text("",11,Ui.MUTED);
         words.addView(summary);
         head.addView(words,new LinearLayout.LayoutParams(0,ui.dp(52),1));
-        markAll=ui.softPill("全部已读",Ui.SURFACE,Ui.INK,v->markEverythingRead());
+        // Compact accent-tinted action with a check glyph, matching the home page filter pills.
+        markAll=ui.pill("全部已读","check",true,v->markEverythingRead());
+        markAll.setIcon(new Ui.Glyph("check",Ui.ACCENT));
         head.addView(markAll);
         root.addView(head,new LinearLayout.LayoutParams(-1,ui.dp(58)));
 
-        android.widget.HorizontalScrollView chips=new android.widget.HorizontalScrollView(this);
-        chips.setHorizontalScrollBarEnabled(false);chips.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        LinearLayout chipRow=ui.row();chips.addView(chipRow);
-        chipRow.addView(chip("全部","all"),new LinearLayout.LayoutParams(-2,ui.dp(44)));
-        chipRow.addView(chip("未读","unread"),new LinearLayout.LayoutParams(-2,ui.dp(44)));
-        chipRow.addView(chip("定时任务","cron"),new LinearLayout.LayoutParams(-2,ui.dp(44)));
-        chipRow.addView(chip("心跳","heartbeat"),new LinearLayout.LayoutParams(-2,ui.dp(44)));
-        chipRow.addView(chip("邮件","mail"),new LinearLayout.LayoutParams(-2,ui.dp(44)));
-        chipRow.addView(chip("记忆","memory"),new LinearLayout.LayoutParams(-2,ui.dp(44)));
-        root.addView(chips,new LinearLayout.LayoutParams(-1,ui.dp(46)));
+        FadeScrollView chips=new FadeScrollView(this,Ui.BG,ui.dp(24));
+        chips.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout chipRow=ui.row();chipRow.setGravity(Gravity.CENTER_VERTICAL);chipRow.setPadding(0,ui.dp(5),0,ui.dp(5));chips.addView(chipRow);
+        String[] values={"all","unread","cron","heartbeat","mail","memory"};
+        String[] labels={"全部","未读","定时任务","心跳","邮件","记忆"};
+        for(int i=0;i<values.length;i++)chipRow.addView(chip(labels[i],values[i]),new LinearLayout.LayoutParams(-2,ui.dp(32)));
+        root.addView(chips,new LinearLayout.LayoutParams(-1,ui.dp(42)));
 
         list=new ListView(this);list.setDivider(null);list.setDividerHeight(0);
         list.setPadding(0,ui.dp(4),0,ui.dp(24));list.setClipToPadding(false);list.setVerticalScrollBarEnabled(false);
@@ -107,12 +108,15 @@ public final class InboxActivity extends AppCompatActivity {
     }
 
     private MaterialButton chip(String label,String value){
-        boolean on=value.equals(source)||("unread".equals(value)&&unreadOnly);
-        MaterialButton b=ui.softPill(label,on?Ui.TINT:Ui.SURFACE,on?Ui.ACCENT:Ui.MUTED,null);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,ui.dp(34));
+        boolean on="unread".equals(value)?unreadOnly:(value.equals(source)&&!unreadOnly);
+        MaterialButton b=ui.pill(label,null,on,null);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,ui.dp(32));
         p.rightMargin=ui.dp(8);b.setLayoutParams(p);
+        styleChip(b,on);
         b.setOnClickListener(v->{
-            if("unread".equals(value)){unreadOnly=!unreadOnly;}
+            boolean same="unread".equals(value)?unreadOnly:(!unreadOnly&&value.equals(source));
+            if(same)return;
+            if("unread".equals(value)){unreadOnly=true;source="all";}
             else{source=value;unreadOnly=false;}
             // A filter change invalidates the page window: drop in-flight work and start over.
             requestId++;loading=false;
@@ -123,13 +127,19 @@ public final class InboxActivity extends AppCompatActivity {
         return b;
     }
 
+    private void styleChip(MaterialButton b,boolean on){
+        ui.tone(b,on?Ui.TINT:Ui.SURFACE,on?Ui.ACCENT:Ui.INK);
+        b.setStrokeWidth(ui.dp(1));
+        b.setStrokeColor(ColorStateList.valueOf(on?Ui.ACCENT:Ui.LINE));
+    }
+
     private void renderChips(View any){
         ViewGroup row=(ViewGroup)any.getParent();
         String[] values={"all","unread","cron","heartbeat","mail","memory"};
         for(int i=0;i<row.getChildCount();i++){
             MaterialButton b=(MaterialButton)row.getChildAt(i);
             boolean on=i==1?unreadOnly:(i==0?"all".equals(source)&&!unreadOnly:values[i].equals(source)&&!unreadOnly);
-            ui.tone(b,on?Ui.TINT:Ui.SURFACE,on?Ui.ACCENT:Ui.MUTED);
+            styleChip(b,on);
         }
     }
 
@@ -192,46 +202,22 @@ public final class InboxActivity extends AppCompatActivity {
             unread=Math.max(0,unread-1);
             applyState();
         }
-        LinearLayout card=ui.column();
-        card.setBackground(ui.shape(Ui.SURFACE,20,0));
-        card.setPadding(ui.dp(18),ui.dp(18),ui.dp(18),ui.dp(14));
-        TextView title=ui.heading(Json.str(event,"title","消息"),17);
-        card.addView(title);
-        TextView meta=ui.text(sourceLabel(Json.str(event,"source_type"))+" · "+when(event.optDouble("created_at",0)),11,Ui.MUTED);
-        meta.setPadding(0,ui.dp(6),0,0);card.addView(meta);
-        View line=new View(this);line.setBackgroundColor(Ui.LINE);
-        LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,Math.max(1,ui.dp(0.8f)));
-        lineParams.topMargin=ui.dp(14);lineParams.bottomMargin=ui.dp(14);
-        card.addView(line,lineParams);
-        TextView body=ui.text(Json.str(event,"body","（无内容）"),13,Ui.INK);
-        body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1f);
-        int width=Math.max(1,(int)(getResources().getDisplayMetrics().widthPixels*0.9f)-ui.dp(36));
-        body.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.AT_MOST),View.MeasureSpec.UNSPECIFIED);
-        int height=Math.min(body.getMeasuredHeight(),ui.dp(340));
-        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);scroll.addView(body);
-        card.addView(scroll,new LinearLayout.LayoutParams(-1,Math.max(ui.dp(40),height)));
-        LinearLayout actions=ui.row();actions.setGravity(Gravity.END);actions.setPadding(0,ui.dp(16),0,0);
-        MaterialButton delete=ui.outlineButton("删除",null,v->{});
-        delete.setTextColor(Ui.DANGER);
-        actions.addView(delete);
-        MaterialButton close=ui.button("关闭",null,true,v->{});
-        LinearLayout.LayoutParams closeParams=new LinearLayout.LayoutParams(-2,ui.dp(48));
-        closeParams.leftMargin=ui.dp(10);
-        actions.addView(close,closeParams);
-        card.addView(actions);
-        Dialog dialog=new Dialog(this);
-        dialog.setContentView(card);
-        dialog.setOnShowListener(d->{
-            Window window=dialog.getWindow();
-            if(window!=null){
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                window.setLayout((int)(getResources().getDisplayMetrics().widthPixels*0.9f),ViewGroup.LayoutParams.WRAP_CONTENT);
-            }
-        });
-        delete.setOnClickListener(v->{dialog.dismiss();confirmDelete(event);});
-        close.setOnClickListener(v->dialog.dismiss());
-        dialog.show();
+        Intent intent=new Intent(this,InboxDetailActivity.class);
+        intent.putExtra(InboxDetailActivity.EXTRA_EVENT,event.toString());
+        startActivityForResult(intent,REQ_DETAIL);
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=REQ_DETAIL||result!=RESULT_OK||data==null)return;
+        String deleted=data.getStringExtra(InboxDetailActivity.EXTRA_DELETED_ID);
+        if(deleted==null||deleted.isEmpty())return;
+        JSONObject target=null;
+        for(JSONObject e:items)if(deleted.equals(Json.str(e,"id"))){target=e;break;}
+        if(target!=null){
+            items.remove(target);total=Math.max(0,total-1);more=items.size()<total;
+            applyState();
+        }
     }
 
     private void postRead(JSONArray ids){
@@ -283,14 +269,14 @@ public final class InboxActivity extends AppCompatActivity {
 
     private void deleteEvent(JSONObject event){
         String id=Json.str(event,"id");
-        c.task(a->a.call("DELETE","/console/inbox/events/"+id,null),r->{
+        c.task(a->a.call("DELETE","/console/inbox/events/"+ApiClient.enc(id),null),r->{
             items.remove(event);total=Math.max(0,total-1);more=items.size()<total;
             if(!event.optBoolean("read",false))unread=Math.max(0,unread-1);
             applyState();
         },e->android.widget.Toast.makeText(this,"删除失败 · "+StatusText.friendly(e),android.widget.Toast.LENGTH_SHORT).show());
     }
 
-    private static String sourceLabel(String type){
+    static String sourceLabel(String type){
         switch(type){
             case "cron":return "定时任务";
             case "heartbeat":return "心跳";
@@ -302,7 +288,7 @@ public final class InboxActivity extends AppCompatActivity {
         }
     }
 
-    private static String when(double seconds){
+    static String when(double seconds){
         if(seconds<=0)return "";
         ZonedDateTime at=Instant.ofEpochMilli((long)(seconds*1000)).atZone(ZoneId.systemDefault());
         ZonedDateTime now=ZonedDateTime.now();
