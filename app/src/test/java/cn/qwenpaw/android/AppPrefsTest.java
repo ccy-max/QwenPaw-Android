@@ -33,10 +33,10 @@ public class AppPrefsTest {
         assertTrue(AppPrefs.THEME_FOLLOW != AppPrefs.THEME_DARK);
     }
 
-    @Test public void accentPaletteHasFourDistinctColors() {
-        assertEquals(4, AppPrefs.ACCENT_COLORS.length);
-        assertEquals(4, AppPrefs.ACCENT_LABELS.length);
-        for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++)
+    @Test public void accentPaletteHasDistinctThemeColors() {
+        assertEquals(AppPrefs.ACCENT_LABELS.length, AppPrefs.ACCENT_COLORS.length);
+        assertTrue("theme palette covers the PC style presets", AppPrefs.ACCENT_COLORS.length >= 14);
+        for (int i = 0; i < AppPrefs.ACCENT_COLORS.length; i++) for (int j = i + 1; j < AppPrefs.ACCENT_COLORS.length; j++)
             assertNotEquals("accents must differ", AppPrefs.ACCENT_COLORS[i], AppPrefs.ACCENT_COLORS[j]);
     }
 

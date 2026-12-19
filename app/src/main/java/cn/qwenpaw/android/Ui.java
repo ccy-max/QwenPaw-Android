@@ -70,10 +70,23 @@ final class Ui {
             WARNING_BG=0xfffdf3e3; WARNING_LINE=0xffebe1c9;
             SUCCESS_BG=0xffe6f2ec;
         }
+        // Accent-tinted surfaces follow the chosen theme colour instead of staying blue.
+        if(prefs!=null){
+            int accent=prefs.accentColor();
+            if(dark&&relativeLuminance(accent)<0.05) accent=0xffe4e8ee; // black accents need to stay visible on dark surfaces
+            ACCENT=accent;
+            TINT=mixColor(dark?BG:0xffffffff,accent,dark?0.20f:0.10f);
+        }
         // MainActivity's short aliases are used in 120+ places and by other views; keep them live.
         MainActivity.syncTokens();
     }
 
+    private static int mixColor(int base,int overlay,float amount){
+        int br=(base>>16)&255,bg=(base>>8)&255,bb=base&255;
+        int or=(overlay>>16)&255,og=(overlay>>8)&255,ob=overlay&255;
+        int r=Math.round(br+(or-br)*amount),g=Math.round(bg+(og-bg)*amount),b=Math.round(bb+(ob-bb)*amount);
+        return 0xff000000|(r<<16)|(g<<8)|b;
+    }
     private static android.content.res.Resources contextRes(){
         return prefs==null||prefs.context()==null?null:prefs.context().getResources();
     }

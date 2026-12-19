@@ -25,8 +25,11 @@ final class AppPrefs {
     static final int THEME_FOLLOW=0, THEME_LIGHT=1, THEME_DARK=2;
     static final String[] FONT_LABELS={"跟随系统","小","标准","大","特大"};
     static final float[] FONT_SCALES={1f,0.9f,1f,1.1f,1.2f};
-    static final String[] ACCENT_LABELS={"蓝","青","紫","橙"};
-    static final int[] ACCENT_COLORS={0xff2563eb,0xff0891b2,0xff7c3aed,0xffea580c};
+    static final String[] ACCENT_LABELS={"蓝","青","紫","橙","绿","红","粉","天蓝","靛蓝","棕","灰","白","黑","纯黑"};
+    static final int[] ACCENT_COLORS={
+        0xff2563eb,0xff0891b2,0xff7c3aed,0xffea580c,
+        0xff00a15c,0xffdc2f23,0xffff5c93,0xff1e9eff,0xff343fc3,
+        0xff7a4b35,0xff6b7b86,0xff7d8793,0xff0f1419,0xff000000};
     /** Conversation cache retention; 0 disables the disk copy (the in-memory LRU still works). */
     static final String[] CACHE_DAYS_LABELS={"关闭","7 天","30 天","90 天","180 天"};
     static final int[] CACHE_DAYS_VALUES={0,7,30,90,180};

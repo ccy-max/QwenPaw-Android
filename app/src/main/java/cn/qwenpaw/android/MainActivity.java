@@ -990,15 +990,14 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         LinearLayout tools=row();tools.addView(design.iconButton("添加附件","plus",v->pickFiles()));
         optimizeButton=design.iconButton("优化当前提示词","spark",v->promptOptimize());
         // Icon-only action: accent when there is a draft to optimize, muted gray and disabled when empty.
+        // Ui.Glyph paints with its own color instead of honoring MaterialButton's icon tint, so
+        // updateSend swaps the drawable color explicitly.
         optimizeButton.setText("");
         optimizeButton.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
-        optimizeButton.setIconTint(new android.content.res.ColorStateList(
-            new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-            new int[]{Ui.MUTED,ACCENT}));
         optimizeButton.setRippleColor(android.content.res.ColorStateList.valueOf(0x18326450));
         optimizeButton.setIconSize(dp(20));
+        ((MaterialButton)optimizeButton).setIcon(new Ui.Glyph("spark",Ui.MUTED));
         tools.addView(optimizeButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        MaterialButton commands=design.button("命令","command",false,v->commands());commands.setContentDescription("快捷命令");design.tone(commands,Color.TRANSPARENT,MUTED);tools.addView(commands,new LinearLayout.LayoutParams(-2,dp(48)));
         // 输入框旁的“展开”把草稿带到全屏编辑器，长消息不必在四行里挤着写。
         tools.addView(design.iconButton("全屏输入","expand",v->fullscreenInput()));
         tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
@@ -1547,7 +1546,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));
         send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));
         if(optimizeButton!=null){
-            optimizeButton.setEnabled(!promptOptimizeBusy && !c.running && !c.stopping() && !c.busy && c.uploads==0 && !c.draft.isBlank());
+            boolean canOptimize=!promptOptimizeBusy && !c.running && !c.stopping() && !c.busy && c.uploads==0 && !c.draft.isBlank();
+            optimizeButton.setEnabled(canOptimize);
+            ((MaterialButton)optimizeButton).setIcon(new Ui.Glyph("spark",canOptimize?ACCENT:Ui.MUTED));
         }
     }
     /** Retries a failed user message; the bubble flips back to "发送中" immediately. */
@@ -2748,17 +2749,66 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void chatActions(JSONObject chat){
         String path="/chats/"+ApiClient.enc(chat.optString("id"));
-        String[] items={"刷新对话","重命名",chat.optBoolean("pinned")?"取消置顶":"置顶",chat.optBoolean("archived")?"取消归档":"归档","删除"};
-        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(5*64)));
+        String[] items={"刷新对话","重命名",chat.optBoolean("pinned")?"取消置顶":"置顶","移动分组",chat.optBoolean("archived")?"取消归档":"归档","删除"};
+        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(6*64)));
         BottomSheetDialog dialog=compactSheet(chat.optString("name"),"对话操作",actions);
         actions.setOnItemClickListener((p,v,i,id)->{
             dialog.dismiss();
             if(i==0){notice("正在刷新对话…");c.open(chat);}
             else if(i==1){EditText name=field("对话名称",chat.optString("name"));new MaterialAlertDialogBuilder(this).setTitle("重命名").setView(name).setPositiveButton("保存",(x,n)->{String value=name.getText().toString().trim();if(!value.isEmpty())updateChat("PUT",path,Json.obj("name",value),chat);}).setNegativeButton("取消",null).show();}
             else if(i==2)updateChat("PUT",path,Json.obj("pinned",!chat.optBoolean("pinned")),chat);
-            else if(i==3)updateChat("POST",path+(chat.optBoolean("archived")?"/unarchive":"/archive"),null,chat);
+            else if(i==3)moveChatGroup(chat);
+            else if(i==4)updateChat("POST",path+(chat.optBoolean("archived")?"/unarchive":"/archive"),null,chat);
             else new MaterialAlertDialogBuilder(this).setTitle("删除此对话？").setMessage("服务端对话记录将被删除，无法在 App 中撤销。").setNegativeButton("取消",null).setPositiveButton("删除",(x,n)->updateChat("DELETE",path,null,chat)).show();
         });
+    }
+    private void moveChatGroup(JSONObject chat){
+        c.task(a->Json.array(a.call("GET","/chats/groups",null)),groups->{
+            if(!c.chatGroups.toString().equals(groups.toString())){c.chatGroups=groups;c.groupsVersion++;c.emit();}
+            showMoveGroupSheet(chat,groups);
+        },e->new MaterialAlertDialogBuilder(this).setTitle("加载分组失败").setMessage(StatusText.friendly(e)).setPositiveButton("知道了",null).show());
+    }
+    private void showMoveGroupSheet(JSONObject chat,JSONArray groups){
+        List<String> ids=new ArrayList<>(),labels=new ArrayList<>();
+        String defaultId="";for(int i=0;i<groups.length();i++){JSONObject g=groups.optJSONObject(i);if(g==null)continue;String kind=Json.str(g,"kind"),gid=Json.str(g,"id");if("default".equals(kind)||"default".equals(gid))defaultId=gid;}
+        String chatGroup=Json.str(chat,"group_id","");final String current=chatGroup.isEmpty()?(defaultId.isEmpty()?"default":defaultId):chatGroup;
+        boolean hasDefault=false;
+        for(int i=0;i<groups.length();i++){
+            JSONObject g=groups.optJSONObject(i);if(g==null)continue;
+            String kind=Json.str(g,"kind"),gid=Json.str(g,"id");if(gid.isEmpty())continue;
+            if("cron".equals(kind)||"subagents".equals(kind))continue;
+            if("default".equals(kind)||"default".equals(gid))hasDefault=true;
+            ids.add(gid);labels.add((gid.equals(current)?"✓ ":"")+ChatHistory.groupName(g)+(gid.equals(current)?"\n当前分组":""));
+        }
+        if(!hasDefault){ids.add(0,"default");labels.add(0,(current.equals("default")?"✓ ":"")+"未分组"+(current.equals("default")?"\n当前分组":""));}
+        ids.add(null);labels.add("＋ 新建分组…\n创建后自动移动到此分组");
+        ListView list=panelList();list.setAdapter(choiceAdapter(labels));list.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(Math.min(6,labels.size())*64)));
+        BottomSheetDialog dialog=compactSheet("移动分组","选择目标分组",list);
+        list.setOnItemClickListener((p,v,index,id)->{
+            dialog.dismiss();
+            if(index==ids.size()-1){createGroupAndMove(chat);return;}
+            String target=ids.get(index);if(target==null)return;
+            if(target.equals(current)){notice("已经在该分组");return;}
+            updateChatGroup(chat,target);
+        });
+    }
+    private void createGroupAndMove(JSONObject chat){
+        EditText name=field("分组名称","");
+        new MaterialAlertDialogBuilder(this).setTitle("新建分组").setView(name).setNegativeButton("取消",null).setPositiveButton("创建",(d,w)->{
+            String value=name.getText().toString().trim();if(value.isEmpty())return;
+            c.task(a->Json.object(a.call("POST","/chats/groups",Json.obj("name",value))),r->{
+                String gid=Json.str(r,"id");if(gid.isEmpty()){notice("创建分组失败");return;}
+                c.refreshChatGroups();updateChatGroup(chat,gid);
+            },e->new MaterialAlertDialogBuilder(this).setTitle("新建分组失败").setMessage(StatusText.friendly(e)).setPositiveButton("知道了",null).show());
+        }).show();
+    }
+    private void updateChatGroup(JSONObject chat,String groupId){
+        String path="/chats/"+ApiClient.enc(chat.optString("id"));
+        c.task(a->a.call("PUT",path,Json.obj("group_id",groupId)),r->{
+            Json.put(chat,"group_id",groupId);
+            if(c.chat!=null&&chat.optString("id").equals(c.chat.optString("id"))&&r instanceof JSONObject o)c.chat=o;
+            c.refreshChats(false);c.refreshChatGroups();c.emit();notice("已移动分组");
+        },e->new MaterialAlertDialogBuilder(this).setTitle("移动分组失败").setMessage(StatusText.friendly(e)).setPositiveButton("知道了",null).show());
     }
     private void updateChat(String method,String path,Object body,JSONObject spec){c.task(a->a.call(method,path,body),r->{if(method.equals("DELETE"))c.clearLocalChat(spec.optString("id"));if(c.chat!=null && c.chat.optString("id").equals(spec.optString("id"))){if(method.equals("DELETE"))c.newChat();else if(r instanceof JSONObject o)c.chat=o;}c.refreshChats(false);c.emit();});}
     private void questionNavigation(){

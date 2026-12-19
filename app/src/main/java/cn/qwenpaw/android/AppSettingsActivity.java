@@ -1,6 +1,7 @@
 package cn.qwenpaw.android;
 
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
@@ -69,9 +70,9 @@ public final class AppSettingsActivity extends AppCompatActivity {
             });
             choice("字体大小",null,AppPrefs.FONT_LABELS,prefs.fontIndex(),v->{prefs.fontIndex(v);restart();});
             sample("示例文字：QwenPaw 会话列表 · 最终回复");
-            choice("强调色",null,AppPrefs.ACCENT_LABELS,prefs.accentIndex(),v->{
-                prefs.accentIndex(v);Ui.applyTheme();restart();
-            });
+            nextRow();LinearLayout accentRow=rowBox(0);LinearLayout accentWords=ui.column();
+            accentWords.addView(ui.text("强调色",13,Ui.INK));accentRow.addView(accentWords,new LinearLayout.LayoutParams(0,-2,1));
+            accentRow.addView(picker(AppPrefs.ACCENT_LABELS[prefs.accentIndex()],v->showAccentPicker()));card.addView(accentRow);
             choice("界面密度",null,new String[]{"紧凑","标准"},prefs.density(),v->{prefs.density(v);restart();});
         });
         section("交互",()->{
@@ -175,6 +176,23 @@ public final class AppSettingsActivity extends AppCompatActivity {
             .setSingleChoiceItems(names,selected,(d,which)->{d.dismiss();onPick.accept(which);})
             .setNegativeButton("取消",null).show()));
         card.addView(row);
+    }
+
+    private void showAccentPicker(){
+        BaseAdapter adapter=new BaseAdapter(){
+            public int getCount(){return AppPrefs.ACCENT_COLORS.length;}public Object getItem(int p){return AppPrefs.ACCENT_LABELS[p];}public long getItemId(int p){return p;}
+            public View getView(int pos,View convert,ViewGroup parent){
+                LinearLayout row=ui.row();row.setPadding(ui.dp(16),ui.dp(12),ui.dp(16),ui.dp(12));
+                View dot=new View(AppSettingsActivity.this);GradientDrawable shape=new GradientDrawable();shape.setShape(GradientDrawable.OVAL);shape.setColor(AppPrefs.ACCENT_COLORS[pos]);dot.setBackground(shape);
+                row.addView(dot,new LinearLayout.LayoutParams(ui.dp(22),ui.dp(22)));ui.gapRow(row,ui.dp(12));
+                row.addView(ui.text(AppPrefs.ACCENT_LABELS[pos],14,Ui.INK),new LinearLayout.LayoutParams(0,-2,1));
+                if(pos==prefs.accentIndex())row.addView(ui.icon("check",Ui.ACCENT,18));
+                return row;
+            }
+        };
+        new MaterialAlertDialogBuilder(this).setTitle("主题色").setSingleChoiceItems(adapter,prefs.accentIndex(),(d,which)->{
+            d.dismiss();prefs.accentIndex(which);Ui.applyTheme();restart();
+        }).setNegativeButton("取消",null).show();
     }
 
     /** Compact value chip: 12sp label plus a chevron, 34dp tall instead of the 56dp stock button. */
