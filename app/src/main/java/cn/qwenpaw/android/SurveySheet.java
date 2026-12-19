@@ -4,6 +4,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -46,6 +47,11 @@ final class SurveySheet {
     private BottomSheetDialog dialog;
     private TextView titleText, subtitle;
     private LinearLayout card, footer;
+    private ScrollView scroll;
+    /** The free-text field of the current page, so "其他" can focus it after a rebuild. */
+    private EditText freeInput;
+    /** Set when the rebuild that follows should hand focus to the free-text field. */
+    private int focusFree = -1;
 
     private SurveySheet(MainActivity activity, ChatController c, Transcript.Row row, Callback callback) {
         this.activity = activity;
@@ -125,7 +131,7 @@ final class SurveySheet {
         activity.design.gap(box, 12);
 
         // The card scrolls; the paging buttons stay pinned so "下一题" never moves out of reach.
-        ScrollView scroll = new ScrollView(activity);
+        scroll = new ScrollView(activity);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         card = activity.column();
@@ -183,6 +189,18 @@ final class SurveySheet {
             survey.selected.putIfAbsent(i, new LinkedHashSet<>());
             survey.freeText.putIfAbsent(i, "");
         }
+        // Answers that came back from the server (an already-answered survey, or a re-open) have to
+        // land in our map: without this the read-only card showed every option unselected even
+        // though the plugin had recorded a choice.
+        for (Map.Entry<Integer, Set<String>> entry : source.selected.entrySet()) {
+            Set<String> mine = survey.selected.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>());
+            if (mine.isEmpty()) mine.addAll(entry.getValue());
+        }
+        for (Map.Entry<Integer, String> entry : source.freeText.entrySet()) {
+            if (survey.freeText.getOrDefault(entry.getKey(), "").isEmpty()) {
+                survey.freeText.put(entry.getKey(), entry.getValue());
+            }
+        }
     }
 
     /** Asks the plugin for the live record: request id, resolved questions, and whether it is open. */
@@ -238,6 +256,7 @@ final class SurveySheet {
         if (card == null) return;
         card.removeAllViews();
         footer.removeAllViews();
+        freeInput = null;
         header();
         if (loading) {
             card.addView(activity.design.text("正在读取问卷…", 13, Ui.MUTED));
@@ -262,8 +281,20 @@ final class SurveySheet {
             return;
         }
         List<Integer> pages = QuestionCard.visiblePages(survey);
+        if (pages.isEmpty()) {
+            // Every question is hidden by a showIf whose parent was never answered.
+            card.addView(activity.design.text("这份问卷暂时没有可回答的问题", 13, Ui.MUTED));
+            footer.setVisibility(View.GONE);
+            return;
+        }
         if (page >= pages.size()) page = Math.max(0, pages.size() - 1);
         questionBlock(pages.get(page), pages.size());
+        if (!survey.notice.isEmpty()) {
+            activity.design.gap(card, 12);
+            TextView notice = activity.design.text(survey.notice, 13, Ui.DANGER);
+            notice.setLineSpacing(activity.dp(2), 1);
+            card.addView(notice);
+        }
         if (survey.answered) {
             footer.setVisibility(View.GONE);
             return;
@@ -330,11 +361,27 @@ final class SurveySheet {
         }
         String hint = "其他 / 补充说明（可留空）";
         if (question.type.equals("text") || question.options.isEmpty()) hint = "请输入回答…";
-        android.widget.EditText input = activity.field(hint, survey.freeText.getOrDefault(index, ""));
+        EditText input = activity.field(hint, survey.freeText.getOrDefault(index, ""));
         input.setEnabled(!readOnly);
         input.setBackground(activity.design.shape(Ui.SURFACE_ALT, 14, Ui.LINE));
         input.addTextChangedListener(new SimpleWatcher(text -> survey.freeText.put(index, text)));
         card.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        freeInput = input;
+        if (!readOnly && focusFree == index) {
+            focusFree = -1;
+            // The "其他" row rebuilt the card, which drops focus; give it back and raise the IME so
+            // the tap does not look like it did nothing.
+            input.requestFocus();
+            input.post(() -> {
+                android.view.inputmethod.InputMethodManager ime =
+                    (android.view.inputmethod.InputMethodManager) activity.getSystemService(
+                        android.content.Context.INPUT_METHOD_SERVICE);
+                if (ime != null) ime.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                // The keyboard shrinks the sheet, so the field itself may end up under it.
+                input.requestRectangleOnScreen(new android.graphics.Rect(0, 0, input.getWidth(),
+                    input.getHeight() + activity.dp(72)), true);
+            });
+        }
     }
 
     private TextView badge(String label, int ink, int background) {
@@ -425,8 +472,13 @@ final class SurveySheet {
         line.setContentDescription(open ? "收起其他输入" : "输入其他内容");
         if (!readOnly) {
             line.setOnClickListener(v -> {
-                if (others.contains(index)) others.remove(index);
-                else others.add(index);
+                if (others.contains(index)) {
+                    others.remove(index);
+                    focusFree = -1;
+                } else {
+                    others.add(index);
+                    focusFree = index;
+                }
                 render();
             });
         }
@@ -434,13 +486,18 @@ final class SurveySheet {
     }
 
     /** Paging and submit, mirroring the console's 上一题 / 下一题 + 提交. */
+    /** Paging resets the card's scroll: the next question should start at its stem, not mid-way. */
+    private void goPage(int target) {
+        page = target;
+        focusFree = -1;
+        render();
+        if (scroll != null) scroll.post(() -> scroll.scrollTo(0, 0));
+    }
+
     private void footer(List<Integer> pages) {
         boolean last = page >= pages.size() - 1;
         MaterialButton previous = activity.design.button("上一题", null, false, v -> {
-            if (page > 0) {
-                page--;
-                render();
-            }
+            if (page > 0) goPage(page - 1);
         });
         previous.setEnabled(page > 0);
         previous.setMinHeight(activity.dp(52));
@@ -452,10 +509,8 @@ final class SurveySheet {
 
         MaterialButton next = activity.design.button(last ? (sending ? "提交中…" : "提交") : "下一题",
             null, true, v -> {
-                if (!last) {
-                    page++;
-                    render();
-                } else submit();
+                if (!last) goPage(page + 1);
+                else submit();
             });
         next.setEnabled(!sending);
         next.setMinHeight(activity.dp(52));
@@ -466,7 +521,14 @@ final class SurveySheet {
 
     /** Posts the answers; the plugin wakes the parked tool call, so the turn then finishes. */
     private void submit() {
-        if (sending || survey.requestId.isEmpty()) return;
+        if (sending) return;
+        if (survey.requestId.isEmpty()) {
+            // Nothing to post against: the plugin never registered this call (it restarted, or the
+            // survey expired). Say so instead of doing nothing when 提交 is tapped.
+            survey.notice = "问卷已失效，请让智能体重新发起";
+            render();
+            return;
+        }
         sending = true;
         render();
         long scope = c.scope();
@@ -498,8 +560,9 @@ final class SurveySheet {
                     activity.notice("问卷已提交");
                     if (dialog != null) dialog.dismiss();
                 } else {
+                    // Keep the form on screen: replacing it with the error page threw away the
+                    // answers the user had just typed.
                     survey.notice = failure;
-                    loadError = failure;
                     render();
                 }
             });

@@ -1304,7 +1304,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private Transcript.Row pendingSurveyRow(){
         if(c==null||c.transcript==null)return null;
         List<Transcript.Row> rows=c.transcript.rows();
-        for(int i=rows.size()-1;i>=0;i--){
+        // changed() runs on every stream tick, so only the tail is worth walking: a survey that is
+        // still parked can only be near the end of the conversation.
+        int floor=Math.max(0,rows.size()-300);
+        for(int i=rows.size()-1;i>=floor;i--){
             Transcript.Row row=rows.get(i);
             if(!SurveySheet.pending(row))continue;
             if(answeredSurveys.contains(SurveySheet.idOf(row)))continue;
@@ -1332,7 +1335,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         final String id=SurveySheet.idOf(row);
         SurveySheet.open(this,c,row,answered->{
             if(answered)answeredSurveys.add(id);
-            surveyBannerKey="";
+            // No key reset here: updateSurveyBanner() compares the new key (empty once the survey is
+            // no longer pending) with the previous one, and clearing it first made the two equal so
+            // the banner stayed on screen after a submit.
             updateSurveyBanner();
             if(adapter!=null)adapter.update(c.transcript.rows());
         });
