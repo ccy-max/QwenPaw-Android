@@ -160,6 +160,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private LinearLayout statusBanner;
     private TextView statusText,statusRetry;
     private ImageView statusIcon;
+    /** Survey waiting for an answer: a banner above the transcript instead of a form at its tail. */
+    private LinearLayout surveyBanner;
+    private TextView surveyBannerSub;
+    private String surveyBannerKey="";
+    /** Tool calls this session already submitted; the banner hides before the stream catches up. */
+    private final Set<String> answeredSurveys=new HashSet<>();
     private String homeSignature="";
     private String statusSignature="";
     private String usageSignature="";
@@ -831,6 +837,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             // Markwon and a dozen MaterialButtons on every first visit; the adapter resets its
             // window from the new scope in changed().
             boolean sameChat=openingChat.equals(chatPageId);
+            if(!sameChat)answeredSurveys.clear();
             screen="chat";lastRowsKey=0;appPrefs().lastScreen("chat");applyKeepScreenOn();approvalSignature="";attachmentSignature="";
             // Let this first changed() install the new transcript/welcome; only the detail that
             // arrives while the push is still running is held back on a cold (non-prefetched) chat.
@@ -866,6 +873,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         accountLine=null;
         if(drawer!=null)drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
         addStatusBanner(page);
+        // Sits in the page flow above the transcript: a survey blocks the turn until answered, so
+        // its affordance must stay visible no matter how far the user has scrolled.
+        addSurveyBanner(page);
         FrameLayout center=new FrameLayout(this);
         // After every layout the geometry may have changed (content grew, item collapsed), so the
         // button state is recomputed rather than only when a scroll event happens to fire. When we
@@ -1253,6 +1263,84 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         statusRetry=text("重试",11,Ui.DANGER);statusRetry.setPadding(dp(10),dp(6),dp(2),dp(6));statusRetry.setClickable(true);statusRetry.setOnClickListener(v->retryConnection());statusBanner.addView(statusRetry);
         parent.addView(statusBanner,new LinearLayout.LayoutParams(-1,-2));
     }
+    /**
+     * Survey banner above the transcript. The plugin parks the tool call until an answer arrives,
+     * so the conversation is blocked: the affordance has to be reachable without scrolling, and it
+     * must not be rebuilt as part of the message list.
+     */
+    private void addSurveyBanner(LinearLayout parent){
+        surveyBanner=column();
+        LinearLayout card=row();
+        card.setPadding(dp(12),dp(10),dp(12),dp(10));
+        card.setBackground(design.shape(Ui.TINT,16,ACCENT));
+        card.setClickable(true);card.setFocusable(true);
+        FrameLayout disc=new FrameLayout(this);
+        disc.setBackground(design.shape(Ui.SURFACE,18,0));
+        disc.addView(design.icon("question",ACCENT,20),new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));
+        card.addView(disc,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        LinearLayout words=column();
+        LinearLayout.LayoutParams wordsParams=new LinearLayout.LayoutParams(0,-2,1);wordsParams.leftMargin=dp(10);
+        words.addView(design.heading("有问卷待回答",14));
+        surveyBannerSub=text("",12,MUTED);
+        surveyBannerSub.setSingleLine(true);surveyBannerSub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subParams=new LinearLayout.LayoutParams(-1,-2);subParams.topMargin=dp(2);
+        words.addView(surveyBannerSub,subParams);
+        card.addView(words,wordsParams);
+        TextView action=text("去回答",13,ACCENT);
+        action.setTypeface(design.medium());
+        action.setPadding(dp(14),dp(7),dp(14),dp(7));
+        action.setBackground(design.shape(Ui.SURFACE,16,0));
+        card.addView(action);
+        card.setContentDescription("有问卷待回答，点击作答");
+        card.setOnClickListener(v->openSurveySheet(pendingSurveyRow()));
+        surveyBanner.addView(card);
+        surveyBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams outer=new LinearLayout.LayoutParams(-1,-2);
+        outer.setMargins(dp(12),dp(6),dp(12),dp(2));
+        parent.addView(surveyBanner,outer);
+    }
+
+    /** The newest survey whose tool call is still parked, or null. */
+    private Transcript.Row pendingSurveyRow(){
+        if(c==null||c.transcript==null)return null;
+        List<Transcript.Row> rows=c.transcript.rows();
+        for(int i=rows.size()-1;i>=0;i--){
+            Transcript.Row row=rows.get(i);
+            if(!SurveySheet.pending(row))continue;
+            if(answeredSurveys.contains(SurveySheet.idOf(row)))continue;
+            return row;
+        }
+        return null;
+    }
+
+    /** Cheap enough for every stream tick: only the visibility flip and two labels change. */
+    private void updateSurveyBanner(){
+        if(surveyBanner==null)return;
+        Transcript.Row row=pendingSurveyRow();
+        String key=row==null?"":row.id+"/"+SurveySheet.title(row);
+        if(key.equals(surveyBannerKey))return;
+        surveyBannerKey=key;
+        if(row==null){surveyBanner.setVisibility(View.GONE);return;}
+        String name=SurveySheet.title(row);
+        surveyBannerSub.setText(name.isEmpty()?"有一份问卷等待你的回答":name);
+        surveyBanner.setVisibility(View.VISIBLE);
+    }
+
+    /** Opens the survey form over the conversation; the row stays in the transcript as a link. */
+    void openSurveySheet(Transcript.Row row){
+        if(row==null||c==null)return;
+        final String id=SurveySheet.idOf(row);
+        SurveySheet.open(this,c,row,answered->{
+            if(answered)answeredSurveys.add(id);
+            surveyBannerKey="";
+            updateSurveyBanner();
+            if(adapter!=null)adapter.update(c.transcript.rows());
+        });
+    }
+
+    /** Shares the panel bookkeeping, so leaving the chat closes an open survey with the rest. */
+    void trackSurveySheet(BottomSheetDialog dialog){trackPanel(dialog,null);}
+
     private void loadHomeChats(){
         c.refreshChats(
             ()->{if(homeRefresh!=null)homeRefresh.setRefreshing(false);
@@ -1489,7 +1577,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         if(transitionRunning&&deferFirstChatPaint&&chatFirstPaintDone){pendingChatPaint=true;return;}
         String header=c.chat==null?"QwenPaw":Json.str(c.chat,"name","新对话");
         if(!title.getText().toString().equals(header)){title.setText(header);titleBox.setContentDescription(header+"，点击打开对话操作");}
-        updateStatus();String modelLabel=currentModelLabel();if(!modelButton.getText().toString().equals(modelLabel))modelButton.setText(modelLabel);
+        updateStatus();updateSurveyBanner();String modelLabel=currentModelLabel();if(!modelButton.getText().toString().equals(modelLabel))modelButton.setText(modelLabel);
         boolean modelLocked=c.running||c.busy||c.thinkingLoading;modelButton.setEnabled(!modelLocked);
         // The chip icon mirrors the active Loop mode, matching what the Loop panel shows.
         String loopLabel=loopShortName(c.selectedLoop);

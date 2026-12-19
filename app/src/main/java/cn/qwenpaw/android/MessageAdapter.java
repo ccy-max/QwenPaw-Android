@@ -488,12 +488,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         // it poured raw command JSON into the transcript. Details stay one tap away.
         boolean open=c.expanded.getOrDefault(r.id,false);
 
-        if(survey){
-            h.box.setPadding(activity.dp(8),activity.dp(4),activity.dp(8),activity.dp(6));
-            h.box.setBackground(null);
-            h.box.addView(new QuestionnaireView(activity,c,this,r).build());
-            return;
-        }
+        if(survey){renderSurveyRow(h,r);return;}
         if(media){
             // view_image: show the actual picture inline instead of the raw JSON payload.
             LinearLayout body=ui.column();body.setBackground(ui.shape(Ui.SOFT,14,0));
@@ -534,6 +529,34 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             addThinkingPreview(h,h.box,r);
         }
     }
+
+    /**
+     * A survey is a conversation-level event, not something the reply "contains": the transcript
+     * keeps one quiet line that reopens the sheet, while the pending banner at the top of the chat
+     * carries the "go answer" affordance. Rendering the whole form here pushed every later turn off
+     * screen and re-rendered it on every stream tick.
+     */
+    private void renderSurveyRow(Holder h,Transcript.Row r){
+        Ui ui=activity.design;
+        boolean pending=SurveySheet.pending(r);
+        h.box.setPadding(activity.dp(12),activity.dp(3),activity.dp(12),activity.dp(3));
+        LinearLayout line=ui.row();
+        line.setMinimumHeight(activity.dp(44));
+        line.setPadding(activity.dp(12),activity.dp(8),activity.dp(10),activity.dp(8));
+        line.setBackground(ui.shape(Ui.SOFT,14,0));
+        line.addView(ui.icon("question",pending?Ui.ACCENT:Ui.MUTED,17));
+        TextView label=ui.text(SurveySheet.label(r),12,pending?Ui.INK:Ui.MUTED);
+        label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(activity.dp(8),0,activity.dp(6),0);
+        line.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        TextView action=ui.text(pending?"去回答":"查看",12,pending?Ui.ACCENT:Ui.MUTED);
+        action.setTypeface(ui.medium());
+        line.addView(action);
+        line.setContentDescription(SurveySheet.label(r)+(pending?"，点击作答":"，点击查看"));
+        line.setOnClickListener(v->activity.openSurveySheet(r));
+        h.box.addView(line);
+    }
+
 
     /** Footer under an open segment; opens the full timeline for that segment. */
     private void renderProcessMore(Holder h,Transcript.Row r){
