@@ -206,7 +206,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void openRecovery(){screen="recovery";startActivity(new Intent(this,UpdateRecoveryActivity.class));finish();}
     @Override protected void onStart(){super.onStart();if(c!=null&&!isFinishing())c.attach(this);ui.postDelayed(()->{if(!isFinishing()&&!isDestroyed())updater.check(false);},1500);}
-    @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();if("home".equals(screen))refreshInboxUnread();}
+    @Override protected void onResume(){super.onResume();lastNavigation.clear();applyKeepScreenOn();if(updater!=null&&!isFinishing())updater.resume();if("home".equals(screen))refreshInboxUnread();if(c!=null&&c.loggedIn)c.refreshPlugins();}
     @Override protected void onStop(){if(c!=null){c.saveDraft();c.detach(this);}super.onStop();}
     @Override protected void onDestroy(){releasePromptOptimize();if(updater!=null)updater.close();if(activePopup!=null)activePopup.dismiss();if(activePanel!=null)activePanel.dismiss();ui.removeCallbacksAndMessages(null);if(list!=null)list.setAdapter(null);if(homeList!=null)homeList.setAdapter(null);super.onDestroy();}
     @Override protected void onNewIntent(Intent intent){
@@ -997,6 +997,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         optimizeButton.setRippleColor(android.content.res.ColorStateList.valueOf(0x18326450));
         optimizeButton.setIconSize(dp(20));
         ((MaterialButton)optimizeButton).setIcon(new Ui.Glyph("spark",Ui.MUTED));
+        optimizeButton.setVisibility(c!=null&&c.promptOptimizerInstalled?View.VISIBLE:View.GONE);
         tools.addView(optimizeButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         // 输入框旁的“展开”把草稿带到全屏编辑器，长消息不必在四行里挤着写。
         tools.addView(design.iconButton("全屏输入","expand",v->fullscreenInput()));
@@ -1546,7 +1547,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         ((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));
         send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));
         if(optimizeButton!=null){
-            boolean canOptimize=!promptOptimizeBusy && !c.running && !c.stopping() && !c.busy && c.uploads==0 && !c.draft.isBlank();
+            boolean show=c!=null&&c.promptOptimizerInstalled;
+            optimizeButton.setVisibility(show?View.VISIBLE:View.GONE);
+            boolean canOptimize=show && !promptOptimizeBusy && !c.running && !c.stopping() && !c.busy && c.uploads==0 && !c.draft.isBlank();
             optimizeButton.setEnabled(canOptimize);
             ((MaterialButton)optimizeButton).setIcon(new Ui.Glyph("spark",canOptimize?ACCENT:Ui.MUTED));
         }

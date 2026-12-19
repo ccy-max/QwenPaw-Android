@@ -35,6 +35,9 @@ public final class ChatController {
      *  skip re-projecting (sorting/grouping) the list on every stream tick. */
     public int chatsVersion,groupsVersion;
     public boolean chatGroupsLoading=false;
+    /** Server plugin availability; plugin-only UI (prompt optimizer) stays hidden until detected. */
+    public boolean promptOptimizerInstalled=false;
+    private boolean pluginsLoading=false;
     /** True when the current status should render as an error banner rather than progress. */
     public boolean statusError=false;
     /**
@@ -374,7 +377,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -447,6 +450,20 @@ public final class ChatController {
         }else approvalLevel=setting("level",approvalLevel);
         refreshCommands();
         refreshThinking();
+        refreshPlugins();
+    }
+    /** Detects the prompt-optimizer-plus plugin; failures leave the plugin UI hidden. */
+    public void refreshPlugins() {
+        if(!loggedIn||pluginsLoading)return;
+        pluginsLoading=true;
+        task(a->PluginCatalog.list(a.call("GET","/plugins",null)),list->{
+            pluginsLoading=false;
+            boolean available=PromptOptimizerClient.isAvailable(list);
+            if(available!=promptOptimizerInstalled){promptOptimizerInstalled=available;emit();}
+        },e->{
+            pluginsLoading=false;
+            if(e instanceof ApiClient.ApiException a&&a.status==401)failure(e);
+        });
     }
     public void refreshCommands() {
         if(commandsLoading>0)return;

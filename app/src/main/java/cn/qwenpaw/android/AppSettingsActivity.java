@@ -24,6 +24,9 @@ public final class AppSettingsActivity extends AppCompatActivity {
     private LinearLayout body;
     /** True for the row currently being filled, so only interior rows get a hairline. */
     private boolean cardHasRows;
+    /** Plugin-specific settings are only listed when the matching server plugin is installed. */
+    private boolean promptOptimizerAvailable=false;
+    private int pluginCheckSeq;
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -57,9 +60,29 @@ public final class AppSettingsActivity extends AppCompatActivity {
         render();
     }
 
+    @Override protected void onResume(){
+        super.onResume();
+        checkPlugins();
+    }
     @Override protected void onDestroy(){
+        pluginCheckSeq++;
         if(updater!=null)updater.close();
         super.onDestroy();
+    }
+    private void checkPlugins(){
+        ChatController chat=app.chat;
+        if(chat==null||!chat.loggedIn){promptOptimizerAvailable=false;return;}
+        final int seq=++pluginCheckSeq;
+        final ApiClient api=chat.api();
+        new Thread(()->{
+            boolean available=false;
+            try{available=PromptOptimizerClient.isAvailable(api.call("GET","/plugins",null));}catch(Exception ignored){}
+            final boolean value=available;
+            runOnUiThread(()->{
+                if(seq!=pluginCheckSeq||isFinishing()||isDestroyed())return;
+                if(value!=promptOptimizerAvailable){promptOptimizerAvailable=value;render();}
+            });
+        },"plugin-availability").start();
     }
 
     private void render(){
@@ -125,7 +148,7 @@ public final class AppSettingsActivity extends AppCompatActivity {
                 }).show());
         });
         section("插件",()->{
-            action("提示词优化","提示词增强 · 默认模板、模板/变量管理与优化设置",false,
+            if(promptOptimizerAvailable) action("提示词优化","提示词增强 · 默认模板、模板/变量管理与优化设置",false,
                 v->startActivity(new Intent(this,PromptOptimizerSettingsActivity.class)));
             action("插件管理","安装、启用、禁用服务器插件",false,
                 v->startActivity(new Intent(this,PluginsActivity.class)));

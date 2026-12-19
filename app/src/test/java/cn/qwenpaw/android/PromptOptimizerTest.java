@@ -18,6 +18,19 @@ public class PromptOptimizerTest {
         );
     }
 
+    @Test public void detectsPluginAvailabilityOnlyWhenInstalledAndEnabled(){
+        assertTrue(PromptOptimizerClient.isAvailable(Json.arr(
+            Json.obj("id","other","enabled",true),
+            Json.obj("plugin_id","prompt-optimizer-plus","enabled",true))));
+        assertFalse("disabled plugin hides plugin UI",PromptOptimizerClient.isAvailable(Json.arr(
+            Json.obj("id","prompt-optimizer-plus","enabled",false))));
+        assertFalse("missing plugin hides plugin UI",PromptOptimizerClient.isAvailable(Json.arr(
+            Json.obj("id","other","enabled",true))));
+        assertFalse("empty list hides plugin UI",PromptOptimizerClient.isAvailable(new JSONArray()));
+        assertTrue("enveloped /plugins response is normalized",PromptOptimizerClient.isAvailable(Json.obj(
+            "plugins",Json.arr(Json.obj("id","prompt-optimizer-plus")))));
+    }
+
     @Test public void resolvesPreferredTemplateAndFallsBackToBuiltinGeneral(){
         JSONArray all=templates();
         assertEquals("custom-a",PromptOptimizerClient.resolveDefaultTemplateId(all,"custom-a"));

@@ -69,6 +69,15 @@ final class PromptOptimizerClient {
         }
         return new JSONObject();
     }
+    /** True only when the prompt-optimizer-plus plugin is installed and enabled on the server. */
+    static boolean isAvailable(Object pluginsResponse){
+        JSONArray list=PluginCatalog.list(pluginsResponse);
+        for(int i=0;i<list.length();i++){
+            JSONObject p=list.optJSONObject(i);
+            if(p!=null&&PLUGIN_ID.equals(PluginCatalog.id(p)))return p.optBoolean("enabled",true);
+        }
+        return false;
+    }
 
     Call optimizeCall(JSONObject body){ return api.apiCall("POST",PREFIX+"/optimize",body); }
     JSONObject executeOptimize(Call call) throws IOException { return Json.object(api.executeApiCall(call)); }
