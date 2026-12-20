@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Same easing as the in-app home <-> chat push (MainActivity.setRoot):
-     DecelerateInterpolator(1.6f), y = 1 - (1 - t)^3.2. The Activity transitions used to run
-     the platform's fast_out_extra_slow_in curve, which covered most of the distance in the
-     first quarter of the duration and made every other page feel quicker than home <-> chat. -->
-<decelerate xmlns:android="http://schemas.android.com/apk/res/android"
-    android:factor="1.6" />
+     DecelerateInterpolator(1.6f), y = 1 - (1 - t)^3.2, fitted with a cubic Bezier
+     (control points 0.3333/1.0582 and 0.6667/0.9881, max deviation 0.17%).
+     Kept as a pathInterpolator rather than <decelerate factor="1.6"/>: the XML element
+     loaded fine for some builds but left the Activity transitions with no animation at
+     all on device, while this path form is the one already proven to load here. -->
+<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:pathData="M 0,0 C 0.3333,1.0582 0.6667,0.9881 1,1" />
