@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Exact copy of the platform's fast_out_extra_slow_in, which drives the default activity
-     transition. Keeping a local copy avoids depending on whether the framework resource is public. -->
-<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
-    android:pathData="M 0,0 C 0.05, 0, 0.133333, 0.06, 0.166666, 0.4 C 0.208333, 0.82, 0.25, 1, 1, 1" />
+<!-- Same easing as the in-app home <-> chat push (MainActivity.setRoot):
+     DecelerateInterpolator(1.6f), y = 1 - (1 - t)^3.2. The Activity transitions used to run
+     the platform's fast_out_extra_slow_in curve, which covered most of the distance in the
+     first quarter of the duration and made every other page feel quicker than home <-> chat. -->
+<decelerate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:factor="1.6" />

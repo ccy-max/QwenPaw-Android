@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Returning: the previous page slides back from the left, undimming. -->
+<!-- Returning: the previous page slides back from the left. It stays opaque the whole way,
+     matching the in-app pop where the home layer is never faded over the chat page. -->
 <set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
     <translate android:fromXDelta="-25%" android:toXDelta="0"
-        android:duration="420" android:interpolator="@interpolator/paw_page_slide" />
-    <alpha android:fromAlpha="0.86" android:toAlpha="1.0"
         android:duration="420" android:interpolator="@interpolator/paw_page_slide" />
 </set>
