@@ -113,26 +113,44 @@ public final class Transcript {
      */
     public void merge(JSONArray latest) {
         if(latest==null||latest.length()==0)return;
-        // Some server versions regenerate ids on every read; timestamp+role survives that. Keep the
-        // mapping only for the latest merge, so the scan stays proportional to this small page.
-        Map<String,String> stableKeys=new HashMap<>();
+        // Locate what is already in the transcript BEFORE writing anything:
+        //  - the client receipt keys the optimistic bubble the user just sent;
+        //  - timestamp+role survives servers that regenerate top-level ids on every read, and is
+        //    queued per key because one turn can hold several messages with the same timestamp.
+        // Both let an incoming message update its entry IN PLACE. Re-keying it (remove + put) moved
+        // it to the tail of the Transcript map — past the reply that streamed in while the message
+        // was being sent, so the user's bubble surfaced below that reply once the turn settled.
+        Map<String,String> byReceipt=new HashMap<>();
+        Map<String,Deque<String>> byStable=new HashMap<>();
         for(Map.Entry<String,JSONObject> entry:messages.entrySet()){
-            String stable=stableKey(entry.getValue());
-            if(!stable.isEmpty())stableKeys.put(stable,entry.getKey());
+            JSONObject message=entry.getValue();
+            String receipt=clientReceipt(message);
+            if(!receipt.isEmpty())byReceipt.putIfAbsent(receipt,entry.getKey());
+            String stable=stableKey(message);
+            if(!stable.isEmpty())byStable.computeIfAbsent(stable,k->new ArrayDeque<>()).add(entry.getKey());
         }
         for(int i=0;i<latest.length();i++){
             JSONObject message=Json.object(latest.opt(i));
+            String key=null;
             String receipt=clientReceipt(message);
-            if(!receipt.isEmpty()&&messages.containsKey(receipt)){
-                // The optimistic bubble is keyed by the client receipt; the server stores its own id.
-                messages.remove(receipt);deliveries.remove(receipt);
+            if(!receipt.isEmpty()){
+                if(messages.containsKey(receipt))key=receipt;
+                else key=byReceipt.get(receipt);
+                if(key!=null)deliveries.remove(receipt);
             }
-            String stable=stableKey(message),oldKey=stable.isEmpty()?null:stableKeys.get(stable);
-            String incomingId=id(message,"");
-            if(oldKey!=null&&!oldKey.equals(incomingId)){
-                messages.remove(oldKey);
+            if(key==null){
+                String stable=stableKey(message);
+                Deque<String> queue=stable.isEmpty()?null:byStable.get(stable);
+                while(queue!=null&&!queue.isEmpty()){
+                    String candidate=queue.pollFirst();
+                    if(messages.containsKey(candidate)){key=candidate;break;}
+                }
             }
-            snapshot(message,"merge-"+i);
+            if(key==null){
+                String incomingId=id(message,"");
+                if(!incomingId.isEmpty()&&messages.containsKey(incomingId))key=incomingId;
+            }
+            snapshot(message,"merge-"+i,key);
         }
         rowsCache=null;rowsRevision=-1;
     }
@@ -251,8 +269,13 @@ public final class Transcript {
         if(changed)revision++;
     }
     private String id(JSONObject m,String fallback) { String id=Json.str(m,"id"); if(id.isEmpty()) id=Json.str(m,"msg_id",fallback); return id; }
-    private void snapshot(JSONObject message,String fallback) {
-        revision++;String key=id(message,fallback); dropLive(key); JSONObject existing=messages.get(key);
+    private void snapshot(JSONObject message,String fallback) { snapshot(message,fallback,null); }
+    /**
+     * @param keepKey existing entry to update in place; null derives the key from the message id.
+     *                An existing key keeps its LinkedHashMap slot, so the transcript order holds.
+     */
+    private void snapshot(JSONObject message,String fallback,String keepKey) {
+        revision++;String key=keepKey!=null?keepKey:id(message,fallback); dropLive(key); JSONObject existing=messages.get(key);
         JSONObject next=existing==null?new JSONObject():Json.copy(existing);
         for(Iterator<String> it=message.keys();it.hasNext();) { String k=it.next(); if(!message.isNull(k)) Json.put(next,k,message.opt(k)); }
         Json.put(next,"id",key); messages.put(key,next);
