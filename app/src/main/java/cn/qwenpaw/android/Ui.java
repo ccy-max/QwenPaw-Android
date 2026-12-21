@@ -500,6 +500,7 @@ final class Ui {
             case "rotate"->"M4,12a8,8 0,1 0,2.5-5.8 M4,4V9H9";
             case "file"->"M13,3H5V21H19V9Z M13,3V9H19 M8,13H16 M8,17H13";
             case "copy"->"M9,8H20V21H9Z M5,16H3V3H14V5";
+            case "share"->"M12,16V3 M7,8L12,3L17,8 M6,13H4V21H20V13H18";
             case "download"->"M12,3V16 M7,11L12,16L17,11 M4,17V21H20V17";
             case "search"->"M10,3a7,7 0,1 0,0.01,0 M15,15L21,21";
             case "folder"->"M3,6H9L11,8H21V20H3Z";

@@ -1,8 +1,10 @@
 package cn.qwenpaw.android;
 
+import android.content.Context;
 import android.text.Spannable;
 import android.text.Spanned;
 import android.text.TextPaint;
+import java.util.function.Consumer;
 import io.noties.markwon.*;
 import io.noties.markwon.ext.tables.TablePlugin;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
@@ -12,7 +14,10 @@ import org.commonmark.node.Code;
 /** Shared renderer for chat messages and attachment previews. */
 final class ChatMarkdown {
     private ChatMarkdown() {}
-    static Markwon create(MainActivity activity){return build(activity,true);}
+    static Markwon create(MainActivity activity){return build(activity,true,activity::openLink);}
+
+    /** Renderer for a standalone document page; links open through the supplied handler. */
+    static Markwon createForPage(Context context,Consumer<String> linkOpener){return build(context,true,linkOpener);}
 
     /**
      * Renderer for rows that are still streaming. Tables are deliberately left out: Markwon lays a
@@ -20,7 +25,7 @@ final class ChatMarkdown {
      * seen the moment a table starts arriving. During streaming the pipes stay plain text; the final
      * render (row done) switches back to {@link #create} and formats the real table.
      */
-    static Markwon createStream(MainActivity activity){return build(activity,false);}
+    static Markwon createStream(MainActivity activity){return build(activity,false,activity::openLink);}
 
     /**
      * Inline code chips are ReplacementSpans, so a chip wider than the available line cannot wrap
@@ -38,18 +43,18 @@ final class ChatMarkdown {
         }
         return source;
     }
-    private static Markwon build(MainActivity activity,boolean tables){
-        Markwon.Builder builder=Markwon.builder(activity);
-        if(tables)builder.usePlugin(TablePlugin.create(activity));
-        return builder.usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(activity))
+    private static Markwon build(Context context,boolean tables,Consumer<String> linkOpener){
+        Markwon.Builder builder=Markwon.builder(context);
+        if(tables)builder.usePlugin(TablePlugin.create(context));
+        return builder.usePlugin(StrikethroughPlugin.create()).usePlugin(TaskListPlugin.create(context))
             .usePlugin(new AbstractMarkwonPlugin(){
                 @Override public void configureConfiguration(MarkwonConfiguration.Builder builder){
-                    builder.linkResolver((view,link)->activity.openLink(link));
+                    builder.linkResolver((view,link)->linkOpener.accept(link));
                 }
                 /** Matches the console's type ramp: mono code chips and a compact heading scale. */
                 @Override public void configureTheme(io.noties.markwon.core.MarkwonTheme.Builder builder){
-                    float density=activity.getResources().getDisplayMetrics().density;
-                    float scaled=activity.getResources().getDisplayMetrics().scaledDensity;
+                    float density=context.getResources().getDisplayMetrics().density;
+                    float scaled=context.getResources().getDisplayMetrics().scaledDensity;
                     int code=Math.round(12*scaled);
                     builder.codeBackgroundColor(Ui.CODE_BG).codeTextColor(Ui.INK)
                         .codeTypeface(android.graphics.Typeface.MONOSPACE).codeTextSize(code)
@@ -67,7 +72,7 @@ final class ChatMarkdown {
                  * inline code (fenced code blocks are untouched).
                  */
                 @Override public void configureSpansFactory(MarkwonSpansFactory.Builder builder){
-                    float density=activity.getResources().getDisplayMetrics().density;
+                    float density=context.getResources().getDisplayMetrics().density;
                     int padH=Math.round(4*density),padV=Math.round(1*density),radius=Math.round(4*density),stroke=Math.max(1,Math.round(density));
                     builder.setFactory(Code.class,(configuration,props)->new CodeTagSpan(configuration.theme(),Ui.CODE_BG,Ui.CODE_LINE,padH,padV,radius,stroke));
                 }

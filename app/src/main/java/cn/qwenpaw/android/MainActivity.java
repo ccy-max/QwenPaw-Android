@@ -3090,7 +3090,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 try(OutputStream out=new FileOutputStream(file)){api.downloadBounded(url,out,limit);}
                 File ready=file;
                 c.main.post(()->{if(scope!=c.scope()||isFinishing()||isDestroyed()){ready.delete();return;}
-                    if(kind==AttachmentPreview.Kind.TEXT)showTextPreview(ready,filename);
+                    if(kind==AttachmentPreview.Kind.TEXT)openDocumentViewer(ready,filename);
                     else if(kind==AttachmentPreview.Kind.IMAGE)showImagePreview(ready,filename);
                     else openExternalPreview(ready,filename);
                 });
@@ -3229,43 +3229,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             File ready=file;c.main.post(()->{if(scope==c.scope()&&!isFinishing()&&!isDestroyed())openExternalPreview(ready,name);else ready.delete();});
         }catch(Exception e){if(file!=null)file.delete();c.main.post(()->{if(scope==c.scope())c.failure(e);});}},"large-text-open").start();
     }
-    private void showTextPreview(File file,String name){
-        // Reading and parsing a multi-megabyte document on the main thread froze the transition
-        // before the dialog even appeared. Do both on IO, then only build views here.
-        new Thread(()->{
-            try{
-                byte[] bytes=new byte[(int)file.length()];try(InputStream in=new FileInputStream(file)){
-                    int offset=0,n;while(offset<bytes.length&&(n=in.read(bytes,offset,bytes.length-offset))!=-1)offset+=n;
-                    if(offset!=bytes.length)throw new IOException("文本读取不完整");
-                }
-                final String body=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);file.delete();
-                final boolean isMarkdown=AttachmentPreview.markdown(name);
-                final String display=isMarkdown?body:AttachmentPreview.formatText(name,body);
-                runOnUiThread(()->{if(isFinishing()||isDestroyed())return;showTextPreviewBody(display,isMarkdown,name);});
-            }catch(Exception e){file.delete();runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())c.failure(e);});}
-        },"text-preview").start();
+    /** Open a text/markdown attachment in the full-screen reader (the old paging dialog is gone). */
+    private void openDocumentViewer(File file,String name){
+        Intent intent=new Intent(this,DocumentViewerActivity.class)
+            .putExtra(DocumentViewerActivity.EXTRA_PATH,file.getAbsolutePath())
+            .putExtra(DocumentViewerActivity.EXTRA_NAME,name);
+        try{startActivity(intent);}catch(Exception e){file.delete();c.failure(e);}
     }
-    private void showTextPreviewBody(String display,boolean isMarkdown,String name){
-        io.noties.markwon.Markwon previewMarkdown=isMarkdown?ChatMarkdown.create(this):null;
-        // Parse one page at a time: a 3 MB Markdown document used to be laid out in full before
-        // the dialog showed, and every page carried all of those spans.
-        final int pageSize=isMarkdown?12000:24000;
-        int pages=Math.max(1,(display.length()+pageSize-1)/pageSize);final int[] page={0};
-        LinearLayout box=column();box.setPadding(dp(16),0,dp(16),0);
-        TextView filename=text(name,13,MUTED);box.addView(filename);
-        TextView count=text("",12,MUTED);box.addView(count);
-        ScrollView scroll=new ScrollView(this);TextView content=text("",isMarkdown?15:13,INK);if(!isMarkdown)content.setTypeface(Typeface.MONOSPACE);content.setTextIsSelectable(true);content.setLinkTextColor(Ui.ACCENT);content.setLineSpacing(dp(4),1);scroll.addView(content);
-        box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(400)));
-        LinearLayout controls=row();MaterialButton previous=design.button("上一页",null,false,v->{}),next=design.button("下一页",null,false,v->{});controls.addView(previous);controls.addView(next);box.addView(controls);
-        controls.setVisibility(pages>1?View.VISIBLE:View.GONE);count.setVisibility(pages>1?View.VISIBLE:View.GONE);
-        Runnable render=()->{
-            int start=page[0]*pageSize;int end=Math.min(display.length(),start+pageSize);
-            CharSequence slice=display.subSequence(start,end);
-            if(isMarkdown)previewMarkdown.setParsedMarkdown(content,previewMarkdown.toMarkdown(slice.toString()));else content.setText(slice);
-            count.setText("第 "+(page[0]+1)+" / "+pages+" 页");previous.setEnabled(page[0]>0);next.setEnabled(page[0]<pages-1);scroll.scrollTo(0,0);
-        };
-        previous.setOnClickListener(v->{page[0]--;render.run();});next.setOnClickListener(v->{page[0]++;render.run();});render.run();
-        new MaterialAlertDialogBuilder(this).setTitle("预览").setView(box).setPositiveButton("关闭",null).show();
+    private void showTextPreview(File file,String name){
+        // Kept for compatibility with any caller still using the dialog path; prefer the reader.
+        openDocumentViewer(file,name);
     }
     private void showImagePreview(File file,String name){
         // Decoding a 2048px JPEG on the main thread stalls the transition; keep the dialog itself
