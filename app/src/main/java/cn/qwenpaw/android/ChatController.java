@@ -37,6 +37,9 @@ public final class ChatController {
     public boolean chatGroupsLoading=false;
     /** Server plugin availability; plugin-only UI (prompt optimizer) stays hidden until detected. */
     public boolean promptOptimizerInstalled=false;
+    /** question-modal plugin availability; gates the survey presence heartbeat. */
+    public boolean questionModalInstalled=false;
+    private long lastPresenceHeartbeat=0;
     private boolean pluginsLoading=false;
     /** True when the current status should render as an error banner rather than progress. */
     public boolean statusError=false;
@@ -388,7 +391,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;questionModalInstalled=false;lastPresenceHeartbeat=0;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -470,7 +473,10 @@ public final class ChatController {
         task(a->PluginCatalog.list(a.call("GET","/plugins",null)),list->{
             pluginsLoading=false;
             boolean available=PromptOptimizerClient.isAvailable(list);
-            if(available!=promptOptimizerInstalled){promptOptimizerInstalled=available;emit();}
+            boolean questionModal=QuestionModalClient.isAvailable(list);
+            if(available!=promptOptimizerInstalled||questionModal!=questionModalInstalled){
+                promptOptimizerInstalled=available;questionModalInstalled=questionModal;emit();
+            }
         },e->{
             pluginsLoading=false;
             if(e instanceof ApiClient.ApiException a&&a.status==401)failure(e);
@@ -1406,9 +1412,24 @@ public final class ChatController {
         if(foreground && loggedIn){
             if(active)pollApprovals();
             if(active?pollTick++%5==0:pollTick++%2==0)refreshChats(false,true,null,null);
+            heartbeatPresence();
         }
         if(foreground)main.postDelayed(this,active?3000:30000);
     }};
+    /**
+     * The question-modal plugin decides 「PC 端打开 vs 后台运行」 from a 120s presence window;
+     * while the app is in front it beats every ~45s so reminders pick the front-end channel.
+     */
+    private void heartbeatPresence() {
+        if(!questionModalInstalled||chat==null)return;
+        long now=SystemClock.elapsedRealtime();
+        if(now-lastPresenceHeartbeat<45000)return;
+        lastPresenceHeartbeat=now;
+        final String sessionId=Json.str(chat,"session_id");
+        if(sessionId.isEmpty())return;
+        final ApiClient client=api();
+        io.execute(()->{try{new QuestionModalClient(client).heartbeat(sessionId);}catch(Exception ignored){}});
+    }
     private boolean chatListedRunning() {
         if(chat==null)return false;String id=chat.optString("id");
         for(int i=0;i<chats.length();i++){JSONObject item=chats.optJSONObject(i);if(item!=null && id.equals(Json.str(item,"id")))return "running".equals(Json.str(item,"status"));}
