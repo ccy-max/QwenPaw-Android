@@ -144,4 +144,28 @@ public class ProtocolTest {
         Transcript stream=new Transcript(),history=new Transcript();JSONArray messages=syntheticMessages();stream.accept(Json.obj("object","response","status","completed","output",messages));history.history(messages);
         List<String> left=new ArrayList<>(),right=new ArrayList<>();for(Transcript.Row r:stream.rows())if(!r.role.equals("user"))left.add(r.kind+":"+r.text+":"+r.url);for(Transcript.Row r:history.rows())if(!r.role.equals("user"))right.add(r.kind+":"+r.text+":"+r.url);assertEquals(right,left);
     }
+
+    @Test public void replayOverflowRequestsHistoryResyncInsteadOfErrorRow(){
+        Transcript t=new Transcript();
+        t.accept(Json.obj("type","reconnect_required","reason","buffer_overflow"));
+        assertTrue(t.resyncRequired);assertTrue("overflow is not a generation error",t.error.isEmpty());
+        assertTrue(t.consumeResyncRequired());assertFalse(t.resyncRequired);assertFalse(t.consumeResyncRequired());
+        t.accept(Json.obj("error","Live replay exceeded its capacity. Persisted history remains available after the run finishes."));
+        assertTrue(t.resyncRequired);assertTrue(t.error.isEmpty());
+    }
+    @Test public void runningReplayInterleavesWithSteerMessagesByTranscriptPosition(){
+        Transcript t=new Transcript();
+        t.history(Json.arr(
+            Json.obj("id","u0","role","user","status","completed","content",Json.arr(Json.obj("type","text","text","start")),
+                "metadata",Json.obj("qwenpaw_transcript_position",Json.obj("turn_id","turn-1","ordinal",0))),
+            Json.obj("id","u1","role","user","status","completed","content",Json.arr(Json.obj("type","text","text","steer")),
+                "metadata",Json.obj("qwenpaw_transcript_position",Json.obj("turn_id","turn-1","ordinal",2)))
+        ));
+        t.resumeTurn();
+        t.accept(Json.obj("id","a1","object","message","role","assistant","type","message","status","completed",
+            "content",Json.arr(Json.obj("type","text","text","reply")),
+            "metadata",Json.obj("qwenpaw_transcript_position",Json.obj("turn_id","turn-1","ordinal",1))));
+        List<String> texts=new ArrayList<>();for(Transcript.Row r:t.rows())texts.add(r.text);
+        assertEquals(List.of("start","reply","steer"),texts);
+    }
 }

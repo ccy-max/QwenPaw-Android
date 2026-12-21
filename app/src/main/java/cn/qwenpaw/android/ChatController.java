@@ -22,7 +22,8 @@ public final class ChatController {
     private Listener listener;
     private Call stream;
     private final ChatTurn turn=new ChatTurn();
-    private Runnable reconnectTask, stopCheckTask;
+    private Runnable reconnectTask, stopCheckTask, overflowTask;
+    private boolean overflowWaiting;
     private long settleRevision, stopDrainUntil;
     private int stopChecks;
     private long generation=0;
@@ -391,7 +392,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;questionModalInstalled=false;lastPresenceHeartbeat=0;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";overflowWaiting=false;cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;questionModalInstalled=false;lastPresenceHeartbeat=0;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -1179,10 +1180,10 @@ public final class ChatController {
         // The token is decrypted on IO during cold start. Sending in that tiny window used to
         // create an ApiClient with an empty token; wait for the ready flag instead.
         if(!tokenReady){main.postDelayed(()->startStream(body,reconnecting),80);return;}
-        cancelRecovery();settleRevision++;
+        cancelRecovery();settleRevision++;overflowWaiting=false;
         if(!reconnecting || !turn.active())turn.begin();
         long turnId=turn.id();
-        long target=generation;ApiClient client=api();Call call=client.stream(body);stream=call;running=true;streamHardReject=false;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";
+        long target=generation;ApiClient client=api();Call call=client.stream(body,reconnecting);stream=call;running=true;streamHardReject=false;if(!reconnecting)streamReachedServer=false;statusError=false;status=reconnecting?"正在恢复连接…":compacting?"正在压缩上下文…":"正在回复…";
         if(reconnecting){reconnectVisibleAt=SystemClock.elapsedRealtime()+5000;main.postDelayed(this::emit,5150);}else reconnectVisibleAt=0;
         emit();
         recovery.streamStarted(reconnecting,SystemClock.elapsedRealtime());startWatchdog(turnId,call);
@@ -1285,7 +1286,11 @@ public final class ChatController {
                 else scheduleStopCheck(turnId);
                 return;
             }
-            if(!remoteStatus.equals("idle")) {scheduleReconnect(turnId);return;}
+            if(!remoteStatus.equals("idle")) {
+                if(transcript.consumeResyncRequired())waitReplayOverflow(turnId,chatId);
+                else scheduleReconnect(turnId);
+                return;
+            }
             if(transcript.cancelled){finishStopped(turnId);return;}
             // Only an idle run needs the full history; running checks stay on the lightweight endpoint.
             task(a->Json.object(a.call("GET",ChatHistory.detailPath(chatId),null)),r->{
@@ -1332,6 +1337,47 @@ public final class ChatController {
     private void cancelRecovery() {
         if(reconnectTask!=null)main.removeCallbacks(reconnectTask);reconnectTask=null;
         if(stopCheckTask!=null)main.removeCallbacks(stopCheckTask);stopCheckTask=null;
+        if(overflowTask!=null)main.removeCallbacks(overflowTask);overflowTask=null;
+    }
+    /**
+     * The server's bounded live replay overflowed, so reconnecting can never recover this turn.
+     * Wait for the run to end and then load the complete persisted history; retrying the stream
+     * only produced the silent reconnect loop that left the chat stuck on loading dots.
+     */
+    private void waitReplayOverflow(long turnId,String chatId) {
+        if(!turn.canReconnect(turnId))return;
+        overflowWaiting=true;statusError=false;
+        status="实时过程过长，服务器已停止回放；本轮结束后将自动加载完整内容";emit();
+        scheduleOverflowCheck(turnId,chatId);
+    }
+    private void scheduleOverflowCheck(long turnId,String chatId) {
+        if(overflowTask!=null)main.removeCallbacks(overflowTask);
+        long target=generation;
+        overflowTask=()->{
+            overflowTask=null;
+            if(target!=generation || !turn.current(turnId) || chat==null || !chatId.equals(chat.optString("id")))return;
+            task(a->remoteStatus(a,chatId,true),s->{
+                if(target!=generation || !turn.current(turnId) || chat==null || !chatId.equals(chat.optString("id")))return;
+                if(s.equals("idle")){long revision=++settleRevision;loadOverflowHistory(turnId,chatId,revision);}
+                else scheduleOverflowCheck(turnId,chatId);
+            },e->{
+                if(target!=generation || !turn.current(turnId))return;
+                if(e instanceof ApiClient.ApiException x && (x.status==401 || x.status==403)){failure(e);return;}
+                scheduleOverflowCheck(turnId,chatId);
+            });
+        };
+        main.postDelayed(overflowTask,3000);
+    }
+    private void loadOverflowHistory(long turnId,String chatId,long revision) {
+        long target=generation;
+        task(a->Json.object(a.call("GET",ChatHistory.detailPath(chatId),null)),r->{
+            if(target!=generation || !turn.current(turnId) || revision!=settleRevision)return;
+            overflowWaiting=false;settleIdle(turnId,null,r);
+        },e->{
+            if(target!=generation || !turn.current(turnId) || revision!=settleRevision)return;
+            if(e instanceof ApiClient.ApiException x && (x.status==401 || x.status==403)){failure(e);return;}
+            scheduleOverflowCheck(turnId,chatId);
+        });
     }
     private void scheduleReconnect(long turnId) {
         if(!turn.canReconnect(turnId))return;
@@ -1391,8 +1437,24 @@ public final class ChatController {
         turn.finish(turnId);cancelRecovery();settleRevision++;
         // Only detach a stalled subscription after idle was confirmed and the drain grace elapsed.
         Call old=stream;stream=null;if(old!=null)old.cancel();
-        transcript.finish(true);running=false;pendingReceipt="";clearPending();compacting=false;endSteer();
+        overflowWaiting=false;transcript.finish(true);running=false;pendingReceipt="";clearPending();compacting=false;endSteer();
         statusError=false;status=confirmed?"已停止":"任务已结束";emit();refreshLoop();refreshChats(false);pollApprovals();flushQueue();
+        // The SSE may have ended (or never replayed) before the final tool outputs; reload the
+        // persisted turn so the work done before Stop is visible instead of just the user bubbles.
+        resyncHistoryAfterStop(Json.str(chat,"id"));
+    }
+    private void resyncHistoryAfterStop(String chatId) {
+        if(chatId==null || chatId.isEmpty())return;
+        long target=generation;
+        task(a->Json.object(a.call("GET",ChatHistory.detailPath(chatId),null)),r->{
+            if(target!=generation || chat==null || !chatId.equals(chat.optString("id")) || running)return;
+            JSONArray history=Json.array(r.opt("messages"));if(history.length()==0)return;
+            JSONObject meta=Json.object(r.opt("history"));
+            historyNextBefore=Json.str(meta,"next_before");
+            historyHasMore=meta.optBoolean("has_more",false)&&!historyNextBefore.isEmpty();
+            historyCache.put(chatId,history);historyStamp.put(chatId,historyStamp(history));historySavedAt.put(chatId,System.currentTimeMillis());
+            transcript.merge(history);emit();
+        },e->{});
     }
     public void refreshLoop() {
         if(chat==null)return;String path="/loops/status?chat_id="+ApiClient.enc(chat.optString("id"));

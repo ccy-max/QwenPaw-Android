@@ -29,6 +29,8 @@ public final class Transcript {
         liveTexts.keySet().removeIf(key->key.startsWith(prefix));
     }
     public String error="", usage="";
+    /** Server asked for a history resync because its live replay buffer overflowed. */
+    public boolean resyncRequired=false;
     public UsageSnapshot metrics;
     public boolean liveMetrics;
     public boolean terminal, cancelled;
@@ -48,9 +50,9 @@ public final class Transcript {
     private String rowsError=null;
     /** True when a previously opened chat still has its messages in memory. */
     public boolean hasHistory() {return !messages.isEmpty();}
-    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();liveTexts.clear();deliveries.clear();steerStates.clear();steerReasons.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
+    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();liveTexts.clear();deliveries.clear();steerStates.clear();steerReasons.clear();error="";resyncRequired=false;usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
     private int lastTurn() {int turn=-1;for(JSONObject message:messages.values())if(Json.str(message,"role").equals("user"))turn++;return turn;}
-    public void beginTurn() {revision++;if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
+    public void beginTurn() {revision++;if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";resyncRequired=false;terminal=false;cancelled=false;closed=false;liveMetrics=false; }
     /**
      * Re-attaches to a turn that is still running on the server.
      *
@@ -60,8 +62,10 @@ public final class Transcript {
      */
     public void resumeTurn() {
         revision++;endedTurns.remove(lastTurn());
-        sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false;
+        sequences.clear();error="";resyncRequired=false;terminal=false;cancelled=false;closed=false;liveMetrics=false;
     }
+    /** Reads and clears the server's resync request once it has been handled. */
+    public boolean consumeResyncRequired() {boolean value=resyncRequired;resyncRequired=false;return value;}
     public void finish(boolean stopped) {revision++;terminal=true;closed=true;endedTurns.add(lastTurn());if(stopped){cancelled=true;stoppedTurns.add(lastTurn());}}
     public int revision(){return revision;}
     /** Builds rows off the main thread; the result is handed back through history(items, rows). */
@@ -327,8 +331,46 @@ public final class Transcript {
         revision++;String key=keepKey!=null?keepKey:id(message,fallback); dropLive(key); JSONObject existing=messages.get(key);
         JSONObject next=existing==null?new JSONObject():Json.copy(existing);
         for(Iterator<String> it=message.keys();it.hasNext();) { String k=it.next(); if(!message.isNull(k)) Json.put(next,k,message.opt(k)); }
-        Json.put(next,"id",key); messages.put(key,next);
+        Json.put(next,"id",key);
+        if(existing==null){messages.put(key,next);placeByTranscriptPosition(key,next);}else messages.put(key,next);
         UsageSnapshot found=UsageSnapshot.metadata(next);if(found!=null&&!liveMetrics){metrics=UsageSnapshot.merge(metrics,found);usage=metrics.usage.toString();}
+    }
+    /**
+     * Reinserts a newly arrived message at its persisted transcript ordinal.
+     *
+     * <p>While a turn runs, the history endpoint only returns its user messages (including steers),
+     * and the missing assistant/tool messages arrive later through SSE replay or a settled history
+     * merge. Appending them would put every assistant step after the last steer; ordering by
+     * qwenpaw_transcript_position keeps each reply between the user messages that produced it.
+     */
+    private void placeByTranscriptPosition(String key,JSONObject message) {
+        String[] pos=transcriptPosition(message);if(pos==null)return;
+        String turnId=pos[0];int ordinal;
+        try{ordinal=Integer.parseInt(pos[1]);}catch(NumberFormatException e){return;}
+        String beforeKey=null;
+        for(Map.Entry<String,JSONObject> entry:messages.entrySet()){
+            if(entry.getKey().equals(key))continue;
+            String[] other=transcriptPosition(entry.getValue());
+            if(other==null||!turnId.equals(other[0]))continue;
+            int otherOrdinal;
+            try{otherOrdinal=Integer.parseInt(other[1]);}catch(NumberFormatException e){continue;}
+            if(otherOrdinal>ordinal){beforeKey=entry.getKey();break;}
+        }
+        if(beforeKey==null)return;
+        LinkedHashMap<String,JSONObject> reordered=new LinkedHashMap<>(messages.size()+1);
+        for(Map.Entry<String,JSONObject> entry:messages.entrySet()){
+            if(entry.getKey().equals(key))continue;
+            if(entry.getKey().equals(beforeKey))reordered.put(key,message);
+            reordered.put(entry.getKey(),entry.getValue());
+        }
+        if(!reordered.containsKey(key))reordered.put(key,message);
+        messages.clear();messages.putAll(reordered);
+    }
+    private static String[] transcriptPosition(JSONObject message){
+        JSONObject meta=Json.object(message.opt("metadata"));
+        JSONObject pos=Json.object(meta.opt("qwenpaw_transcript_position"));
+        String turn=Json.str(pos,"turn_id"),ordinal=Json.str(pos,"ordinal");
+        return turn.isEmpty()||ordinal.isEmpty()?null:new String[]{turn,ordinal};
     }
     public void accept(JSONObject e) {
         String object=Json.str(e,"object"), type=Json.str(e,"type"), status=Json.str(e,"status");
@@ -336,7 +378,14 @@ public final class Transcript {
         // onto what is already shown instead of replacing it. A context-only event must not claim live
         // ownership, otherwise it blocks the authoritative history snapshot from filling the cache rate.
         if(type.equals("turn_usage")) { UsageSnapshot found=UsageSnapshot.parse(e);if(found!=null){metrics=UsageSnapshot.merge(metrics,found);usage=metrics.usage.toString();if(found.hasUsage())liveMetrics=true;}return; }
-        if(type.equals("error") || (!e.isNull("error") && e.has("error"))) error=Json.text(e.opt("error"));
+        if(type.equals("reconnect_required")){resyncRequired=true;return;}
+        if(type.equals("error") || (!e.isNull("error") && e.has("error"))){
+            String message=Json.text(e.opt("error"));
+            // The server's live replay copy overflowed; retrying the stream cannot recover this
+            // turn, so wait for it to finish and resync the persisted history instead.
+            if(message.contains("Live replay exceeded") || message.contains("replay exceeded")){resyncRequired=true;return;}
+            error=message;
+        }
         if(type.equals("replay_end") || type.equals("heartbeat")) return;
         if(e.has("sequence_number") && !sequences.add(e.optLong("sequence_number"))) return;
         if(object.equals("response")) {

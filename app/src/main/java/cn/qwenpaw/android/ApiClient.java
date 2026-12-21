@@ -114,7 +114,15 @@ public final class ApiClient {
             return raw.isEmpty()?new JSONObject():Json.parse(raw);
         }
     }
-    public Call stream(JSONObject body) { return STREAM.newCall(request(url("/console/chat")).header("Accept","text/event-stream").post(RequestBody.create(body.toString(),JSON)).build()); }
+    public Call stream(JSONObject body) {return stream(body,false);}
+    /**
+     * {@code materializedReplay} asks the server for its durable replay snapshot on reconnect
+     * (same query parameter the web console uses). Older servers ignore it.
+     */
+    public Call stream(JSONObject body,boolean materializedReplay) {
+        String path=materializedReplay?"/console/chat?materialized_replay=1":"/console/chat";
+        return STREAM.newCall(request(url(path)).header("Accept","text/event-stream").post(RequestBody.create(body.toString(),JSON)).build());
+    }
     public JSONObject stopChat(String chatId) throws IOException {
         Object result=callWithClient(HTTP.newBuilder().callTimeout(20,TimeUnit.SECONDS).build(),"POST","/console/chat/stop?chat_id="+enc(chatId),null);
         if(!(result instanceof JSONObject value) || !(value.opt("stopped") instanceof Boolean))throw new IOException("停止结果未确认");
