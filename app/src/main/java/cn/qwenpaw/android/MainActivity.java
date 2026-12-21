@@ -41,7 +41,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private static final int PICK=10,SAVE=11;
     private ChatController c;
     private AppUpdater updater;
-    private LinearLayout root,approvalBox,attachmentBox;
+    private LinearLayout root,approvalBox,attachmentBox,queueBox;
+    private String queueSignature="";
     private RecyclerView list;
     /** Mirrors the floating button's visibility so scroll callbacks only pay for real changes. */
     private boolean followShown;
@@ -963,6 +964,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         approvalBox=column();ScrollView approvalScroll=new ScrollView(this);approvalScroll.addView(approvalBox);
         approvalScroll.setOnHierarchyChangeListener(null);
         attachmentBox=column();
+        queueBox=column();
         LinearLayout composer=column();composer.setPadding(dp(8),dp(4),dp(8),dp(6));composer.setBackground(design.shape(Ui.SURFACE,26,Ui.LINE));
         input=field("发送消息…",c.draft);input.setSingleLine(false);input.setMinLines(1);input.setMaxLines(5);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);input.setBackgroundColor(Color.TRANSPARENT);input.setTextSize(14);input.setPadding(dp(12),dp(10),dp(12),dp(6));composer.addView(input);
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int n,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){if(!syncing){c.draft=s.toString();updateSend();updateSlashPanel(s.toString());}}public void afterTextChanged(Editable e){}});
@@ -1013,7 +1015,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         tools.addView(design.iconButton("全屏输入","expand",v->fullscreenInput()));
         tools.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         send=design.iconButton("发送","arrow",v->{
-            if(c.running){c.stop();return;}
+            // While a turn runs the button doubles as stop: with a draft it steers, empty it stops.
+            if(c.running && c.draft.isBlank() && c.attachments.isEmpty()){c.stop();return;}
             requestSend();
         });
         MaterialButton sendButton=(MaterialButton)send;
@@ -1043,6 +1046,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             side.setPadding(dp(6),0,dp(6),0);
             side.addView(approvalScroll,new LinearLayout.LayoutParams(-1,-2));
             side.addView(attachmentBox,new LinearLayout.LayoutParams(-1,-2));
+            side.addView(queueBox,new LinearLayout.LayoutParams(-1,-2));
             side.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
             side.addView(modes,new LinearLayout.LayoutParams(-1,-2));
             side.addView(composer,new LinearLayout.LayoutParams(-1,-2));
@@ -1053,6 +1057,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             page.addView(center,new LinearLayout.LayoutParams(-1,0,1));
             page.addView(approvalScroll,new LinearLayout.LayoutParams(-1,-2));
             page.addView(attachmentBox,new LinearLayout.LayoutParams(-1,-2));
+            page.addView(queueBox,new LinearLayout.LayoutParams(-1,-2));
             page.addView(modes,new LinearLayout.LayoutParams(-1,-2));
             page.addView(composer,new LinearLayout.LayoutParams(-1,-2));
         }
@@ -1624,11 +1629,19 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             c.rememberRows(rows);
             lastChatPaint=android.os.SystemClock.uptimeMillis();
         }
-        renderPrompts();renderAttachments();renderApprovals();followChanged();syncEarlierHint();if(c.autoFollow)scrollBottom();
+        renderPrompts();renderAttachments();renderQueue();renderApprovals();followChanged();syncEarlierHint();if(c.autoFollow)scrollBottom();
     }
     /** Single send entry point for button, hardware Enter and soft IME action. */
     private void requestSend(){
-        if(c==null||c.running)return;
+        if(c==null||c.stopping())return;
+        boolean input=!c.draft.isBlank()||!c.attachments.isEmpty();
+        if(c.running){
+            if(!input)return;
+            // 追发：消息进入当前运行中的回合，智能体下一步就能看到。
+            if(appPrefs().sendConfirm()) confirm("追发到当前任务？","消息会追加到正在执行的回合，智能体下一步就能看到。","追发",()->c.send());
+            else c.send();
+            return;
+        }
         if(appPrefs().sendConfirm() && !c.draft.trim().isEmpty())
             confirm("发送消息？","确认后发送给当前智能体。","发送",()->c.send());
         else c.send();
@@ -1636,9 +1649,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
     private void updateSend(){
         if(send==null)return;
-        send.setContentDescription(c.stopping()?"正在停止":c.running?"停止":"发送");
-        ((MaterialButton)send).setIcon(new Ui.Glyph(c.running?"stop":"arrow",Ui.onAccent()));
-        send.setEnabled(!c.stopping() && (c.running || (!c.busy && c.uploads==0 && (!c.draft.isBlank() || !c.attachments.isEmpty()))));
+        boolean input=!c.draft.isBlank()||!c.attachments.isEmpty();
+        boolean stopMode=c.running&&!input;
+        send.setContentDescription(c.stopping()?"正在停止":stopMode?"停止":c.running?"追发到当前任务":"发送");
+        ((MaterialButton)send).setIcon(new Ui.Glyph(stopMode?"stop":"arrow",Ui.onAccent()));
+        send.setEnabled(!c.stopping() && (stopMode || (!c.busy && c.uploads==0 && input)));
         if(optimizeButton!=null){
             boolean show=c!=null&&c.promptOptimizerInstalled;
             optimizeButton.setVisibility(show?View.VISIBLE:View.GONE);
@@ -2411,6 +2426,45 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         android.widget.PopupWindow dialog=anchoredPanel(box,usageBadge);
         trackPanel(dialog,populate);
     }
+    /** 本地消息队列：追发不可用时暂存，回合结束后自动按序发送；支持编辑与删除。 */
+    private void renderQueue(){
+        if(queueBox==null||c==null)return;
+        StringBuilder key=new StringBuilder();
+        for(ChatController.Queued item:c.queue)key.append(item.id).append(':').append(item.text).append('|');
+        String signature=key.toString();
+        if(signature.equals(queueSignature))return;
+        queueSignature=signature;queueBox.removeAllViews();
+        if(c.queue.isEmpty())return;
+        LinearLayout panel=column();
+        panel.setBackground(design.shape(Ui.SOFT,16,0));
+        panel.setPadding(dp(12),dp(8),dp(6),dp(4));
+        LinearLayout header=row();
+        header.addView(design.icon("clock",Ui.MUTED,14));
+        TextView title=text("消息队列 ("+c.queue.size()+") · 回合结束后自动发送",11,Ui.MUTED);
+        title.setPadding(dp(6),0,0,0);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        panel.addView(header);
+        for(ChatController.Queued item:c.queue){
+            LinearLayout line=row();
+            line.setPadding(0,dp(2),0,0);
+            TextView label=text(item.text,12,Ui.INK);
+            label.setSingleLine(true);label.setEllipsize(TextUtils.TruncateAt.END);
+            line.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            line.addView(design.iconButton("编辑排队消息","edit",v->editQueued(item)));
+            line.addView(design.iconButton("删除排队消息","close",v->c.removeQueued(item.id)));
+            panel.addView(line);
+        }
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.setMargins(dp(8),dp(4),dp(8),dp(2));
+        queueBox.addView(panel,params);
+    }
+    private void editQueued(ChatController.Queued item){
+        EditText field=field("排队消息",item.text);
+        new MaterialAlertDialogBuilder(this).setTitle("编辑排队消息").setView(field)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存",(d,w)->c.editQueued(item.id,field.getText().toString()))
+            .show();
+    }
+
     private void renderAttachments(){
         String signature=c.attachments.toString();if(signature.equals(attachmentSignature))return;attachmentSignature=signature;attachmentBox.removeAllViews();
         for(JSONObject item:c.attachments){

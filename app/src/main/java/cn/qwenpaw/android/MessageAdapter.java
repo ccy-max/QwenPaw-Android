@@ -121,7 +121,8 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             &&a.turn==b.turn&&a.delivery==b.delivery&&a.time/60000==b.time/60000
             &&a.text.equals(b.text)&&a.title.equals(b.title)&&a.params.equals(b.params)
             &&a.url.equals(b.url)&&a.messageId.equals(b.messageId)
-            &&a.outputPhase.equals(b.outputPhase)&&a.mediaType.equals(b.mediaType);
+            &&a.outputPhase.equals(b.outputPhase)&&a.mediaType.equals(b.mediaType)
+            &&a.steer.equals(b.steer)&&a.steerReason.equals(b.steerReason);
     }
     public List<Transcript.Row> rows(){return rows;}
     /** Drops parsed spans when the process is under memory pressure; they rebuild on demand. */
@@ -825,6 +826,27 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
             if(pending)state.addView(new SpinRing(activity,Ui.MUTED),new LinearLayout.LayoutParams(activity.dp(13),activity.dp(13)));
             else state.addView(ui.icon("warning",mark,14));
             TextView label=ui.text(pending?"发送中…":"发送失败",11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);meta.addView(state);
+        }
+        // 追发回执：运行中的消息被注入当前回合时显示状态；applied 后回到普通气泡。
+        if(user&&r.steer!=null&&!r.steer.isEmpty()){
+            boolean bad=r.steer.equals("failed"), unsure=r.steer.equals("unknown");
+            int mark=bad?Ui.DANGER:unsure?Ui.WARNING:Ui.MUTED;
+            LinearLayout state=ui.row();state.setGravity(Gravity.CENTER_VERTICAL);
+            if(r.steer.equals("submitting")||r.steer.equals("accepted"))
+                state.addView(new SpinRing(activity,Ui.MUTED),new LinearLayout.LayoutParams(activity.dp(13),activity.dp(13)));
+            else if(bad)state.addView(ui.icon("warning",mark,14));
+            else state.addView(ui.icon("clock",mark,14));
+            String text=r.steer.equals("submitting")?"追发中…"
+                :r.steer.equals("accepted")?"已接收，等待下一步"
+                :bad?(r.steerReason.isEmpty()?"追发失败 · 点按重试":"追发失败 · 点按重试")
+                :"追发状态待确认";
+            TextView label=ui.text(text,11,mark);label.setPadding(activity.dp(5),0,0,0);state.addView(label);
+            if(bad){
+                state.setContentDescription("追发失败，点按重试");
+                state.setPadding(activity.dp(4),activity.dp(4),activity.dp(4),activity.dp(4));
+                state.setOnClickListener(v->c.retrySteer(r.messageId));
+            }
+            meta.addView(state);
         }
         if(!pending&&!failed){LinearLayout actions=actionBar(r,user);if(actions!=null)meta.addView(actions);}
         if(r.time>0&&(user||r.outputPhase.equals("final"))){

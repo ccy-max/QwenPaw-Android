@@ -129,6 +129,17 @@ public final class ChatController {
         new java.util.LinkedHashMap<String,JSONArray>(8,0.75f,true){
             @Override protected boolean removeEldestEntry(java.util.Map.Entry<String,JSONArray> eldest){return size()>5;}
         };
+    /** 本地消息队列：追发不可用时暂存，回合结束后自动发送。 */
+    public static final class Queued {
+        public final String id; public JSONArray content; public String text;
+        public String status="queued";
+        Queued(String id,JSONArray content,String text){this.id=id;this.content=content;this.text=text;}
+    }
+    public final ArrayList<Queued> queue=new ArrayList<>();
+    /** 等待服务端确认注入的追发：client_message_id → turn_id；只由主线程读写。 */
+    private final LinkedHashMap<String,String> steering=new LinkedHashMap<>();
+    private String steerChat="";
+    private Runnable steerPoll;
     public boolean loggedIn=false,busy=false,running=false,autoFollow=true,archived=false,loopActive=false,sessionModels=true;
     public int uploads=0;
     public final Map<String,Boolean> expanded=new HashMap<>();
@@ -377,7 +388,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -910,10 +921,14 @@ public final class ChatController {
         },e->{busy=false;failure(e);});
     }
     public void send() {
-        if(busy || running || uploads>0)return;
+        if(busy || uploads>0)return;
         if(draft.trim().isEmpty() && attachments.isEmpty())return;
         // A second tap before the first request registers would send the same draft twice.
         if(!sending.compareAndSet(false,true))return;
+        if(running){
+            try{steerExisting();}finally{sending.set(false);}
+            return;
+        }
         ensureChat(()->{try{sendExisting();}finally{sending.set(false);}});
         if(chat==null)sending.set(false);
     }
@@ -951,6 +966,208 @@ public final class ChatController {
         Json.put(body,"request_context",Json.obj("approval_level",approvalLevel));
         transcript.beginTurn();transcript.addUser(id,content,Transcript.Delivery.PENDING);savePending(id,content);draft="";saveDraft();attachments.clear();autoFollow=followPrefEnabled();expanded.clear();recovery.reset();
         startStream(body,false);refreshChats(false);
+    }
+
+    // ---------------------------------------------------------------- 追发（steer）
+
+    /** Draft with the active Loop's slash prefix applied, same rule as a normal send. */
+    private String outboundText() {
+        String text=draft;String slash=selectedLoop.optString("slash_command","");
+        if(!loopActive && !slash.isEmpty() && !text.stripLeading().startsWith("/"))text="/"+slash+" "+text;
+        return text;
+    }
+    /** Composer draft + attachments as message content blocks. */
+    private JSONArray outboundContent(String text) {
+        JSONArray content=new JSONArray();
+        if(!text.isEmpty())content.put(Json.obj("type","text","text",text));
+        for(JSONObject attachment:attachments)content.put(Json.copy(attachment));
+        return content;
+    }
+    /**
+     * Sends while a turn is running: the message is injected into that turn (steer) so the agent
+     * reads it on its next step. When the server cannot steer it degrades to the local queue (sent
+     * after the turn settles) or, if the turn already ended, to a normal send.
+     */
+    private void steerExisting() {
+        if(chat==null)return;
+        String chatId=Json.str(chat,"id");
+        if(chatId.isEmpty())return;
+        String text=outboundText();
+        JSONArray content=outboundContent(text);
+        if(content.length()==0)return;
+        String id=UUID.randomUUID().toString();
+        transcript.addUser(id,content,Transcript.Delivery.SENT);
+        transcript.setSteer(id,"submitting");
+        draft="";saveDraft();attachments.clear();
+        emit();
+        requestSteer(chatId,id,content,text);
+    }
+    /** Retries a steer bubble that the server did not apply. */
+    public void retrySteer(String messageId) {
+        if(chat==null||messageId==null||messageId.isEmpty())return;
+        if(!running){notice("任务已结束，可直接重新发送");return;}
+        JSONArray content=transcript.userContent(messageId);
+        String chatId=Json.str(chat,"id");
+        if(content==null||chatId.isEmpty())return;
+        transcript.setSteer(messageId,"submitting");
+        emit();
+        requestSteer(chatId,messageId,content,firstText(content));
+    }
+    private void requestSteer(String chatId,String id,JSONArray content,String text) {
+        final long target=generation;
+        io.execute(()->{
+            awaitToken();
+            ApiClient client=api();
+            JSONObject state=null;String error="";int code=0;
+            try{state=client.steerState(chatId,"");}
+            catch(ApiClient.ApiException e){code=e.status;error=e.getMessage()==null?"":e.getMessage();}
+            catch(Exception e){error=e.getMessage()==null?"":e.getMessage();}
+            JSONObject ready=state;String failure=error;int http=code;
+            main.post(()->{if(target!=generation)return;handleSteerScope(chatId,id,content,text,ready,failure,http);});
+        });
+    }
+    /** GET /chats/{id}/steer 的回应是否允许追发：必须同时给出 turn_id 和 can_steer。 */
+    static boolean canSteer(JSONObject state) {
+        return state!=null&&state.optBoolean("can_steer",false)&&!Json.str(state,"turn_id").isEmpty();
+    }
+    private void handleSteerScope(String chatId,String id,JSONArray content,String text,JSONObject state,String error,int http) {
+        if(state!=null){
+            if(canSteer(state)){submitSteer(chatId,Json.str(state,"turn_id"),id,content);return;}
+            // can_steer false: the turn ended or this backend cannot take mid-run corrections.
+            degradeSteer(chatId,id,content,text);return;
+        }
+        // 404/405/501: server predates steering; any other 4xx means the turn already moved on.
+        if(http>=400&&http<500){degradeSteer(chatId,id,content,text);return;}
+        transcript.setSteer(id,"unknown",error);
+        emit();
+    }
+    private void submitSteer(String chatId,String turnId,String id,JSONArray content) {
+        final long target=generation;
+        io.execute(()->{
+            awaitToken();
+            ApiClient client=api();
+            JSONObject receipt=null;String error="";int code=0;
+            try{receipt=client.steerSubmit(chatId,turnId,id,content);}
+            catch(ApiClient.ApiException e){code=e.status;error=e.getMessage()==null?"":e.getMessage();}
+            catch(Exception e){error=e.getMessage()==null?"":e.getMessage();}
+            JSONObject ready=receipt;String failure=error;int http=code;
+            main.post(()->{if(target!=generation)return;applySteerReceipt(chatId,turnId,id,content,ready,failure,http);});
+        });
+    }
+    private void applySteerReceipt(String chatId,String turnId,String id,JSONArray content,JSONObject receipt,String error,int http) {
+        if(receipt==null){
+            if(http>=400&&http<500){degradeSteer(chatId,id,content,firstText(content));return;}
+            transcript.setSteer(id,"unknown",error);
+            emit();
+            return;
+        }
+        String status=Json.str(receipt,"status","accepted");
+        if("applied".equals(status)){
+            JSONObject message=receipt.optJSONObject("message");
+            if(message!=null)transcript.updateMessage(id,message);
+            transcript.setSteer(id,"");steering.remove(id);
+        }else if("failed".equals(status)||"sync_failed".equals(status)){
+            transcript.setSteer(id,"failed",Json.str(receipt,"reason"));steering.remove(id);
+        }else{
+            // accepted / submitting: wait for the injection point, then poll the receipt.
+            transcript.setSteer(id,"accepted".equals(status)?"accepted":"unknown",Json.str(receipt,"reason"));
+            steering.put(id,turnId);steerChat=chatId;
+            scheduleSteerPoll();
+        }
+        emit();
+    }
+    /** 追发不可用：回合已结束就直接当新消息发；仍在运行就进本地队列，settle 后自动发。 */
+    private void degradeSteer(String chatId,String id,JSONArray content,String text) {
+        transcript.removeMessage(id);steering.remove(id);
+        boolean sameChat=chat!=null&&chatId.equals(Json.str(chat,"id"));
+        if(!running&&sameChat){sendNormalContent(content);notice("任务已结束，已作为新消息发送");return;}
+        queue.add(new Queued(id,content,text==null||text.isEmpty()?"[附件]":text));
+        notice("当前任务不支持追发，已加入队列，结束后自动发送");
+        emit();
+    }
+    private void scheduleSteerPoll() {
+        if(steerPoll==null)steerPoll=this::pollSteer;
+        main.removeCallbacks(steerPoll);
+        main.postDelayed(steerPoll,1500);
+    }
+    private void pollSteer() {
+        if(steering.isEmpty()||chat==null||!running)return;
+        String chatId=Json.str(chat,"id");
+        if(!chatId.equals(steerChat)){steering.clear();return;}
+        String turnId=steering.values().iterator().next();
+        final long target=generation;
+        io.execute(()->{
+            awaitToken();
+            JSONObject state=null;
+            try{state=api().steerState(chatId,turnId);}catch(Exception ignored){}
+            JSONObject ready=state;
+            main.post(()->{if(target!=generation||ready==null)return;applySteerState(ready);});
+        });
+    }
+    private void applySteerState(JSONObject state) {
+        JSONArray receipts=Json.array(state.opt("receipts"));
+        boolean pending=false;
+        for(int i=0;i<receipts.length();i++){
+            JSONObject receipt=Json.object(receipts.opt(i));
+            String id=Json.str(receipt,"client_message_id");
+            if(id.isEmpty()||!steering.containsKey(id))continue;
+            String status=Json.str(receipt,"status");
+            if("applied".equals(status)){
+                JSONObject message=receipt.optJSONObject("message");
+                if(message!=null)transcript.updateMessage(id,message);
+                transcript.setSteer(id,"");steering.remove(id);
+            }else if("failed".equals(status)||"sync_failed".equals(status)){
+                transcript.setSteer(id,"failed",Json.str(receipt,"reason"));steering.remove(id);
+            }else{
+                transcript.setSteer(id,"accepted".equals(status)?"accepted":"unknown",Json.str(receipt,"reason"));
+                pending=true;
+            }
+        }
+        emit();
+        if(pending&&running)scheduleSteerPoll();
+    }
+    /** Sends already-assembled content as the next user turn (queue flush / steer fallback). */
+    private void sendNormalContent(JSONArray content) {
+        if(chat==null||running||busy||content==null||content.length()==0)return;
+        String id=UUID.randomUUID().toString();pendingReceipt=id;JSONObject body=identity();
+        Json.put(body,"input",Json.arr(Json.obj("role","user","type","message","content",content,"metadata",Json.obj("qwenpaw_client_message_id",id))));
+        Json.put(body,"request_context",Json.obj("approval_level",approvalLevel));
+        transcript.beginTurn();transcript.addUser(id,content,Transcript.Delivery.PENDING);savePending(id,content);
+        autoFollow=followPrefEnabled();expanded.clear();recovery.reset();
+        startStream(body,false);refreshChats(false);
+    }
+    private void endSteer() {
+        steering.clear();
+        transcript.settleSteer();
+    }
+    /** 回合结束后发送队列首条；其余等下一个回合结束再发。 */
+    private void flushQueue() {
+        if(running||busy||queue.isEmpty()||chat==null)return;
+        Queued item=queue.remove(0);
+        sendNormalContent(item.content);
+    }
+    public void removeQueued(String id) {
+        for(int i=0;i<queue.size();i++){if(queue.get(i).id.equals(id)){queue.remove(i);emit();return;}}
+    }
+    public void editQueued(String id,String text) {
+        for(Queued item:queue){
+            if(!item.id.equals(id))continue;
+            String trimmed=text==null?"":text.trim();
+            item.text=trimmed.isEmpty()?"[附件]":trimmed;
+            item.content=replaceText(item.content,trimmed);
+            emit();return;
+        }
+    }
+    static JSONArray replaceText(JSONArray content,String text) {
+        String clean=text==null?"":text.trim();
+        JSONArray fresh=new JSONArray();
+        if(!clean.isEmpty())fresh.put(Json.obj("type","text","text",clean));
+        for(int i=0;i<content.length();i++){JSONObject block=Json.object(content.opt(i));if(!"text".equals(Json.str(block,"type")))fresh.put(block);}
+        return fresh;
+    }
+    static String firstText(JSONArray content) {
+        for(int i=0;i<content.length();i++){JSONObject block=Json.object(content.opt(i));if("text".equals(Json.str(block,"type")))return Json.str(block,"text");}
+        return "";
     }
     private void startStream(JSONObject body,boolean reconnecting) {
         // The token is decrypted on IO during cold start. Sending in that tiny window used to
@@ -1103,8 +1320,8 @@ public final class ChatController {
                     transcript.usage=transcript.metrics==null?"":transcript.metrics.usage.toString();
                 }
             }
-            turn.finish(turnId);cancelRecovery();pendingReceipt="";compacting=false;transcript.error=streamError;transcript.finish(false);running=false;statusError=!streamError.isEmpty();status=!streamError.isEmpty()?"生成失败，请查看错误信息":error==null?"已完成":"连接中断，已读取服务器历史；请核对发送结果";
-            if(error!=null)notice(status);emit();refreshLoop();refreshChats(false);pollApprovals();
+            turn.finish(turnId);cancelRecovery();pendingReceipt="";compacting=false;transcript.error=streamError;transcript.finish(false);running=false;endSteer();statusError=!streamError.isEmpty();status=!streamError.isEmpty()?"生成失败，请查看错误信息":error==null?"已完成":"连接中断，已读取服务器历史；请核对发送结果";
+            if(error!=null)notice(status);emit();refreshLoop();refreshChats(false);pollApprovals();flushQueue();
     }
     private void cancelRecovery() {
         if(reconnectTask!=null)main.removeCallbacks(reconnectTask);reconnectTask=null;
@@ -1168,8 +1385,8 @@ public final class ChatController {
         turn.finish(turnId);cancelRecovery();settleRevision++;
         // Only detach a stalled subscription after idle was confirmed and the drain grace elapsed.
         Call old=stream;stream=null;if(old!=null)old.cancel();
-        transcript.finish(true);running=false;pendingReceipt="";clearPending();compacting=false;
-        statusError=false;status=confirmed?"已停止":"任务已结束";emit();refreshLoop();refreshChats(false);pollApprovals();
+        transcript.finish(true);running=false;pendingReceipt="";clearPending();compacting=false;endSteer();
+        statusError=false;status=confirmed?"已停止":"任务已结束";emit();refreshLoop();refreshChats(false);pollApprovals();flushQueue();
     }
     public void refreshLoop() {
         if(chat==null)return;String path="/loops/status?chat_id="+ApiClient.enc(chat.optString("id"));

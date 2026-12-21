@@ -71,6 +71,21 @@ public final class ApiClient {
         }
     }
     /** Submits answers; the plugin wakes the parked tool call on success. */
+    /**
+     * Steer（追发）scope for the running turn: {scope, turn_id, can_steer, reason?, receipts[], needs_sync?}.
+     * Servers without mid-run steering answer 404, which the caller turns into "queue for later".
+     */
+    public JSONObject steerState(String chatId,String turnId) throws IOException {
+        String path="/chats/"+enc(chatId)+"/steer"+(turnId==null||turnId.isEmpty()?"":"?turn_id="+enc(turnId));
+        Object result=call("GET",path,null);
+        return result instanceof JSONObject object?object:new JSONObject();
+    }
+    /** Injects one message into the running turn; returns its receipt ({client_message_id, status, message?, reason?}). */
+    public JSONObject steerSubmit(String chatId,String turnId,String clientMessageId,JSONArray content) throws IOException {
+        Object result=call("POST","/chats/"+enc(chatId)+"/steer",
+            Json.obj("turn_id",turnId,"client_message_id",clientMessageId,"content",content));
+        return result instanceof JSONObject object?object:new JSONObject();
+    }
     public JSONObject questionAnswer(JSONObject body) throws IOException {
         Object result=call("POST","/question-modal/answer",body);
         return result instanceof JSONObject object?object:new JSONObject();

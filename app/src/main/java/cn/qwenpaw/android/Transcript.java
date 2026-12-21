@@ -48,7 +48,7 @@ public final class Transcript {
     private String rowsError=null;
     /** True when a previously opened chat still has its messages in memory. */
     public boolean hasHistory() {return !messages.isEmpty();}
-    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();liveTexts.clear();deliveries.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
+    public void clear() {revision++;messages.clear(); sequences.clear();endedTurns.clear();stoppedTurns.clear();toolTexts.clear();liveTexts.clear();deliveries.clear();steerStates.clear();steerReasons.clear();error="";usage="";metrics=null;liveMetrics=false;terminal=false;cancelled=false;closed=false; }
     private int lastTurn() {int turn=-1;for(JSONObject message:messages.values())if(Json.str(message,"role").equals("user"))turn++;return turn;}
     public void beginTurn() {revision++;if(!messages.isEmpty())endedTurns.add(lastTurn());sequences.clear();error="";terminal=false;cancelled=false;closed=false;liveMetrics=false; }
     /**
@@ -231,7 +231,9 @@ public final class Transcript {
     private static String clientReceipt(JSONObject message){
         JSONObject meta=Json.object(message.opt("metadata"));
         JSONObject inner=Json.object(meta.opt("metadata"));
-        return Json.str(inner,"qwenpaw_client_message_id",Json.str(meta,"qwenpaw_client_message_id"));
+        // Steer messages carry the same receipt under metadata.client_message_id in history.
+        return Json.str(inner,"qwenpaw_client_message_id",
+            Json.str(meta,"qwenpaw_client_message_id",Json.str(meta,"client_message_id")));
     }
     /** Local delivery state for optimistic messages: pending → sent, or failed when the server rejects/never confirms. */
     public enum Delivery { SENT, PENDING, FAILED }
@@ -242,6 +244,39 @@ public final class Transcript {
         snapshot(Json.obj("id",id,"role","user","content",content),id);
     }
     public Delivery delivery(String messageId) {return deliveries.getOrDefault(messageId,Delivery.SENT);}
+    /** 追发（steer）回执状态，独立于普通投递：submitting/accepted/failed/unknown；空表示普通消息。 */
+    private final Map<String,String> steerStates=new LinkedHashMap<>();
+    private final Map<String,String> steerReasons=new HashMap<>();
+    public void setSteer(String messageId,String status) {setSteer(messageId,status,"");}
+    public void setSteer(String messageId,String status,String reason) {
+        if(messageId==null||messageId.isEmpty())return;
+        String previous=steerStates.get(messageId);
+        String before=reason==null?"":reason;
+        if(java.util.Objects.equals(previous,status)&&before.equals(steerReasons.getOrDefault(messageId,"")))return;
+        if(status==null||status.isEmpty()){steerStates.remove(messageId);steerReasons.remove(messageId);}
+        else{steerStates.put(messageId,status);if(!before.isEmpty())steerReasons.put(messageId,before);else steerReasons.remove(messageId);}
+        revision++;
+    }
+    public String steer(String messageId) {return steerStates.getOrDefault(messageId,"");}
+    /** Drops transient steer states once the turn is over; a failed steer stays visible so it can be retried. */
+    public void settleSteer() {
+        boolean changed=false;
+        for(Iterator<Map.Entry<String,String>> it=steerStates.entrySet().iterator();it.hasNext();){
+            if(!"failed".equals(it.next().getValue())){it.remove();changed=true;}
+        }
+        if(changed){steerReasons.keySet().retainAll(steerStates.keySet());revision++;}
+    }
+    /** Removes a still-optimistic message (used when a steer degrades into the local queue). */
+    public boolean removeMessage(String key) {
+        if(messages.remove(key)==null)return false;
+        steerStates.remove(key);steerReasons.remove(key);deliveries.remove(key);
+        revision++;rowsCache=null;rowsRevision=-1;return true;
+    }
+    /** Replaces one message with the server's copy of it (a steer receipt carrying its applied message). */
+    public void updateMessage(String key,JSONObject message) {
+        if(key==null||key.isEmpty()||message==null)return;
+        snapshot(message,key,key);rowsCache=null;rowsRevision=-1;
+    }
     /** Original content of a user message, so a failed send can be retried without retyping. */
     public JSONArray userContent(String messageId) {
         JSONObject m=messages.get(messageId);
@@ -429,7 +464,7 @@ public final class Transcript {
                 if(!r.text.isEmpty()) result.add(r);
             }
             if(role.equals("user")&&result.size()==first){Row placeholder=new Row(entry.getKey()+":question","text","user");placeholder.text="[无文字提问]";placeholder.time=sentAt;result.add(placeholder);}
-            for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).messageId=entry.getKey();if(role.equals("user"))result.get(i).delivery=delivery(entry.getKey());}
+            for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).messageId=entry.getKey();if(role.equals("user")){result.get(i).delivery=delivery(entry.getKey());result.get(i).steer=steerStates.getOrDefault(entry.getKey(),"");result.get(i).steerReason=steerReasons.getOrDefault(entry.getKey(),"");}}
         }
         for(Row row:result) {
             // Later turns are finished by definition; the live turn only when the stream closed.
@@ -557,6 +592,8 @@ public final class Transcript {
         public String text="",title="工具",params="",url="",messageId="",outputPhase="",raw="";
         /** "image" / "video" / "audio" for attachment rows; empty for anything else. */
         public String mediaType="";
+        /** 追发回执：空=普通消息；submitting/accepted/failed/unknown（applied 即清除）。 */
+        public String steer="", steerReason="";
         public boolean done, interrupted, failed, turnFailed;
         /** Epoch millis for the bubble's clock: message time for users, finish time for replies. */
         public long time;
@@ -565,9 +602,10 @@ public final class Transcript {
         public Row(String id,String kind,String role) {this.id=id;this.kind=kind;this.role=role;}
         Row copy(){
             Row r=new Row(id,kind,role);r.text=text;r.title=title;r.params=params;r.url=url;r.messageId=messageId;
-            r.outputPhase=outputPhase;r.raw=raw;r.mediaType=mediaType;r.done=done;r.interrupted=interrupted;
+            r.outputPhase=outputPhase;r.raw=raw;r.mediaType=mediaType;r.steer=steer;r.steerReason=steerReason;
+            r.done=done;r.interrupted=interrupted;
             r.failed=failed;r.turnFailed=turnFailed;r.time=time;r.delivery=delivery;r.turn=turn;return r;
         }
-        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType+(time/60000);}
+        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType+steer+steerReason+(time/60000);}
     }
 }
