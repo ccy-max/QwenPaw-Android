@@ -2637,6 +2637,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
     private void showProcessDetail(Transcript.Row row,String overviewId){
         if(row==null)return;
+        // A survey step opens the answer review, never the raw question_modal argument JSON.
+        if(SurveySheet.survey(row)){openSurveySheet(row);return;}
         clearLiveSheet();
         processSheet(processTitle(row),overviewId==null?null:()->showProcessOverview(overviewId),processBody(row));
     }

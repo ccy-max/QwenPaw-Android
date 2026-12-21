@@ -14,7 +14,11 @@ import java.util.*;
  * stable while a tool streams and across history reloads, so an open segment keeps its state.
  */
 final class ProcessGroups {
-    static boolean process(Transcript.Row row){return row.kind.equals("thinking")||row.kind.equals("tool")||row.kind.equals("plugin")||row.kind.equals("component");}
+    /** Survey calls stay a standalone transcript line; folding them into a step group hid them. */
+    static boolean survey(Transcript.Row row){
+        return (row.kind.equals("tool")||row.kind.equals("plugin"))&&"question_modal".equals(row.title);
+    }
+    static boolean process(Transcript.Row row){return !survey(row)&&(row.kind.equals("thinking")||row.kind.equals("tool")||row.kind.equals("plugin")||row.kind.equals("component"));}
     /** Rows the transcript renders as part of a process disclosure (segment + its footer link). */
     static boolean ui(Transcript.Row row){return process(row)||row.kind.equals("processMore");}
     static String key(int turn,String firstId){return "process:"+turn+":"+firstId;}

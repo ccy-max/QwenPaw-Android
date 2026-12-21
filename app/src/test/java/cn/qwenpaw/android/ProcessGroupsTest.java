@@ -17,6 +17,18 @@ public class ProcessGroupsTest {
     private static Transcript.Row row(String id,String kind,int turn){Transcript.Row r=new Transcript.Row(id,kind,"assistant");r.turn=turn;r.text=id;r.done=true;return r;}
     private List<Transcript.Row> turn(){return List.of(row("thought","thinking",0),row("tool1","tool",0),row("file","file",0),row("thought2","thinking",0),row("tool2","tool",0),row("answer","text",0));}
 
+    @Test public void surveyRowsStayStandaloneOutsideAnyStepGroup(){
+        Transcript.Row survey=new Transcript.Row("survey1","tool","assistant");
+        survey.turn=0;survey.done=true;survey.title="question_modal";
+        survey.params="{\"title\":\"测试问卷\",\"questions\":[{\"title\":\"题\",\"type\":\"single\",\"options\":[\"A\"]}]}";
+        List<Transcript.Row> source=new ArrayList<>(List.of(row("think1","thinking",0),survey,row("think2","thinking",0),row("answer","text",0)));
+        List<Transcript.Row> out=ProcessGroups.project(source,false,new HashMap<>());
+        assertEquals(List.of("process:0:think1","survey1","process:0:think2","answer"),ids(out));
+        assertTrue(ids(out).contains("survey1"));
+        assertFalse(ProcessGroups.process(survey));
+        assertFalse(ProcessGroups.ui(survey));
+    }
+
     @Test public void completedTurnKeepsProseAndFoldsEachRunSeparately(){
         List<Transcript.Row> out=ProcessGroups.project(loopTurn(),false,new HashMap<>());
         assertEquals(List.of("process:0:think1","explain1","process:0:call1","explain2","process:0:call2","process:0:think3","answer","file"),ids(out));
