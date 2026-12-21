@@ -105,6 +105,20 @@ public class QuestionCardTest {
         assertTrue(s.selected.get(1).contains("Vue"));
     }
 
+    @Test public void reviewAnswersResolutionOtherAndAttachments(){
+        QuestionCard.Survey s=survey();
+        s.selected.get(0).add(QuestionCard.OTHER);
+        s.freeText.put(0,"全都想要");
+        s.attachments.get(0).add(Json.obj("url","/media/a.png","file_name","a.png","size",12));
+        s.selected.get(1).add("Java");
+        s.selected.get(1).add("Vue");
+        s.skipped.add(2);
+        s.freeText.put(3,"要");
+        assertEquals(List.of("全都想要","附件：a.png"),QuestionCard.reviewAnswers(s,0));
+        assertEquals(List.of("Java","Vue"),QuestionCard.reviewAnswers(s,1));
+        assertEquals(List.of("要"),QuestionCard.reviewAnswers(s,3));
+    }
+
     @Test public void emptyPayloadDoesNotCrash(){
         QuestionCard.Survey s=QuestionCard.parse(new JSONObject());
         assertTrue(s.questions.isEmpty());

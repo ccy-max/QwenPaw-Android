@@ -168,6 +168,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private String surveyBannerKey="";
     /** Tool calls this session already submitted; the banner hides before the stream catches up. */
     private final Set<String> answeredSurveys=new HashSet<>();
+    /** Pending surveys already popped open in this visit; dismissing the sheet must not reopen it. */
+    private final Set<String> autoOpenedSurveys=new HashSet<>();
     private String homeSignature="";
     private String statusSignature="";
     private String usageSignature="";
@@ -831,6 +833,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // The home list is rebuilt from scratch on the way back, so remember where the user was
         // before tearing it down; showHome() re-applies it once rows exist again.
         if("home".equals(screen))captureHomeScroll();
+        // Entering a conversation offers any unanswered survey again; a survey that arrives while
+        // the user is already reading pops up once and stays closed after a manual dismiss.
+        autoOpenedSurveys.clear();
         String openingChat=c.chat==null?"":Json.str(c.chat,"id");
         if(chatPage!=null&&!openingChat.isEmpty()&&c.accountId.equals(chatPageAccount)
                 &&builtOrientation==getResources().getConfiguration().orientation){
@@ -1326,6 +1331,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private void updateSurveyBanner(){
         if(surveyBanner==null)return;
         Transcript.Row row=pendingSurveyRow();
+        // A pending survey opens itself: both when it is just initiated and when the conversation
+        // page is entered with an unanswered one still parked.
+        if(row!=null&&"chat".equals(screen)&&!autoOpenedSurveys.contains(SurveySheet.idOf(row))
+                &&activePanel==null&&activePopup==null){
+            if(transitionRunning)ui.postDelayed(()->{if("chat".equals(screen))updateSurveyBanner();},470);
+            else openSurveySheet(row);
+        }
         String key=row==null?"":row.id+"/"+SurveySheet.title(row);
         if(key.equals(surveyBannerKey))return;
         surveyBannerKey=key;
@@ -1339,6 +1351,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     void openSurveySheet(Transcript.Row row){
         if(row==null||c==null)return;
         final String id=SurveySheet.idOf(row);
+        autoOpenedSurveys.add(id);
         SurveySheet.open(this,c,row,answered->{
             if(answered)answeredSurveys.add(id);
             // No key reset here: updateSurveyBanner() compares the new key (empty once the survey is
@@ -1351,6 +1364,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
     /** Shares the panel bookkeeping, so leaving the chat closes an open survey with the rest. */
     void trackSurveySheet(BottomSheetDialog dialog){trackPanel(dialog,null);}
+
+    /** Clears the panel slot and re-checks for another pending survey after the sheet closes. */
+    void onSurveySheetDismissed(BottomSheetDialog dialog){
+        if(activePanel==dialog){activePanel=null;panelRefresh=null;}
+        ui.post(this::updateSurveyBanner);
+    }
 
     /** Opens the system document picker for a survey attachment; the uri comes back to the sheet. */
     void pickSurveyAttachment(java.util.function.Consumer<android.net.Uri> callback){
@@ -2305,7 +2324,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void trackPanel(BottomSheetDialog dialog,Runnable refresh){
         activePanel=dialog;panelScope=c.scope();panelRefresh=refresh;
-        dialog.setOnDismissListener(d->{if(activePanel==dialog){activePanel=null;panelRefresh=null;}});
+        dialog.setOnDismissListener(d->{if(activePanel==dialog){activePanel=null;panelRefresh=null;}ui.post(this::updateSurveyBanner);});
     }
     private void trackPanel(android.widget.PopupWindow popup,Runnable refresh){
         activePopup=popup;panelScope=c.scope();panelRefresh=refresh;

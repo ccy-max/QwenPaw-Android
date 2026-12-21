@@ -221,8 +221,11 @@ final class SurveySheet {
         behavior.setExpandedOffset(activity.dp(44));
         behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
         dialog.getWindow().setDimAmount(0.4f);
-        dialog.setOnDismissListener(d -> closeStream());
         activity.trackSurveySheet(dialog);
+        dialog.setOnDismissListener(d -> {
+            closeStream();
+            activity.onSurveySheetDismissed(dialog);
+        });
         dialog.show();
         if (frame != null) {
             // A MATCH_PARENT sheet overflows the bottom by the expanded offset; size it to the
@@ -569,10 +572,10 @@ final class SurveySheet {
         return cfgStr("model_id", "");
     }
 
-    private String modelLabel() {
+    private String modelName() {
         String id = currentModelId();
-        if (id.isEmpty()) return "模型 · 跟随默认";
-        return "模型 · " + QuestionModalClient.modelLabel(modelOptions, id);
+        if (id.isEmpty()) return "跟随默认";
+        return QuestionModalClient.modelLabel(modelOptions, id);
     }
 
     // ---------------------------------------------------------------- rendering
@@ -584,38 +587,50 @@ final class SurveySheet {
             return;
         }
         modeRow.setVisibility(View.VISIBLE);
-        LinearLayout row = activity.design.row();
+        // Mode chips split the full width evenly; the model picker gets its own selector row so a
+        // long model name can never squeeze the three mode chips off the line.
         String[] modes = {"ai", "recommend", "manual"};
         String[] labels = {"自动分析", "只用推荐", "人工"};
         LinearLayout chips = activity.design.row();
         for (int i = 0; i < modes.length; i++) {
             final String mode = modes[i];
             boolean active = mode.equals(survey.mode);
-            MaterialButton chip = activity.design.chip(labels[i], null,
-                v -> chooseMode(mode));
+            MaterialButton chip = activity.design.chip(labels[i], null, v -> chooseMode(mode));
             chip.setTextSize(12);
-            chip.setMinHeight(activity.dp(34));
-            chip.setMinimumHeight(activity.dp(34));
-            chip.setCornerRadius(activity.dp(17));
-            chip.setPadding(activity.dp(10), 0, activity.dp(10), 0);
+            chip.setSingleLine(true);
+            chip.setMinHeight(activity.dp(38));
+            chip.setMinimumHeight(activity.dp(38));
+            chip.setCornerRadius(activity.dp(19));
+            chip.setPadding(activity.dp(6), 0, activity.dp(6), 0);
             chip.setInsetTop(activity.dp(8));
             chip.setInsetBottom(activity.dp(8));
             if (active) activity.design.tone(chip, Ui.ACCENT, Ui.onAccent());
             else activity.design.tone(chip, Ui.SOFT, Ui.INK);
             chip.setContentDescription("答题模式：" + labels[i] + (active ? "，已选中" : ""));
-            chips.addView(chip);
+            chips.addView(chip, new LinearLayout.LayoutParams(0, activity.dp(38), 1));
             if (i < modes.length - 1) activity.design.gapRow(chips, 6);
         }
-        row.addView(chips, new LinearLayout.LayoutParams(0, -2, 1));
-        MaterialButton model = activity.design.chip(modelLabel(), "spark", v -> pickModel());
-        model.setTextSize(12);
-        model.setMinHeight(activity.dp(34));
-        model.setMinimumHeight(activity.dp(34));
-        model.setCornerRadius(activity.dp(17));
-        model.setInsetTop(activity.dp(8));
-        model.setInsetBottom(activity.dp(8));
-        row.addView(model, new LinearLayout.LayoutParams(-2, -2));
-        modeRow.addView(row);
+        modeRow.addView(chips);
+        activity.design.gap(modeRow, 8);
+
+        LinearLayout modelRow = activity.design.row();
+        modelRow.setMinimumHeight(activity.dp(42));
+        modelRow.setPadding(activity.dp(12), activity.dp(8), activity.dp(10), activity.dp(8));
+        modelRow.setBackground(activity.design.shape(Ui.SURFACE_ALT, 14, Ui.LINE));
+        modelRow.setClickable(true);
+        modelRow.setFocusable(true);
+        modelRow.addView(activity.design.icon("spark", Ui.ACCENT, 16));
+        TextView modelTitle = activity.design.text("分析模型", 12, Ui.MUTED);
+        modelTitle.setPadding(activity.dp(8), 0, activity.dp(8), 0);
+        modelRow.addView(modelTitle);
+        TextView modelValue = activity.design.text(modelName(), 12, Ui.INK);
+        modelValue.setSingleLine(true);
+        modelValue.setEllipsize(TextUtils.TruncateAt.END);
+        modelRow.addView(modelValue, new LinearLayout.LayoutParams(0, -2, 1));
+        modelRow.addView(activity.design.icon("chevronDown", Ui.MUTED, 16));
+        modelRow.setContentDescription("分析模型：" + modelName() + "，点击更换");
+        modelRow.setOnClickListener(v -> pickModel());
+        modeRow.addView(modelRow, new LinearLayout.LayoutParams(-1, -2));
         if (!"manual".equals(survey.mode)) {
             activity.design.gap(modeRow, 6);
             String hint = "ai".equals(survey.mode)
@@ -722,6 +737,19 @@ final class SurveySheet {
             footer.setVisibility(View.GONE);
             return;
         }
+        if (survey.answered) {
+            handler.removeCallbacks(slowCheck);
+            reviewBlock(visible);
+            if (!survey.notice.isEmpty()) {
+                activity.design.gap(card, 12);
+                TextView notice = activity.design.text(survey.notice, 13, Ui.DANGER);
+                notice.setLineSpacing(activity.dp(2), 1);
+                card.addView(notice);
+            }
+            footer.setVisibility(View.VISIBLE);
+            endedFooter(statusLabel());
+            return;
+        }
         int pages = visible.size() + 1;
         if (page < 0) page = 0;
         if (page >= pages) page = pages - 1;
@@ -749,13 +777,82 @@ final class SurveySheet {
             notice.setLineSpacing(activity.dp(2), 1);
             card.addView(notice);
         }
-        if (survey.answered) {
-            footer.setVisibility(View.VISIBLE);
-            endedFooter(statusLabel());
-            return;
-        }
         footer.setVisibility(View.VISIBLE);
         footer(visible, finalPage);
+    }
+
+    /**
+     * Read-only summary shown when a finished survey is opened from "查看": every question with the
+     * answer that was actually submitted, instead of dropping back into the last form page.
+     */
+    private void reviewBlock(List<Integer> visible) {
+        if (!survey.skipReason.isEmpty()) {
+            TextView reason = activity.design.text(survey.skipReason, 12, Ui.MUTED);
+            reason.setLineSpacing(activity.dp(2), 1);
+            card.addView(reason);
+            activity.design.gap(card, 12);
+        }
+        for (int position = 0; position < visible.size(); position++) {
+            int index = visible.get(position);
+            QuestionCard.Question question = survey.questions.get(index);
+            boolean skipped = survey.skipped.contains(index);
+            List<String> lines = QuestionCard.reviewAnswers(survey, index);
+
+            LinearLayout top = activity.design.row();
+            top.addView(activity.design.text("第 " + (position + 1) + " 题", 12, Ui.MUTED));
+            if (skipped) top.addView(badge("已跳过", Ui.MUTED, Ui.SOFT));
+            else if (lines.isEmpty()) top.addView(badge("未作答", Ui.MUTED, Ui.SOFT));
+            else top.addView(badge("已回答", Ui.SUCCESS, Ui.SUCCESS_BG));
+            card.addView(top);
+            activity.design.gap(card, 8);
+
+            String stemText = question.title == null ? "" : question.title;
+            if (stemText.trim().isEmpty()) stemText = "第 " + (position + 1) + " 题";
+            TextView stem = activity.design.heading(stemText, 15);
+            stem.setLineSpacing(activity.design.dp(3), 1);
+            stem.setTextIsSelectable(true);
+            card.addView(stem);
+
+            if (!lines.isEmpty()) {
+                activity.design.gap(card, 10);
+                for (String line : lines) {
+                    TextView answer = activity.design.text(line, 14, Ui.INK);
+                    answer.setLineSpacing(activity.design.dp(2), 1);
+                    answer.setTextIsSelectable(true);
+                    answer.setPadding(activity.dp(12), activity.dp(9), activity.dp(12), activity.dp(9));
+                    answer.setBackground(activity.design.shape(Ui.TINT, 12, 0));
+                    card.addView(answer, new LinearLayout.LayoutParams(-1, -2));
+                    activity.design.gap(card, 6);
+                }
+            }
+            if (position < visible.size() - 1) {
+                activity.design.gap(card, 10);
+                View rule = new View(activity);
+                rule.setBackgroundColor(Ui.LINE);
+                card.addView(rule, new LinearLayout.LayoutParams(-1, activity.dp(1)));
+                activity.design.gap(card, 14);
+            }
+        }
+        String other = survey.other == null ? "" : survey.other.trim();
+        if (!other.isEmpty() || !survey.finalAttachments.isEmpty()) {
+            activity.design.gap(card, 14);
+            card.addView(activity.design.text("其他意见", 12, Ui.MUTED));
+            activity.design.gap(card, 8);
+            if (!other.isEmpty()) {
+                TextView text = activity.design.text(other, 14, Ui.INK);
+                text.setLineSpacing(activity.design.dp(3), 1);
+                text.setTextIsSelectable(true);
+                card.addView(text);
+                activity.design.gap(card, 6);
+            }
+            for (JSONObject file : survey.finalAttachments) {
+                String name = Json.str(file, "file_name", "");
+                if (!name.isEmpty()) {
+                    card.addView(activity.design.text("附件：" + name, 12, Ui.MUTED));
+                    activity.design.gap(card, 4);
+                }
+            }
+        }
     }
 
     private String statusLabel() {
@@ -1476,23 +1573,20 @@ final class SurveySheet {
     }
 
     private void endedFooter(String status) {
-        TextView state = activity.design.text(
-            "已跳过".equals(status) && !survey.skipReason.isEmpty() ? "已跳过：" + survey.skipReason
-                : "已完成".equals(status) ? "问卷已提交" : status, 12, Ui.MUTED);
-        state.setLineSpacing(activity.dp(2), 1);
-        if ("已完成".equals(status)) {
+        boolean finished = "已完成".equals(status) || "已跳过".equals(status);
+        if (finished) {
+            // Submitted/skipped surveys already woke the parked tool call; a full-width 关闭 keeps
+            // the footer calm, and 释放阻塞 stays available from the 更多 menu if it is ever needed.
             footer.addView(activity.design.button("关闭", null, true, v -> dialog.dismiss()),
                 new LinearLayout.LayoutParams(0, activity.dp(48), 1));
-            activity.design.gapRow(footer, 8);
-            footer.addView(activity.design.outlineButton("释放阻塞", null, v -> confirmRelease()),
-                new LinearLayout.LayoutParams(0, activity.dp(48), 1));
-        } else {
-            footer.addView(activity.design.outlineButton("释放阻塞", null, v -> confirmRelease()),
-                new LinearLayout.LayoutParams(0, activity.dp(48), 1));
-            activity.design.gapRow(footer, 8);
-            footer.addView(activity.design.button("关闭", null, true, v -> dialog.dismiss()),
-                new LinearLayout.LayoutParams(0, activity.dp(48), 1));
+            return;
         }
+        // Dead / orphan survey: releasing the parked call is the action the card points at.
+        footer.addView(activity.design.outlineButton("关闭", null, v -> dialog.dismiss()),
+            new LinearLayout.LayoutParams(0, activity.dp(48), 1));
+        activity.design.gapRow(footer, 8);
+        footer.addView(activity.design.button("释放阻塞", null, true, v -> confirmRelease()),
+            new LinearLayout.LayoutParams(0, activity.dp(48), 1.2f));
     }
 
     // ---------------------------------------------------------------- skip / submit / release

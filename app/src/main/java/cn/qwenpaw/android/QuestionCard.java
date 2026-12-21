@@ -199,6 +199,27 @@ final class QuestionCard {
     }
 
     /**
+     * What the finished survey should show for one question: the picked options, the typed text
+     * (with the "其他" sentinel resolved to what the user actually wrote), and attachment names.
+     */
+    static List<String> reviewAnswers(Survey survey, int index) {
+        List<String> lines = new ArrayList<>();
+        Set<String> chosen = survey.selected.getOrDefault(index, Collections.emptySet());
+        String typed = survey.freeText.getOrDefault(index, "").trim();
+        for (String value : chosen) {
+            if (OTHER.equals(value)) continue;
+            lines.add(value);
+        }
+        if (!typed.isEmpty()) lines.add(typed);
+        else if (chosen.contains(OTHER)) lines.add("其他");
+        for (JSONObject file : survey.attachments.getOrDefault(index, Collections.emptyList())) {
+            String name = Json.str(file, "file_name", "");
+            if (!name.isEmpty()) lines.add("附件：" + name);
+        }
+        return lines;
+    }
+
+    /**
      * The legacy flat payload (kept for older tests / servers). Multi-select becomes an array,
      * single/text become strings, and unanswered optional questions are omitted.
      */
