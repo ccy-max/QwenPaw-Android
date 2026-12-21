@@ -280,8 +280,7 @@ final class QuestionCard {
         } else if ("text".equals(type)) {
             Json.put(out, "value", skip && typed.trim().isEmpty() ? "" : typed);
             Json.put(out, "other", "");
-            List<JSONObject> files = survey.attachments.get(index);
-            if (files != null && !files.isEmpty()) Json.put(out, "attachments", filesArray(files));
+            Json.put(out, "attachments", filesArray(survey.attachments.get(index)));
         } else {
             boolean other = chosen.contains(OTHER) || (chosen.isEmpty() && !typed.trim().isEmpty());
             String value = other ? OTHER : (chosen.isEmpty() ? "" : chosen.iterator().next());

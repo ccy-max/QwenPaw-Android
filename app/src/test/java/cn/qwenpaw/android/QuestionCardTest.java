@@ -153,6 +153,24 @@ public class QuestionCardTest {
         assertFalse(wire.has("q3"));
     }
 
+    @Test public void textQuestionCarriesAttachmentsThroughWireAndStateRoundTrip(){
+        QuestionCard.Survey s=survey();
+        s.freeText.put(2,"看附件");
+        s.attachments.get(2).add(Json.obj("url","/vol1/media/a.png","file_name","a.png","size",12));
+        JSONObject wire=QuestionCard.wireAnswers(s);
+        JSONObject q2=wire.optJSONObject("q2");
+        assertEquals("text",q2.optString("type"));
+        assertEquals(1,q2.optJSONArray("attachments").length());
+        // Server echoes the same answer object as state; the attachment must survive.
+        QuestionCard.Survey restored=survey();
+        QuestionCard.applyState(restored, Json.obj("answers",Json.obj("q2",q2)), null);
+        assertEquals(1,restored.attachments.get(2).size());
+        assertEquals(List.of("看附件","附件：a.png"),QuestionCard.reviewAnswers(restored,2));
+        // Removing the attachment must send an explicit empty list so the server clears it.
+        s.attachments.get(2).clear();
+        assertEquals(0,QuestionCard.wireAnswers(s).optJSONObject("q2").optJSONArray("attachments").length());
+    }
+
     @Test public void skippedQuestionIsMarkedAndAuthoredOptionalGetsSkippedByOptional(){
         String payload="{\"title\":\"t\",\"questions\":["
             +"{\"title\":\"必答\",\"type\":\"single\",\"options\":[\"A\",\"B\"]},"

@@ -530,11 +530,20 @@ final class SurveySheet {
         final JSONObject payload = QuestionCard.answerPayload(survey, index);
         final ApiClient api = c.api();
         new Thread(() -> {
+            JSONObject state = null;
             try {
-                new QuestionModalClient(api).action(toolCallId, "set_answer", Json.obj("key", key, "answer", payload));
+                JSONObject response = new QuestionModalClient(api).action(toolCallId, "set_answer",
+                    Json.obj("key", key, "answer", payload));
+                state = Json.object(response.opt("state"));
             } catch (Exception ignored) { }
+            final JSONObject snapshot = state;
             c.main.post(() -> {
                 if (editSeq.getOrDefault(key, 0) == seq) dirtyKeys.remove(key);
+                // Apply this action's authoritative snapshot immediately so a slower SSE event
+                // from an earlier answer (without the just-uploaded attachment) cannot win.
+                if (snapshot != null && snapshot.length() > 0) {
+                    onStreamState(snapshot.optInt("rev", 0), snapshot);
+                }
             });
         }, "survey-set-answer").start();
     }
@@ -1129,16 +1138,16 @@ final class SurveySheet {
     // ---------------------------------------------------------------- attachments
 
     private LinearLayout attachmentRow(int index, boolean readOnly) {
-        return attachmentRow(survey.attachments.computeIfAbsent(index, k -> new ArrayList<>()), readOnly, uri -> {
-            queueUpload(survey.attachments.computeIfAbsent(index, k -> new ArrayList<>()), uri);
+        return attachmentRow(index, survey.attachments.computeIfAbsent(index, k -> new ArrayList<>()), readOnly, uri -> {
+            queueUpload(index, survey.attachments.computeIfAbsent(index, k -> new ArrayList<>()), uri);
         });
     }
 
     private LinearLayout attachmentRowForFinal() {
-        return attachmentRow(survey.finalAttachments, survey.answered, uri -> queueUpload(survey.finalAttachments, uri));
+        return attachmentRow(-1, survey.finalAttachments, survey.answered, uri -> queueUpload(-1, survey.finalAttachments, uri));
     }
 
-    private LinearLayout attachmentRow(List<JSONObject> files, boolean readOnly, java.util.function.Consumer<android.net.Uri> onPick) {
+    private LinearLayout attachmentRow(int index, List<JSONObject> files, boolean readOnly, java.util.function.Consumer<android.net.Uri> onPick) {
         LinearLayout box = activity.design.column();
         if (files.isEmpty() && !uploading && uploadError.isEmpty()) {
             if (!readOnly) {
@@ -1159,6 +1168,7 @@ final class SurveySheet {
                 final int removeIndex = i;
                 chip.addView(activity.design.iconButton("移除附件", "close", v -> {
                     files.remove(removeIndex);
+                    if (index >= 0) queueSetAnswer(index);
                     render();
                 }), new LinearLayout.LayoutParams(activity.dp(28), activity.dp(28)));
             }
@@ -1172,7 +1182,7 @@ final class SurveySheet {
         return box;
     }
 
-    private void queueUpload(List<JSONObject> target, android.net.Uri uri) {
+    private void queueUpload(int index, List<JSONObject> target, android.net.Uri uri) {
         if (uploading) { Toast.makeText(activity, "请等待当前上传完成", Toast.LENGTH_SHORT).show(); return; }
         uploading = true;
         uploadError = "";
@@ -1218,8 +1228,13 @@ final class SurveySheet {
             c.main.post(() -> {
                 if (closed) return;
                 uploading = false;
-                if (added != null) target.add(added);
-                else uploadError = failure;
+                if (added != null) {
+                    target.add(added);
+                    // Publish the new attachment to the server right away: SSE snapshots replace
+                    // the local answer for this key, so an upload that never reached the state
+                    // store gets silently wiped before /answer runs.
+                    if (index >= 0) queueSetAnswer(index);
+                } else uploadError = failure;
                 render();
             });
         }, "survey-upload").start();
