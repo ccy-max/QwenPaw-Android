@@ -736,7 +736,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         parent.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
         activity.design.gap(parent,8);
     }
-    private static String[] tableCells(String line){
+    static String[] tableCells(String line){
         String trimmed=line.trim();
         if(trimmed.length()<2||!trimmed.startsWith("|"))return new String[0];
         if(trimmed.endsWith("|"))trimmed=trimmed.substring(1,trimmed.length()-1);
@@ -745,7 +745,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         for(int i=0;i<parts.length;i++)parts[i]=parts[i].trim();
         return parts;
     }
-    private static boolean isTableSeparator(String[] cells){
+    static boolean isTableSeparator(String[] cells){
         for(String cell:cells){
             String value=cell.trim();
             if(!value.matches(":?-{1,}:?"))return false;

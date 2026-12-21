@@ -5,6 +5,8 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Layout;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -16,6 +18,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.button.MaterialButton;
 
@@ -23,6 +26,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import io.noties.markwon.Markwon;
 
@@ -34,6 +39,11 @@ import io.noties.markwon.Markwon;
  * viewport wasted most of the screen. This page renders the whole document in one scrollable
  * canvas, keeps the plain-text mode for code/log files, and adds a table of contents for markdown
  * headings so a long document can be navigated.
+ *
+ * <p>Markdown is rendered per block rather than as one giant TextView: Markwon's TableSpan packs
+ * every row against the same baseline, which turns multi-line cells into overlapping text. Tables
+ * therefore use the same real grid (padded cells, tinted header, hairlines, horizontal scroll)
+ * that chat messages use.
  *
  * <p>The file is a decoded cache file handed over by {@link MainActivity#previewFile}; this
  * activity owns and deletes it when it closes.
@@ -47,14 +57,18 @@ public final class DocumentViewerActivity extends AppCompatActivity {
     private String name = "";
     private boolean isMarkdown;
 
-    private ScrollView scroll;
+    private NestedScrollView scroll;
     private LinearLayout content;
-    private TextView contentView;
     private Markwon markdown;
-    /** Heading text → character offset in the source, used by the outline jump list. */
-    private final java.util.List<String> outlineLabels = new java.util.ArrayList<>();
-    private final java.util.List<Integer> outlineOffsets = new java.util.ArrayList<>();
-    private final java.util.List<Integer> outlineLevels = new java.util.ArrayList<>();
+
+    /** Heading entries collected from the source, in document order. */
+    private final List<String> outlineLabels = new ArrayList<>();
+    private final List<Integer> outlineLevels = new ArrayList<>();
+    /** Anchors captured while blocks are rendered: the view holding the heading + char offset. */
+    private final List<View> outlineViews = new ArrayList<>();
+    private final List<Integer> outlinePositions = new ArrayList<>();
+    private int nextOutline;
+
     private String fullText = "";
 
     @Override protected void onCreate(Bundle state) {
@@ -98,12 +112,12 @@ public final class DocumentViewerActivity extends AppCompatActivity {
         // document has no headings, so short notes are not cluttered.
         HorizontalScrollView outlineBar = new HorizontalScrollView(this);
         outlineBar.setHorizontalScrollBarEnabled(false);
-        final LinearLayout outlineRow = ui.row();
+        LinearLayout outlineRow = ui.row();
         outlineBar.addView(outlineRow);
         outlineBar.setVisibility(View.GONE);
         root.addView(outlineBar, new LinearLayout.LayoutParams(-1, -2));
 
-        scroll = new ScrollView(this);
+        scroll = new NestedScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
@@ -111,12 +125,6 @@ public final class DocumentViewerActivity extends AppCompatActivity {
         content = ui.column();
         content.setBackground(ui.shape(Ui.SURFACE, 18, Ui.LINE));
         ui.padding(content, 16, 16);
-        contentView = ui.text("", isMarkdown ? 15 : 13, Ui.INK);
-        contentView.setTextIsSelectable(true);
-        contentView.setLinkTextColor(Ui.ACCENT);
-        contentView.setLineSpacing(ui.dp(4), 1);
-        if (!isMarkdown) contentView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        content.addView(contentView);
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -152,11 +160,58 @@ public final class DocumentViewerActivity extends AppCompatActivity {
             }
             final String text = body;
             fullText = text;
-            if (isMarkdown) collectOutline(text);
-            final CharSequence rendered = isMarkdown ? renderMarkdown(text) : text;
+
+            // Build any renderable pieces on this worker thread before touching views.
+            List<MarkdownBlocks.Block> blocks = null;
+            List<Spanned> renderedProse = null;
+            if (isMarkdown) {
+                collectOutline(text);
+                try {
+                    markdown = ChatMarkdown.createForPage(this, link -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (link.startsWith("file://") || link.startsWith("/api/files/") || link.startsWith("/files/") || link.startsWith("/")) {
+                            Toast.makeText(this, "文件链接：" + link, Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+                        } catch (Exception e) {
+                            Toast.makeText(this, "无法打开链接：" + link, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    blocks = MarkdownBlocks.split(text);
+                    renderedProse = new ArrayList<>(blocks.size());
+                    for (MarkdownBlocks.Block block : blocks) {
+                        if (block.kind() == MarkdownBlocks.Kind.PROSE) {
+                            try {
+                                renderedProse.add(markdown.toMarkdown(block.text()));
+                            } catch (Exception e) {
+                                renderedProse.add(null);
+                            }
+                        } else {
+                            renderedProse.add(null);
+                        }
+                    }
+                } catch (Exception e) {
+                    blocks = null;
+                    renderedProse = null;
+                }
+            }
+
+            final List<MarkdownBlocks.Block> finalBlocks = blocks;
+            final List<Spanned> finalProse = renderedProse;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                contentView.setText(rendered);
+                if (isMarkdown && finalBlocks != null) {
+                    renderBlocks(finalBlocks, finalProse);
+                } else {
+                    TextView plain = ui.text(text, isMarkdown ? 15 : 13, Ui.INK);
+                    plain.setTextIsSelectable(true);
+                    plain.setLinkTextColor(Ui.ACCENT);
+                    plain.setLineSpacing(ui.dp(4), 1);
+                    if (!isMarkdown) plain.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    content.addView(plain);
+                }
                 if (!outlineLabels.isEmpty()) {
                     for (int i = 0; i < outlineLabels.size(); i++) {
                         final int target = i;
@@ -171,31 +226,137 @@ public final class DocumentViewerActivity extends AppCompatActivity {
         }, "document-viewer").start();
     }
 
-    private CharSequence renderMarkdown(String text) {
-        try {
-            markdown = ChatMarkdown.createForPage(this, link -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (link.startsWith("file://") || link.startsWith("/api/files/") || link.startsWith("/files/") || link.startsWith("/")) {
-                    Toast.makeText(this, "文件链接：" + link, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
-                } catch (Exception e) {
-                    Toast.makeText(this, "无法打开链接：" + link, Toast.LENGTH_SHORT).show();
-                }
-            });
-            return markdown.toMarkdown(text);
-        } catch (Exception e) {
-            // A malformed document must still be readable as raw text.
-            return text;
+    private void renderBlocks(List<MarkdownBlocks.Block> blocks, List<Spanned> renderedProse) {
+        boolean first = true;
+        for (int i = 0; i < blocks.size(); i++) {
+            MarkdownBlocks.Block block = blocks.get(i);
+            if (!first) ui.gap(content, 10);
+            first = false;
+            if (block.kind() == MarkdownBlocks.Kind.TABLE) {
+                tableBlock(block.text());
+            } else if (block.kind() == MarkdownBlocks.Kind.CODE) {
+                codeBlock(block.text(), block.info());
+            } else {
+                proseBlock(block.text(), renderedProse.get(i));
+            }
         }
+    }
+
+    private void proseBlock(String source, Spanned parsed) {
+        if (source.isBlank()) return;
+        TextView text = ui.text("", 15, Ui.INK);
+        text.setTextIsSelectable(true);
+        text.setLinkTextColor(Ui.ACCENT);
+        text.setLineSpacing(ui.dp(4), 1);
+        if (parsed != null) markdown.setParsedMarkdown(text, parsed);
+        else text.setText(source);
+        text.setHorizontallyScrolling(false);
+        text.setGravity(Gravity.START | Gravity.TOP);
+        content.addView(text);
+        anchorOutlineIfPresent(text);
+    }
+
+    /**
+     * Records the first not-yet-anchored heading that appears in this prose block, so the outline
+     * chip can scroll straight to it. Headings stay in source order across blocks.
+     */
+    private void anchorOutlineIfPresent(TextView view) {
+        if (nextOutline >= outlineLabels.size()) return;
+        CharSequence rendered = view.getText();
+        if (rendered == null) return;
+        String plain = rendered.toString();
+        while (nextOutline < outlineLabels.size()) {
+            String label = outlineLabels.get(nextOutline);
+            String search = label.endsWith("…") ? label.substring(0, label.length() - 1) : label;
+            int at = plain.indexOf(search);
+            if (at < 0) break;
+            outlineViews.add(view);
+            outlinePositions.add(at);
+            nextOutline++;
+        }
+    }
+
+    /** Real grid for a markdown table, matching the chat renderer instead of TableSpan. */
+    private void tableBlock(String table) {
+        List<String[]> rows = new ArrayList<>();
+        int columns = 0;
+        boolean header = false;
+        String[] lines = table.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String[] cells = MessageAdapter.tableCells(lines[i]);
+            if (cells.length == 0) continue;
+            if (i > 0 && rows.size() == 1 && MessageAdapter.isTableSeparator(cells)) { header = true; continue; }
+            rows.add(cells);
+            columns = Math.max(columns, cells.length);
+        }
+        if (rows.isEmpty()) return;
+        int screen = getResources().getDisplayMetrics().widthPixels;
+        int cellWidth = Math.max(ui.dp(104), (screen - ui.dp(64)) / Math.max(1, columns));
+        LinearLayout card = ui.column();
+        card.setBackground(ui.shape(Ui.SURFACE, 12, Ui.LINE));
+        card.setClipToOutline(true);
+        for (int r = 0; r < rows.size(); r++) {
+            String[] cells = rows.get(r);
+            LinearLayout row = ui.row();
+            for (int c = 0; c < columns; c++) {
+                String value = c < cells.length ? cells[c] : "";
+                TextView cell = ui.text("", 13, Ui.INK);
+                cell.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
+                cell.setLineSpacing(ui.dp(2), 1);
+                Spanned parsed = ChatMarkdown.fitCodeToWidth(markdown.toMarkdown(value), cell.getPaint(), cellWidth - ui.dp(24));
+                markdown.setParsedMarkdown(cell, parsed);
+                if (header && r == 0) {
+                    cell.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+                    cell.setBackgroundColor(Ui.SOFT);
+                }
+                row.addView(cell, new LinearLayout.LayoutParams(cellWidth, -2));
+                if (c < columns - 1) {
+                    View divider = new View(this);
+                    divider.setBackgroundColor(Ui.LINE);
+                    row.addView(divider, new LinearLayout.LayoutParams(ui.dp(1), -1));
+                }
+            }
+            card.addView(row, new LinearLayout.LayoutParams(-2, -2));
+            if (r < rows.size() - 1) {
+                View divider = new View(this);
+                divider.setBackgroundColor(Ui.LINE);
+                card.addView(divider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
+            }
+        }
+        HorizontalScrollView horizontal = new HorizontalScrollView(this);
+        horizontal.setHorizontalScrollBarEnabled(false);
+        horizontal.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        horizontal.setPadding(0, ui.dp(2), 0, ui.dp(2));
+        horizontal.addView(card);
+        content.addView(horizontal, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /** Fenced block as a monospace card; no height cap here because this is a reader, not a chat. */
+    private void codeBlock(String code, String language) {
+        if (code.isBlank()) return;
+        LinearLayout card = ui.column();
+        card.setBackground(ui.shape(Ui.SOFT, 12, Ui.LINE));
+        card.setClipToOutline(true);
+        if (language != null && !language.isBlank()) {
+            TextView label = ui.text(language, 11, Ui.MUTED);
+            label.setTypeface(android.graphics.Typeface.MONOSPACE);
+            label.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), 0);
+            card.addView(label);
+        }
+        TextView body = ui.text("", 12, Ui.INK);
+        body.setTypeface(android.graphics.Typeface.MONOSPACE);
+        body.setText(code);
+        body.setTextIsSelectable(true);
+        body.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(10));
+        body.setLineSpacing(ui.dp(3), 1);
+        body.setHorizontallyScrolling(false);
+        card.addView(body);
+        content.addView(card, new LinearLayout.LayoutParams(-1, -2));
     }
 
     /** Collect ATX headings (# …) into the outline; fenced code blocks are skipped. */
     private void collectOutline(String text) {
         String[] lines = text.split("\n", -1);
-        int offset = 0;
         boolean fence = false;
         for (String line : lines) {
             int hashes = 0;
@@ -203,36 +364,26 @@ public final class DocumentViewerActivity extends AppCompatActivity {
             boolean inFence = line.trim().startsWith("```") || line.trim().startsWith("~~~");
             if (inFence) fence = !fence;
             if (!fence && hashes > 0 && hashes <= 6 && hashes < line.length() && line.charAt(hashes) == ' ') {
-                String label = line.substring(hashes + 1).replaceAll("[#*`_]", "").trim();
+                String label = line.substring(hashes + 1)
+                    .replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1")
+                    .replaceAll("[#*`_]", "").trim();
                 if (!label.isEmpty()) {
                     outlineLabels.add(label.length() > 24 ? label.substring(0, 24) + "…" : label);
-                    outlineOffsets.add(offset);
                     outlineLevels.add(hashes);
                 }
             }
-            offset += line.length() + 1;
         }
     }
 
-    /** Outline offsets are source characters; markdown spans lengthen the rendered text, so find
-     * the heading by its label in the rendered content instead of using the raw offset. */
     private void jumpTo(int index) {
         if (index < 0 || index >= outlineLabels.size()) return;
-        String heading = outlineLabels.get(index);
-        if (heading.endsWith("…")) heading = heading.substring(0, heading.length() - 1);
-        CharSequence rendered = contentView.getText();
-        String plain = rendered.toString();
-        int pos = plain.indexOf(heading);
-        if (pos < 0) {
-            // Fallback: proportional position from the source offset.
-            int sourceLen = Math.max(1, fullText.length());
-            pos = (int) ((long) outlineOffsets.get(index) * plain.length() / sourceLen);
-        }
-        final int target = Math.max(0, Math.min(pos, plain.length() - 1));
-        contentView.post(() -> {
-            int lines = contentView.getLayout() == null ? 0 : contentView.getLayout().getLineForOffset(target);
-            int y = lines > 0 ? contentView.getLayout().getLineTop(lines) : 0;
-            scroll.smoothScrollTo(0, contentView.getTop() + y);
+        if (index >= outlineViews.size() || index >= outlinePositions.size()) return;
+        TextView view = (TextView) outlineViews.get(index);
+        int position = Math.min(outlinePositions.get(index), Math.max(0, view.getText().length() - 1));
+        view.post(() -> {
+            Layout layout = view.getLayout();
+            int y = layout == null ? 0 : layout.getLineTop(layout.getLineForOffset(position));
+            scroll.smoothScrollTo(0, content.getTop() + content.getPaddingTop() + view.getTop() + y);
         });
     }
 
