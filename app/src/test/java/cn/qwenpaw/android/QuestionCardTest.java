@@ -110,4 +110,118 @@ public class QuestionCardTest {
         assertTrue(s.questions.isEmpty());
         assertEquals(0,QuestionCard.visiblePages(s).size());
     }
+
+    // ───────────── full contract (plugin 3.x) ─────────────
+
+    @Test public void wireAnswersCarriesTypeValueOtherSkippedAndAttachments(){
+        QuestionCard.Survey s=survey();
+        s.selected.get(0).add(QuestionCard.OTHER);
+        s.freeText.put(0,"都要");
+        s.attachments.get(0).add(Json.obj("url","/media/a.png","file_name","a.png","size",12));
+        s.selected.get(1).add("Java");
+        s.selected.get(1).add(QuestionCard.OTHER);
+        s.freeText.put(1,"Rust");
+        s.freeText.put(2,"补充内容");
+        JSONObject wire=QuestionCard.wireAnswers(s);
+        JSONObject q0=wire.optJSONObject("q0");
+        assertEquals("single",q0.optString("type"));
+        assertEquals(QuestionCard.OTHER,q0.optString("value"));
+        assertEquals("都要",q0.optString("other"));
+        assertEquals(1,q0.optJSONArray("attachments").length());
+        JSONObject q1=wire.optJSONObject("q1");
+        assertEquals("multi",q1.optString("type"));
+        assertEquals(2,q1.optJSONArray("value").length());
+        assertEquals("Rust",q1.optString("other"));
+        JSONObject q2=wire.optJSONObject("q2");
+        assertEquals("text",q2.optString("type"));
+        assertEquals("补充内容",q2.optString("value"));
+        // hidden showIf child must not travel
+        assertFalse(wire.has("q3"));
+    }
+
+    @Test public void skippedQuestionIsMarkedAndAuthoredOptionalGetsSkippedByOptional(){
+        String payload="{\"title\":\"t\",\"questions\":["
+            +"{\"title\":\"必答\",\"type\":\"single\",\"options\":[\"A\",\"B\"]},"
+            +"{\"title\":\"补充说明\",\"type\":\"text\",\"optional\":true}]}";
+        QuestionCard.Survey s=QuestionCard.parse(Json.object(Json.parse(payload)));
+        s.skipped.add(0);
+        JSONObject wire=QuestionCard.wireAnswers(s);
+        assertTrue(wire.optJSONObject("q0").optBoolean("skipped"));
+        JSONObject q1=wire.optJSONObject("q1");
+        assertTrue(q1.optBoolean("skipped"));
+        assertEquals("optional",q1.optString("skipped_by"));
+    }
+
+    @Test public void missingQuestionsRespectOptionalAndSkipped(){
+        QuestionCard.Survey s=survey();
+        assertEquals(List.of(1,2),QuestionCard.missingQuestions(s));
+        s.skipped.add(0);
+        assertEquals(List.of(2),QuestionCard.missingQuestions(s));
+        s.selected.get(1).add("Java");
+        assertEquals(List.of(),QuestionCard.missingQuestions(s));
+    }
+
+    @Test public void optionalInferenceUsesExplicitFlagThenTitleKeywords(){
+        assertEquals(true,Boolean.TRUE.equals(QuestionCard.parse(Json.object(Json.parse(
+            "{\"questions\":[{\"title\":\"随便\",\"type\":\"text\",\"optional\":true}]}")))
+            .questions.get(0).optional));
+        QuestionCard.Question required=new QuestionCard.Question();required.title="必填项，必须回答";
+        assertFalse(QuestionCard.optionalLike(required));
+        QuestionCard.Question optional=new QuestionCard.Question();optional.title="补充说明（可选）";
+        assertTrue(QuestionCard.optionalLike(optional));
+    }
+
+    @Test public void applyStateMirrorsAnswersCursorModeAndAnalysis(){
+        QuestionCard.Survey s=survey();
+        s.toolCallId="call_1";
+        JSONObject state=Json.obj("tool_call_id","call_1","request_id","req_1","session_id","sess","agent_id","a1",
+            "title","服务端标题","cursor",2,"mode","ai","status","pending","rev",7,
+            "answers",Json.obj(
+                "q0",Json.obj("type","single","value","写代码","other","","skipped",false),
+                "q1",Json.obj("type","multi","value",Json.arr("Java","__other__"),"other","Rust",
+                    "attachments",Json.arr(Json.obj("url","/media/x","file_name","x","size",5)))),
+            "per_question",Json.obj("0",Json.obj("choice","写代码","reasoning","...")),
+            "model_override","deepseek:chat","source","subagent");
+        QuestionCard.applyState(s,state,null);
+        assertEquals("服务端标题",s.title);
+        assertEquals(2,s.cursor);
+        assertEquals("ai",s.mode);
+        assertEquals(7,s.rev);
+        assertTrue(s.selected.get(0).contains("写代码"));
+        assertTrue(s.selected.get(1).contains("Java"));
+        assertTrue(s.selected.get(1).contains(QuestionCard.OTHER));
+        assertEquals("Rust",s.freeText.get(1));
+        assertEquals(1,s.attachments.get(1).size());
+        assertEquals("deepseek:chat",s.modelOverride);
+        assertEquals("subagent",s.source);
+        assertEquals("写代码",s.perQuestion.optJSONObject("0").optString("choice"));
+    }
+
+    @Test public void applyStateLeavesProtectedKeysAlone(){
+        QuestionCard.Survey s=survey();
+        s.selected.get(0).add("文档");
+        s.freeText.put(0,"正在输入");
+        JSONObject state=Json.obj("answers",Json.obj("q0",Json.obj("type","single","value","写代码")));
+        QuestionCard.applyState(s,state,java.util.Set.of("q0"));
+        assertTrue(s.selected.get(0).contains("文档"));
+        assertEquals("正在输入",s.freeText.get(0));
+    }
+
+    @Test public void applyStateMarksSubmittedAsAnswered(){
+        QuestionCard.Survey s=survey();
+        QuestionCard.applyState(s,Json.obj("status","submitted","skip_reason","用户跳过"),null);
+        assertTrue(s.answered);
+        assertEquals("用户跳过",s.skipReason);
+    }
+
+    @Test public void applyChoiceMatchesOptionOrFallsBackToOther(){
+        QuestionCard.Survey s=survey();
+        QuestionCard.applyChoice(s,0,"推荐：写代码");
+        assertTrue(s.selected.get(0).contains("写代码"));
+        QuestionCard.applyChoice(s,1,"Java、Vue");
+        assertTrue(s.selected.get(1).contains("Java") && s.selected.get(1).contains("Vue"));
+        QuestionCard.applyChoice(s,0,"完全自定义答案");
+        assertTrue(s.selected.get(0).contains(QuestionCard.OTHER));
+        assertEquals("完全自定义答案",s.freeText.get(0));
+    }
 }

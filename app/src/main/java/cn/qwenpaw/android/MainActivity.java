@@ -38,7 +38,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     public static int INK=Ui.INK,MUTED=Ui.MUTED,ACCENT=Ui.ACCENT,BG=Ui.BG;
     static void syncTokens(){INK=Ui.INK;MUTED=Ui.MUTED;ACCENT=Ui.ACCENT;BG=Ui.BG;}
     Ui design;
-    private static final int PICK=10,SAVE=11;
+    private static final int PICK=10,SAVE=11,PICK_SURVEY=12;
+    private java.util.function.Consumer<android.net.Uri> surveyAttachmentPicker;
     private ChatController c;
     private AppUpdater updater;
     private LinearLayout root,approvalBox,attachmentBox,queueBox;
@@ -1350,6 +1351,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
     /** Shares the panel bookkeeping, so leaving the chat closes an open survey with the rest. */
     void trackSurveySheet(BottomSheetDialog dialog){trackPanel(dialog,null);}
+
+    /** Opens the system document picker for a survey attachment; the uri comes back to the sheet. */
+    void pickSurveyAttachment(java.util.function.Consumer<android.net.Uri> callback){
+        surveyAttachmentPicker=callback;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent,PICK_SURVEY);
+    }
 
     private void loadHomeChats(){
         c.refreshChats(
@@ -3289,7 +3297,10 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private String safeName(String name){if(name==null || name.isBlank())return "qwenpaw-file";return name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_");}
     private void exportChat(){if(c.chat==null){notice("先打开一个对话再导出");return;}StringBuilder out=new StringBuilder("# "+(c.chat==null?"QwenPaw":c.chat.optString("name"))+"\n\n");for(Transcript.Row r:c.transcript.rows()){out.append("## ").append(r.kind.equals("file")?"附件":r.kind.equals("tool")?r.title:r.role.equals("user")?"你":"QwenPaw").append("\n\n").append(r.params).append(r.text).append(r.url.isEmpty()?"":"\n"+r.url).append("\n\n");}exportText=out.toString();saveFile("export:markdown","QwenPaw-对话.md");}
     private String exportText="";
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK || data==null)return;
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+        if(request==PICK_SURVEY){java.util.function.Consumer<android.net.Uri> picker=surveyAttachmentPicker;surveyAttachmentPicker=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&picker!=null)picker.accept(data.getData());return;}
+        if(result!=RESULT_OK || data==null)return;
         if(request==PICK){if(pickerScope!=c.scope()){notice("会话已切换，请重新选择文件");return;}ArrayList<Uri> uris=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<Math.min(8,data.getClipData().getItemCount());i++)uris.add(data.getClipData().getItemAt(i).getUri());}else if(data.getData()!=null)uris.add(data.getData());for(Uri uri:uris)prepareUpload(uri,pickerScope);}
         if(request==SAVE && data.getData()!=null){if(downloadScope!=c.scope()){notice("连接或会话已切换，请重新保存");return;}Uri destination=data.getData();ApiClient api=c.api();String raw=downloadUrl;String exported=exportText;
             c.task(a->{try(OutputStream out=getContentResolver().openOutputStream(destination)){if(out==null)throw new IOException("无法写入所选位置");if(raw.equals("export:markdown"))out.write(exported.getBytes(java.nio.charset.StandardCharsets.UTF_8));else api.download(raw,out);}return true;},ok->notice("文件已保存"));}

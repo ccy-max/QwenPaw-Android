@@ -26,6 +26,7 @@ public final class AppSettingsActivity extends AppCompatActivity {
     private boolean cardHasRows;
     /** Plugin-specific settings are only listed when the matching server plugin is installed. */
     private boolean promptOptimizerAvailable=false;
+    private boolean questionModalAvailable=false;
     private int pluginCheckSeq;
 
     @Override protected void onCreate(Bundle saved){
@@ -71,16 +72,16 @@ public final class AppSettingsActivity extends AppCompatActivity {
     }
     private void checkPlugins(){
         ChatController chat=app.chat;
-        if(chat==null||!chat.loggedIn){promptOptimizerAvailable=false;return;}
+        if(chat==null||!chat.loggedIn){promptOptimizerAvailable=false;questionModalAvailable=false;return;}
         final int seq=++pluginCheckSeq;
         final ApiClient api=chat.api();
         new Thread(()->{
-            boolean available=false;
-            try{available=PromptOptimizerClient.isAvailable(api.call("GET","/plugins",null));}catch(Exception ignored){}
-            final boolean value=available;
+            boolean available=false,qmAvailable=false;
+            try{Object plugins=api.call("GET","/plugins",null);available=PromptOptimizerClient.isAvailable(plugins);qmAvailable=QuestionModalClient.isAvailable(plugins);}catch(Exception ignored){}
+            final boolean value=available,qmValue=qmAvailable;
             runOnUiThread(()->{
                 if(seq!=pluginCheckSeq||isFinishing()||isDestroyed())return;
-                if(value!=promptOptimizerAvailable){promptOptimizerAvailable=value;render();}
+                if(value!=promptOptimizerAvailable||qmValue!=questionModalAvailable){promptOptimizerAvailable=value;questionModalAvailable=qmValue;render();}
             });
         },"plugin-availability").start();
     }
@@ -150,6 +151,8 @@ public final class AppSettingsActivity extends AppCompatActivity {
         section("插件",()->{
             if(promptOptimizerAvailable) action("提示词优化","提示词增强 · 默认模板、模板/变量管理与优化设置",false,
                 v->startActivity(new Intent(this,PromptOptimizerSettingsActivity.class)));
+            if(questionModalAvailable) action("问卷工具","Question Modal · 作答模式、时间策略、通知与问卷清理",false,
+                v->startActivity(new Intent(this,QuestionModalSettingsActivity.class)));
             action("插件管理","安装、启用、禁用服务器插件",false,
                 v->startActivity(new Intent(this,PluginsActivity.class)));
         });
