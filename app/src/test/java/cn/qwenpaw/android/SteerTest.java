@@ -123,6 +123,33 @@ public class SteerTest {
         assertEquals("说明",ChatController.firstText(content));
     }
 
+    @Test public void streamedSteerMessageFoldsIntoTheOptimisticBubble() {
+        Transcript t = new Transcript();
+        t.addUser("steer-1",text("哈喽"),Transcript.Delivery.SENT);
+        t.setSteer("steer-1","submitting");
+        // The server republishes the injected message on the stream under its own id.
+        t.accept(Json.obj("object","message","id","msg_srv","role","user","status","completed",
+            "content",text("哈喽"),
+            "metadata",Json.obj("input_kind","steer","client_message_id","steer-1","append_seq",1)));
+        List<Transcript.Row> rows = t.rows();
+        assertEquals("the steer message must not appear twice",1,rows.size());
+        assertEquals("哈喽",rows.get(0).text);
+        assertEquals("steer-1",rows.get(0).messageId);
+    }
+
+    @Test public void responseOutputSteerMessageDoesNotDuplicateEither() {
+        Transcript t = new Transcript();
+        t.addUser("steer-1",text("哈喽"),Transcript.Delivery.SENT);
+        t.setSteer("steer-1","submitting");
+        JSONObject reply = Json.obj("id","a-1","role","assistant","content",text("老板好"));
+        JSONObject steer = Json.obj("id","msg_srv","role","user","content",text("哈喽"),
+            "metadata",Json.obj("input_kind","steer","client_message_id","steer-1"));
+        t.accept(Json.obj("object","response","status","in_progress","output",Json.arr(reply,steer)));
+        int users = 0;
+        for (Transcript.Row row : t.rows()) if (row.role.equals("user")) users++;
+        assertEquals("only the optimistic steer bubble should exist",1,users);
+    }
+
     private static Transcript.Row lastUser(Transcript t) {
         List<Transcript.Row> rows = t.rows();
         for (int i = rows.size() - 1; i >= 0; i--) if (rows.get(i).role.equals("user")) return rows.get(i);

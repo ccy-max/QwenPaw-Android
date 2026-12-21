@@ -228,6 +228,20 @@ public final class Transcript {
         }
         return count>=3;
     }
+    /**
+     * Routes an incoming message snapshot to the transcript entry that already represents it.
+     *
+     * <p>The server publishes a steer (追发) message back on the SSE stream under its own server id
+     * (msg_…) while its metadata still carries the {@code client_message_id} of the optimistic
+     * bubble we added before posting. Keying by the server id appended a second copy after the
+     * reply — the duplicated "哈喽" bubble. If the receipt names an entry we already have, update
+     * that entry in place instead of adding another one.
+     */
+    private void snapshotIncoming(JSONObject message,String fallback) {
+        String receipt=clientReceipt(message);
+        if(!receipt.isEmpty()&&messages.containsKey(receipt)){snapshot(message,fallback,receipt);return;}
+        snapshot(message,fallback);
+    }
     private static String clientReceipt(JSONObject message){
         JSONObject meta=Json.object(message.opt("metadata"));
         JSONObject inner=Json.object(meta.opt("metadata"));
@@ -327,7 +341,7 @@ public final class Transcript {
         if(e.has("sequence_number") && !sequences.add(e.optLong("sequence_number"))) return;
         if(object.equals("response")) {
             JSONArray out=e.optJSONArray("output");
-            if(out!=null) for(int i=0;i<out.length();i++) snapshot(Json.object(out.opt(i)),"output-"+i);
+            if(out!=null) for(int i=0;i<out.length();i++) snapshotIncoming(Json.object(out.opt(i)),"output-"+i);
             terminal=Arrays.asList("completed","failed","canceled","cancelled").contains(status);
             // "completed" only ends one model step: the agent keeps calling tools afterwards, so
             // closing here would mark live tools as interrupted. A cancellation genuinely ends the
@@ -336,7 +350,7 @@ public final class Transcript {
             if(stopped)finish(true);
             return;
         }
-        if(object.equals("message")) { snapshot(e,"message-"+messages.size()); return; }
+        if(object.equals("message")) { snapshotIncoming(e,"message-"+messages.size()); return; }
         if(!object.equals("content")) return;
         String key=Json.str(e,"msg_id"); if(key.isEmpty()) return;
         JSONObject m=messages.get(key);
