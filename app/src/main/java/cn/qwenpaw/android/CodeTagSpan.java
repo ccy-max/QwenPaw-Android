@@ -58,6 +58,25 @@ final class CodeTagSpan extends ReplacementSpan {
         canvas.drawText(text,start,end,x+padH+strokeWidth/2f,y,code);
     }
 
+    /**
+     * Fallback for a tag wider than the line it must fit in. A ReplacementSpan is atomic: layout
+     * keeps it on one line and clips whatever exceeds the line, which is how long paths like
+     * {@code src/views/login/index.vue} lost their tail inside table cells. This plain character
+     * style keeps the mono typeface and the soft fill but lets the layout break the text.
+     */
+    android.text.style.CharacterStyle wrapFallback(){return new WrappingCodeSpan(theme,background);}
+
+    private static final class WrappingCodeSpan extends android.text.style.CharacterStyle {
+        private final MarkwonTheme theme;
+        private final int background;
+        WrappingCodeSpan(MarkwonTheme theme,int background){this.theme=theme;this.background=background;}
+        @Override public void updateDrawState(TextPaint tp){
+            theme.applyCodeTextStyle(tp);
+            tp.setColor(Ui.INK);
+            tp.bgColor=background;
+        }
+    }
+
     @Override public void updateMeasureState(TextPaint paint){theme.applyCodeTextStyle(paint);}
 
     @Override public void updateDrawState(TextPaint paint){theme.applyCodeTextStyle(paint);}

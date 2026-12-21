@@ -1,5 +1,8 @@
 package cn.qwenpaw.android;
 
+import android.text.Spannable;
+import android.text.Spanned;
+import android.text.TextPaint;
 import io.noties.markwon.*;
 import io.noties.markwon.ext.tables.TablePlugin;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
@@ -19,6 +22,22 @@ final class ChatMarkdown {
      */
     static Markwon createStream(MainActivity activity){return build(activity,false);}
 
+    /**
+     * Inline code chips are ReplacementSpans, so a chip wider than the available line cannot wrap
+     * and the layout clips it (table cells were losing the tail of long paths and identifiers).
+     * Spans wider than {@code availableWidth} switch to a plain wrapping style; the rest keep the
+     * rounded tag.
+     */
+    static Spanned fitCodeToWidth(Spanned source,TextPaint probe,int availableWidth){
+        if(!(source instanceof Spannable spannable)||availableWidth<=0)return source;
+        for(CodeTagSpan span:spannable.getSpans(0,spannable.length(),CodeTagSpan.class)){
+            int start=spannable.getSpanStart(span),end=spannable.getSpanEnd(span);
+            if(span.getSize(probe,spannable,start,end,null)<=availableWidth)continue;
+            spannable.removeSpan(span);
+            spannable.setSpan(span.wrapFallback(),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return source;
+    }
     private static Markwon build(MainActivity activity,boolean tables){
         Markwon.Builder builder=Markwon.builder(activity);
         if(tables)builder.usePlugin(TablePlugin.create(activity));

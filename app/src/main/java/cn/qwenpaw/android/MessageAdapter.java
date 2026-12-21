@@ -709,7 +709,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
                 TextView cell=activity.text("",13,Ui.INK);
                 cell.setPadding(activity.dp(12),activity.dp(9),activity.dp(12),activity.dp(9));
                 cell.setLineSpacing(activity.dp(2),1);
-                Spanned parsed=markdown.toMarkdown(value);
+                Spanned parsed=ChatMarkdown.fitCodeToWidth(markdown.toMarkdown(value),cell.getPaint(),cellWidth-activity.dp(24));
                 markdown.setParsedMarkdown(cell,parsed);
                 if(header&&r==0){
                     cell.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
