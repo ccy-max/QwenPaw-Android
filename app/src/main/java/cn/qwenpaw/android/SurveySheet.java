@@ -139,6 +139,17 @@ final class SurveySheet {
             && "question_modal".equals(row.title) && !row.params.isBlank();
     }
 
+    /**
+     * Whether the streamed tool arguments have fully arrived and parse into a real form. Auto-opening
+     * on a half-streamed params string showed an empty "0 个问题" sheet that never filled in.
+     */
+    static boolean ready(Transcript.Row row) {
+        if (!pending(row)) return false;
+        Object payload = Json.parse(row.params);
+        return payload instanceof JSONObject object
+            && !QuestionCard.parse(object).questions.isEmpty();
+    }
+
     /** Title read straight from the tool arguments, so the banner needs no round trip. */
     static String title(Transcript.Row row) {
         if (!survey(row)) return "";

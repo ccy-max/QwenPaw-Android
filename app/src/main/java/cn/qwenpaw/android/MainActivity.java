@@ -1320,7 +1320,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         int floor=Math.max(0,rows.size()-300);
         for(int i=rows.size()-1;i>=floor;i--){
             Transcript.Row row=rows.get(i);
-            if(!SurveySheet.pending(row))continue;
+            if(!SurveySheet.ready(row))continue;
             if(answeredSurveys.contains(SurveySheet.idOf(row)))continue;
             return row;
         }

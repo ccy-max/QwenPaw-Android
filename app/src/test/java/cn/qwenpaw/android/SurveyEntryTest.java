@@ -36,6 +36,16 @@ public class SurveyEntryTest {
         assertFalse(SurveySheet.pending(interrupted));
     }
 
+    @Test public void halfStreamedArgumentsAreNotReady() {
+        Transcript.Row partial = survey(false);
+        partial.params = "{\"title\":\"问卷\",\"questions\":[{\"title\":\"半截";
+        assertFalse(SurveySheet.ready(partial));
+        assertTrue(SurveySheet.ready(survey(false)));
+        Transcript.Row empty = survey(false);
+        empty.params = "{}";
+        assertFalse(SurveySheet.ready(empty));
+    }
+
     @Test public void otherToolsNeverBecomeSurveys() {
         Transcript.Row shell = new Transcript.Row("call:x", "tool", "assistant");
         shell.title = "execute_shell_command";
