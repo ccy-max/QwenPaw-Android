@@ -609,6 +609,32 @@ public final class Transcript {
     private void extractFiles(Object raw,String key,List<Row> out,int depth) {
         extractFiles(raw,key,out,depth,"assistant");
     }
+    /**
+     * Some backends store attachment names as percent-encoded UTF-8 in the filename field.
+     * Decode valid %XX runs while leaving literal '+' and malformed '%' sequences untouched;
+     * URLDecoder would turn '+' into a space and fail the whole name on one stray percent sign.
+     */
+    static String decodeFileName(String value){
+        if(value==null||value.indexOf('%')<0)return value;
+        StringBuilder out=new StringBuilder(value.length());
+        int i=0;
+        while(i<value.length()){
+            if(value.charAt(i)=='%'&&i+2<value.length()&&hex(value.charAt(i+1))>=0&&hex(value.charAt(i+2))>=0){
+                java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+                while(i+2<value.length()&&value.charAt(i)=='%'&&hex(value.charAt(i+1))>=0&&hex(value.charAt(i+2))>=0){
+                    bytes.write((hex(value.charAt(i+1))<<4)|hex(value.charAt(i+2)));i+=3;
+                }
+                out.append(new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+            }else out.append(value.charAt(i++));
+        }
+        return out.toString();
+    }
+    private static int hex(char c){
+        if(c>='0'&&c<='9')return c-'0';
+        if(c>='a'&&c<='f')return c-'a'+10;
+        if(c>='A'&&c<='F')return c-'A'+10;
+        return -1;
+    }
     /** First non-blank string among {@code keys}; an empty value must not beat the fallback. */
     private static String firstText(org.json.JSONObject block,String fallback,String... keys){
         for(String k:keys){
@@ -639,7 +665,7 @@ public final class Transcript {
             Row r=new Row(key+":file","file",role);r.url=url;
             String fallback=url.startsWith("data:")?"图片":url.substring(url.lastIndexOf('/')+1);
             // 服务端偶尔下发空字符串的 name，直接嵌套取值会把空串当成有效标题，卡片就成了空白。
-            r.title=firstText(b,fallback,"filename","file_name","name");
+            r.title=decodeFileName(firstText(b,fallback,"filename","file_name","name"));
             r.text=Json.str(b,"type","file"); r.done=true;
             // The block type is the only reliable signal: an uploaded picture is type=image with an
             // image_url, and the avatar bubble needs to know to draw a thumbnail instead of a file row.

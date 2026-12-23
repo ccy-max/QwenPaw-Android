@@ -168,6 +168,12 @@ public class ProtocolTest {
         List<String> texts=new ArrayList<>();for(Transcript.Row r:t.rows())texts.add(r.text);
         assertEquals(List.of("start","reply","steer"),texts);
     }
+    @Test public void attachmentNamePercentEncodingIsDecoded(){
+        assertEquals("车辆管理测试用例.md",Transcript.decodeFileName("%E8%BD%A6%E8%BE%86%E7%AE%A1%E7%90%86%E6%B5%8B%E8%AF%95%E7%94%A8%E4%BE%8B.md"));
+        assertEquals("a+b.txt",Transcript.decodeFileName("a+b.txt"));
+        assertEquals("100% done.md",Transcript.decodeFileName("100%25 done.md"));
+        assertEquals("100%_报告.md",Transcript.decodeFileName("100%_%E6%8A%A5%E5%91%8A.md"));
+    }
     @Test public void rowsExposeTranscriptTurnIdForFork(){
         Transcript t=new Transcript();
         t.history(Json.arr(
