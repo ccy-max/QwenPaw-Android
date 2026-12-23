@@ -44,6 +44,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
     private int projectionRevision=-1,projectionExpanded=0;
     private boolean projectionRunning;
     private String projectionScope="";
+    private int forkRevision=-1;
     private List<Transcript.Row> projectionCache;
     private static final Pattern MERMAID=Pattern.compile("(?m)^\\s*```mermaid[^\\n]*\\n([\\s\\S]*?)^\\s*```\\s*$");
     public MessageAdapter(MainActivity activity,ChatController controller) {
@@ -76,6 +77,7 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
         windowStartId=next.isEmpty()||next.get(0).kind.equals("tail")?"":next.get(0).id;
         List<Transcript.Row> previous=rows;
         boolean followChanged=following!=c.autoFollow;following=c.autoFollow;
+        if(forkRevision!=c.forkRevision){forkRevision=c.forkRevision;rows=next;notifyDataSetChanged();return;}
 
         // Streaming ticks usually only append (or rewrite the last row). Running DiffUtil over the
         // whole transcript every ~60 ms was the main-thread cost behind the laggy scroll.
@@ -858,7 +860,11 @@ public final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Ho
 
     private LinearLayout actionBar(Transcript.Row row,boolean user){
         Ui ui=activity.design;
-        List<MessageActions.Action> actions=activity.messageActions().actions(row,user);
+        List<MessageActions.Action> actions=new ArrayList<>(activity.messageActions().actions(row,user));
+        // Turn fork sits beside Copy on the final reply, matching the web console.
+        if(!user&&"text".equals(row.kind)&&"assistant".equals(row.role)&&"final".equals(row.outputPhase)&&activity.canFork(row)){
+            actions.add(new MessageActions.Action("builtin.fork","从此轮创建分支","fork",null,(act,source)->act.requestFork(source)));
+        }
         if(actions.isEmpty())return null;
         LinearLayout bar=ui.row();bar.setGravity((user?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
         for(MessageActions.Action action:actions){

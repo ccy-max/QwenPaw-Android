@@ -91,6 +91,11 @@ public final class ChatController {
     public String loginStatus="";
     public int signIns;
     public JSONObject chat,thinking=new JSONObject(),selectedLoop=new JSONObject();
+    /** turn_id -> server-verified fork boundary readiness for the open chat. */
+    private final Map<String,Boolean> forkableTurns=new HashMap<>();
+    /** Bumped when forkability changes so the message adapter rebinds action rows. */
+    public int forkRevision=0;
+    private boolean forking=false;
     public JSONArray agents=new JSONArray(),chats=new JSONArray(),loops=new JSONArray(),skills=new JSONArray(),providers=new JSONArray(),approvals=new JSONArray();
     public final ArrayList<JSONObject> attachments=new ArrayList<>();
     public final Transcript transcript=new Transcript();
@@ -392,7 +397,7 @@ public final class ChatController {
         if(agents.length()==0)start(true);
         else selectAgent(agent,true);
     }
-    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";overflowWaiting=false;cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;questionModalInstalled=false;lastPresenceHeartbeat=0;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
+    private void invalidate() {generation++;reauthing=false;turn.reset();prefetchingChat="";overflowWaiting=false;cancelRecovery();settleRevision++;chatsRevision++;chatsLoading=false;chatGroupsLoading=false;pluginsLoading=false;promptOptimizerInstalled=false;questionModalInstalled=false;lastPresenceHeartbeat=0;statusError=false;activeChatList=null;thinkingRevision++;thinkingLoading=false;thinking=new JSONObject();stopWatchdog();if(stream!=null)stream.cancel();stream=null;running=false;busy=false;approvalBusy=false;uploads=0;recovery.reset();pendingReceipt="";compacting=false;activeContextLimit=0;commandsLoading=0;commandsError="";historyNextBefore="";historyHasMore=false;historyLoadingEarlier=false;historyEarlierFailed=false;detailLoading=false;forking=false;forkableTurns.clear();forkRevision++;queue.clear();steering.clear();if(steerPoll!=null)main.removeCallbacks(steerPoll);}
     /** Signs out the current account and forgets its remembered password; the account entry stays saved. */
     public void logout() {signOut(true);}
     public void logout(String id) {
@@ -514,6 +519,42 @@ public final class ChatController {
     public void saveDraft() {if(!accountId.isEmpty())prefs.edit().putString(settingKey("draft"),draft).apply();}
     private void savePending(String id,JSONArray content) {prefs.edit().putString(settingKey("pending"),ChatHistory.pending(id,content,System.currentTimeMillis()).toString()).apply();}
     private void clearPending() {if(chat!=null)prefs.edit().remove(settingKey("pending")).apply();}
+    /**
+     * Server-computed boundary readiness map shipped with detail/history pages. Detail replaces
+     * the map (it is a new chat); older pages merge theirs.
+     */
+    private void applyForkCapabilities(JSONObject response,boolean merge){
+        JSONObject caps=Json.object(response==null?null:response.opt("turn_fork_capabilities"));
+        boolean changed=false;
+        if(!merge&&!forkableTurns.isEmpty()){forkableTurns.clear();changed=true;}
+        if(caps!=null){
+            Iterator<String> keys=caps.keys();
+            while(keys.hasNext()){
+                String turn=keys.next();boolean can=caps.optBoolean(turn,false);
+                Boolean old=forkableTurns.put(turn,can);
+                if(old==null||old!=can)changed=true;
+            }
+        }
+        if(changed)forkRevision++;
+    }
+    /** Whether this row can open the fork at its completed turn boundary. */
+    public boolean canFork(Transcript.Row row){
+        return row!=null&&!row.turnId.isEmpty()&&Boolean.TRUE.equals(forkableTurns.get(row.turnId));
+    }
+    /** Creates an independent conversation at the selected turn and switches to it. */
+    public void forkAtTurn(String turnId){
+        if(chat==null||forking)return;
+        String chatId=Json.str(chat,"id");
+        if(chatId.isEmpty()||turnId==null||turnId.isEmpty())return;
+        forking=true;notice("正在创建分支…");
+        task(a->Json.object(a.call("POST","/chats/"+ApiClient.enc(chatId)+"/fork",Json.obj("turn_id",turnId))),r->{
+            forking=false;
+            if(r==null||Json.str(r,"id").isEmpty()){notice("创建分支失败：服务器未返回新会话");return;}
+            open(r);
+            refreshChats(false);
+            notice("已创建分支");
+        },e->{forking=false;failure(e);});
+    }
     public void newChat() {
         refreshWelcomePrompts();
         saveDraft();invalidate();chat=null;openChatId="";transcript.clear();attachments.clear();approvals=new JSONArray();expanded.clear();autoFollow=followPrefEnabled();loopActive=false;selectedLoop=new JSONObject();
@@ -613,6 +654,7 @@ public final class ChatController {
                 RowCache cachedRows2=rowsByChat.get(chatId);
                 if(cachedRows2!=null&&cachedRows2.stamp.equals(stamp))transcript.keepRows(cachedRows2.rows);
             }
+            applyForkCapabilities(r,false);
             statusError=false;status="已连接";emit();
             // Detail first; catalog is useful chrome but must not compete with the transcript paint.
             refreshCatalog();refreshLoop();pollApprovals();
@@ -671,6 +713,7 @@ public final class ChatController {
             historyHasMore=page.optBoolean("has_more",false)&&!next.isEmpty()&&older.length()>0;
             cacheOlder(chatId,older);
             historyLoadingEarlier=false;historyEarlierFailed=false;
+            applyForkCapabilities(page,true);
             if(!running){statusError=false;status="已连接";}
             emit();
             if(done!=null)done.run();
@@ -1318,6 +1361,7 @@ public final class ChatController {
             // Preserve optimistic content if persistence has not caught up; never auto-resubmit a prompt.
             // System-command replies may never be persisted by older servers. A history
             // lacking this request's receipt must not erase its streamed result or prompt.
+            applyForkCapabilities(r,true);
             if(history.length()>0 && receiptFound) {
                 UsageSnapshot liveUsage=transcript.metrics;boolean live=transcript.liveMetrics;
                 transcript.merge(history);
@@ -1453,6 +1497,7 @@ public final class ChatController {
             historyNextBefore=Json.str(meta,"next_before");
             historyHasMore=meta.optBoolean("has_more",false)&&!historyNextBefore.isEmpty();
             historyCache.put(chatId,history);historyStamp.put(chatId,historyStamp(history));historySavedAt.put(chatId,System.currentTimeMillis());
+            applyForkCapabilities(r,true);
             transcript.merge(history);emit();
         },e->{});
     }

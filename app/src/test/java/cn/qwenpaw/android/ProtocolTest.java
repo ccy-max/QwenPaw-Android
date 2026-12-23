@@ -168,4 +168,19 @@ public class ProtocolTest {
         List<String> texts=new ArrayList<>();for(Transcript.Row r:t.rows())texts.add(r.text);
         assertEquals(List.of("start","reply","steer"),texts);
     }
+    @Test public void rowsExposeTranscriptTurnIdForFork(){
+        Transcript t=new Transcript();
+        t.history(Json.arr(
+            Json.obj("id","u0","role","user","status","completed","content",Json.arr(Json.obj("type","text","text","hi")),
+                "metadata",Json.obj("qwenpaw_transcript_position",Json.obj("turn_id","turn-42","ordinal",0))),
+            Json.obj("id","a0","role","assistant","status","completed","content",Json.arr(Json.obj("type","text","text","done")),
+                "metadata",Json.obj("qwenpaw_transcript_position",Json.obj("turn_id","turn-42","ordinal",0)))
+        ));
+        List<Transcript.Row> rows=t.rows();
+        assertEquals("turn-42",rows.get(0).turnId);
+        assertEquals("turn-42",rows.get(1).turnId);
+        Transcript.Row copy=rows.get(1).copy();
+        assertEquals("turn-42",copy.turnId);
+        assertTrue(rows.get(1).signature().contains("turn-42"));
+    }
 }

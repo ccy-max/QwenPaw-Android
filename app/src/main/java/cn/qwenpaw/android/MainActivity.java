@@ -3029,6 +3029,11 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void searchMessages(){if(adapter==null){notice("先打开一个对话再搜索");return;}List<Transcript.Row> rows=adapter.allRows();ArrayList<String> texts=new ArrayList<>();ArrayList<String> ids=new ArrayList<>();for(Transcript.Row r:rows){if(r.kind.equals("text")){texts.add((r.role.equals("user")?"你：":"QwenPaw：")+r.text);ids.add(r.id);}}showSearchList("搜索当前对话",texts,index->{c.autoFollow=false;String id=ids.get(index);int row=adapter.visibleIndexById(id);if(row<0){adapter.revealRowId(id);adapter.update(c.transcript.rows());row=adapter.visibleIndexById(id);}if(row>=0)list.scrollToPosition(row);followChanged();});}
     public void copy(String text){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("QwenPaw",text));notice("已复制");}
+    public boolean canFork(Transcript.Row row){return c.canFork(row);}
+    public void requestFork(Transcript.Row row){
+        if(row==null||row.turnId==null||row.turnId.isEmpty()||c.chat==null)return;
+        confirm("从此轮创建分支？","新建的独立会话将包含此轮及之前的全部对话。","分叉",()->c.forkAtTurn(row.turnId));
+    }
     public void diagram(String source){
         LinearLayout box=column();DiagramView diagram=new DiagramView(this,source);box.addView(diagram,new LinearLayout.LayoutParams(-1,dp(380)));TextView code=text(source,13,MUTED);code.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(code);box.addView(scroll,new LinearLayout.LayoutParams(-1,dp(120)));
         AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Mermaid 图表").setView(box).setPositiveButton("复制源码",(d,n)->copy(source)).setNegativeButton("关闭",null).create();dialog.setOnDismissListener(d->diagram.destroy());dialog.show();

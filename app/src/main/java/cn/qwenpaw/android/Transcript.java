@@ -470,6 +470,7 @@ public final class Transcript {
             JSONArray blocks=raw instanceof JSONArray?(JSONArray)raw:Json.arr(Json.obj("type","text","text",Json.text(raw)));
             String messageStatus=Json.str(m,"status");
             org.json.JSONObject meta=Json.object(m.opt("metadata"));
+            String turnId=Json.str(Json.object(meta.opt("qwenpaw_transcript_position")),"turn_id");
             long sentAt=clock(Json.str(meta,"timestamp",Json.str(m,"created_at")));
             long finishedAt=clock(Json.str(meta,"finished_at"));
             for(int i=0;i<blocks.length();i++) {
@@ -527,7 +528,7 @@ public final class Transcript {
                 if(!r.text.isEmpty()) result.add(r);
             }
             if(role.equals("user")&&result.size()==first){Row placeholder=new Row(entry.getKey()+":question","text","user");placeholder.text="[无文字提问]";placeholder.time=sentAt;result.add(placeholder);}
-            for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).messageId=entry.getKey();if(role.equals("user")){result.get(i).delivery=delivery(entry.getKey());result.get(i).steer=steerStates.getOrDefault(entry.getKey(),"");result.get(i).steerReason=steerReasons.getOrDefault(entry.getKey(),"");}}
+            for(int i=first;i<result.size();i++){result.get(i).turn=turn;result.get(i).turnId=turnId;result.get(i).messageId=entry.getKey();if(role.equals("user")){result.get(i).delivery=delivery(entry.getKey());result.get(i).steer=steerStates.getOrDefault(entry.getKey(),"");result.get(i).steerReason=steerReasons.getOrDefault(entry.getKey(),"");}}
         }
         for(Row row:result) {
             // Later turns are finished by definition; the live turn only when the stream closed.
@@ -652,7 +653,7 @@ public final class Transcript {
     }
     public static final class Row {
         public final String id,kind,role;
-        public String text="",title="工具",params="",url="",messageId="",outputPhase="",raw="";
+        public String text="",title="工具",params="",url="",messageId="",turnId="",outputPhase="",raw="";
         /** "image" / "video" / "audio" for attachment rows; empty for anything else. */
         public String mediaType="";
         /** 追发回执：空=普通消息；submitting/accepted/failed/unknown（applied 即清除）。 */
@@ -664,11 +665,11 @@ public final class Transcript {
         public int turn=-1;
         public Row(String id,String kind,String role) {this.id=id;this.kind=kind;this.role=role;}
         Row copy(){
-            Row r=new Row(id,kind,role);r.text=text;r.title=title;r.params=params;r.url=url;r.messageId=messageId;
+            Row r=new Row(id,kind,role);r.text=text;r.title=title;r.params=params;r.url=url;r.messageId=messageId;r.turnId=turnId;
             r.outputPhase=outputPhase;r.raw=raw;r.mediaType=mediaType;r.steer=steer;r.steerReason=steerReason;
             r.done=done;r.interrupted=interrupted;
             r.failed=failed;r.turnFailed=turnFailed;r.time=time;r.delivery=delivery;r.turn=turn;return r;
         }
-        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+messageId+outputPhase+delivery+mediaType+steer+steerReason+(time/60000);}
+        public String signature() {return kind+role+text+title+params+url+done+interrupted+failed+turn+turnId+messageId+outputPhase+delivery+mediaType+steer+steerReason+(time/60000);}
     }
 }
