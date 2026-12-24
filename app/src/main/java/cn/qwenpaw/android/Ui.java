@@ -41,12 +41,14 @@ final class Ui {
      * Repaints the token palette for the current theme. Kept deliberately explicit: the dark
      * values are hand-picked cool neutrals, not an automatic inversion, so contrast stays legible.
      */
-    static void applyTheme(){
-        // In FOLLOW mode the framework picks light/dark from the system, so the code-drawn
-        // tokens must follow the resolved configuration too - otherwise XML is dark while our
-        // views stay light (or vice versa).
+    static void applyTheme(){applyTheme(contextRes()==null?null:contextRes().getConfiguration());}
+    static void applyTheme(android.content.res.Configuration config){
+        // In FOLLOW mode the framework picks light/dark from the resolved configuration, so the
+        // code-drawn tokens must follow it too - otherwise XML is dark while our views stay light
+        // (or vice versa). Accept the incoming Configuration so Application.onConfigurationChanged
+        // can refresh tokens before a recreated Activity runs onCreate.
         int explicit=prefs==null?AppPrefs.THEME_FOLLOW:prefs.theme();
-        boolean systemNight=contextRes()!=null && (contextRes().getConfiguration().uiMode
+        boolean systemNight=config!=null && (config.uiMode
             & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         dark=AppPrefs.resolveDark(explicit,systemNight);
