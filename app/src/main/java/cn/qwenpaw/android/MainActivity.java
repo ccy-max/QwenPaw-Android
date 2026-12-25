@@ -6,10 +6,6 @@ import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.DashPathEffect;
-import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -1538,7 +1534,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 TextView detail=text("",11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
                 content.addView(words,new LinearLayout.LayoutParams(0,-2,1));
                 item.addView(content,new LinearLayout.LayoutParams(-1,-2));
-                View divider=new DashDivider(MainActivity.this);
+                View divider=new View(MainActivity.this);
+                divider.setBackgroundColor(Ui.LINE);
                 LinearLayout.LayoutParams dividerParams=new LinearLayout.LayoutParams(-1,dp(1));
                 dividerParams.leftMargin=dp(20);dividerParams.rightMargin=dp(4);
                 item.addView(divider,dividerParams);
@@ -1570,22 +1567,6 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         String dotState="";
         HomeHolder(LinearLayout item,TextView name,View pin,View dot,TextView detail,View divider){
             this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.divider=divider;
-        }
-    }
-    /** Light dashed hairline between conversation rows, drawn so the dash pattern stays crisp. */
-    private static final class DashDivider extends View {
-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path=new Path();
-        DashDivider(Context context){
-            super(context);
-            float density=getResources().getDisplayMetrics().density;
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1f,density));
-            paint.setPathEffect(new DashPathEffect(new float[]{4f*density,3f*density},0));
-        }
-        @Override protected void onDraw(Canvas canvas){
-            paint.setColor(Ui.LINE);
-            float y=getHeight()/2f;path.reset();path.moveTo(0,y);path.lineTo(getWidth(),y);canvas.drawPath(path,paint);
         }
     }
     /** Existing chats with a warm cache never show this, so do not pay for its cards up front. */
