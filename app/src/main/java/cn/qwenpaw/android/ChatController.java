@@ -118,6 +118,8 @@ public final class ChatController {
     private boolean historyHasMore=false,historyLoadingEarlier=false,historyEarlierFailed=false;
     /** Background home warm-up: one chat at a time, and never for a chat the user has opened. */
     private String prefetchingChat="";
+    /** Chats whose disk cache is being deleted; cold open must not resurrect it mid-clear. */
+    private final Set<String> clearingChats=new HashSet<>();
     /** True while the transcript came from the local page and no server detail has landed yet. */
     private boolean localOnly;
     /** True when only the short local page is on screen; the full history still has to land. */
@@ -590,7 +592,7 @@ public final class ChatController {
         emit();
         final long req=++detailGen;
         final boolean cold=cached==null;
-        if(cold&&!chatId.isEmpty()&&days>0)loadFromStore(chatId,days,req);
+        if(cold&&!chatId.isEmpty()&&days>0&&!clearingChats.contains(chatId))loadFromStore(chatId,days,req);
         String path=ChatHistory.detailPath(chatId);
         task(a->{
             JSONObject json=Json.object(a.call("GET",path,null));
@@ -763,8 +765,26 @@ public final class ChatController {
     }
     /** Deleted on the server: drop the local copy too, or it would reappear offline. */
     public void clearLocalChat(String chatId){
-        historyCache.remove(chatId);historyStamp.remove(chatId);historySavedAt.remove(chatId);
+        dropLocalCache(chatId);
         if(chatId!=null&&!chatId.isEmpty())io.execute(()->store().clearChat(chatId));
+    }
+    private void dropLocalCache(String chatId){
+        if(chatId==null||chatId.isEmpty())return;
+        historyCache.remove(chatId);historyStamp.remove(chatId);historySavedAt.remove(chatId);rowsByChat.remove(chatId);
+    }
+    /**
+     * Drops the local message cache for one conversation (memory + disk) without touching the
+     * server copy. Used when the local history conflicts with the remote transcript; the caller
+     * can reopen the fresh remote history once the disk delete completes.
+     */
+    public void clearChatCache(String chatId,Runnable cleared){
+        dropLocalCache(chatId);
+        if(chatId==null||chatId.isEmpty()){if(cleared!=null)cleared.run();return;}
+        clearingChats.add(chatId);
+        io.execute(()->{
+            try{store().clearChat(chatId);}catch(Exception ignored){}
+            main.post(()->{clearingChats.remove(chatId);if(cleared!=null)cleared.run();});
+        });
     }
     /** Cold open: paint the latest local page if the network has not answered yet. */
     private void loadFromStore(String chatId,int days,long req){

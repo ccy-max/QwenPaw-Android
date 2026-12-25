@@ -6,6 +6,10 @@ import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -1488,11 +1492,12 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         @Override public View getView(int position,View convert,ViewGroup parent){
             ChatHistory.HomeRow entry=rows.get(position);
             if(entry.isHeader()){
-                LinearLayout header=row();header.setPadding(dp(4),dp(14),dp(4),dp(4));
-                header.addView(design.icon(entry.icon==null?"chat":entry.icon,MUTED,16));
-                TextView label=text(entry.header,11,MUTED);label.setPadding(dp(8),0,0,0);header.addView(label);
+                LinearLayout header=row();header.setPadding(dp(4),dp(17),dp(4),dp(6));
+                header.setMinimumHeight(dp(42));header.setBackground(design.ripple(BG,12));
+                header.addView(design.icon(entry.icon==null?"chat":entry.icon,MUTED,18));
+                TextView label=design.heading(entry.header,13);label.setPadding(dp(8),0,0,0);header.addView(label);
                 boolean folded=c.collapsedHomeSections().contains(entry.sectionKey);
-                ImageView chev=design.icon(folded?"right":"chevronDown",MUTED,14);
+                ImageView chev=design.icon(folded?"right":"chevronDown",MUTED,16);
                 chev.setPadding(dp(6),0,0,0);header.addView(chev);
                 header.setContentDescription("分组："+entry.header+(folded?"，已收起，点击展开":"，点击收起"));
                 final String key=entry.sectionKey;final boolean wasFolded=folded;
@@ -1518,8 +1523,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             HomeHolder h=convert instanceof LinearLayout && convert.getTag() instanceof HomeHolder
                 ?(HomeHolder)convert.getTag():null;
             if(h==null){
-                LinearLayout item=row();int vpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);
-                item.setPadding(dp(4),vpad,dp(4),vpad);item.setBackground(design.ripple(BG,12));
+                LinearLayout item=column();item.setBackground(design.ripple(BG,12));
+                int vpad=Math.round(design.spacing(10)*getResources().getDisplayMetrics().density);
+                LinearLayout content=row();content.setPadding(dp(4),vpad,dp(4),vpad);
                 LinearLayout words=column();LinearLayout first=row();first.setGravity(Gravity.CENTER_VERTICAL);
                 // Dot leads the name, like the desktop session list.
                 View dot=new View(MainActivity.this);dot.setBackground(design.shape(Ui.LINE,4,0));
@@ -1530,9 +1536,13 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 LinearLayout.LayoutParams pinParams=new LinearLayout.LayoutParams(dp(22),dp(22));pinParams.leftMargin=dp(6);first.addView(pinChip,pinParams);
                 words.addView(first);design.gap(words,4);
                 TextView detail=text("",11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
-                item.addView(words,new LinearLayout.LayoutParams(0,-2,1));
-                MaterialButton manage=design.iconButton("管理对话","more",v->{});manage.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));item.addView(manage);
-                h=new HomeHolder(item,name,pinChip,dot,detail,manage);item.setTag(h);
+                content.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+                item.addView(content,new LinearLayout.LayoutParams(-1,-2));
+                View divider=new DashDivider(MainActivity.this);
+                LinearLayout.LayoutParams dividerParams=new LinearLayout.LayoutParams(-1,dp(1));
+                dividerParams.leftMargin=dp(20);dividerParams.rightMargin=dp(4);
+                item.addView(divider,dividerParams);
+                h=new HomeHolder(item,name,pinChip,dot,detail,divider);item.setTag(h);
             }
             h.name.setText(Json.str(chat,"name","New Chat"));
             h.pin.setVisibility(chat.optBoolean("pinned")?View.VISIBLE:View.GONE);
@@ -1549,17 +1559,33 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             h.detail.setText(ChatHistory.displayTime(chat)+(running?" · 运行中":""));
             h.item.setOnClickListener(v->openChat(chat));
             h.item.setOnLongClickListener(v->{chatActions(chat);return true;});
-            h.manage.setOnClickListener(v->chatActions(chat));
+            h.divider.setVisibility(position+1<rows.size()&&rows.get(position+1).chat!=null?View.VISIBLE:View.INVISIBLE);
             h.item.setClickable(true);h.item.setFocusable(true);
             h.item.setContentDescription(Json.str(chat,"name","New Chat")+(running?"，运行中":"")+(current?"，当前对话":"")+"，长按管理");
             return h.item;
         }
     }
     private static final class HomeHolder {
-        final LinearLayout item;final TextView name,detail;final View pin,dot;final MaterialButton manage;
+        final LinearLayout item;final TextView name,detail;final View pin,dot,divider;
         String dotState="";
-        HomeHolder(LinearLayout item,TextView name,View pin,View dot,TextView detail,MaterialButton manage){
-            this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.manage=manage;
+        HomeHolder(LinearLayout item,TextView name,View pin,View dot,TextView detail,View divider){
+            this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.divider=divider;
+        }
+    }
+    /** Light dashed hairline between conversation rows, drawn so the dash pattern stays crisp. */
+    private static final class DashDivider extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path=new Path();
+        DashDivider(Context context){
+            super(context);
+            float density=getResources().getDisplayMetrics().density;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f,density));
+            paint.setPathEffect(new DashPathEffect(new float[]{4f*density,3f*density},0));
+        }
+        @Override protected void onDraw(Canvas canvas){
+            paint.setColor(Ui.LINE);
+            float y=getHeight()/2f;path.reset();path.moveTo(0,y);path.lineTo(getWidth(),y);canvas.drawPath(path,paint);
         }
     }
     /** Existing chats with a warm cache never show this, so do not pay for its cards up front. */
@@ -2928,8 +2954,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     }
     private void chatActions(JSONObject chat){
         String path="/chats/"+ApiClient.enc(chat.optString("id"));
-        String[] items={"刷新对话","重命名",chat.optBoolean("pinned")?"取消置顶":"置顶","移动分组",chat.optBoolean("archived")?"取消归档":"归档","删除"};
-        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(6*64)));
+        String[] items={"刷新对话","重命名",chat.optBoolean("pinned")?"取消置顶":"置顶","移动分组",chat.optBoolean("archived")?"取消归档":"归档","清除会话缓存","删除"};
+        ListView actions=panelList();actions.setAdapter(choiceAdapter(Arrays.asList(items)));actions.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(7*64)));
         BottomSheetDialog dialog=compactSheet(chat.optString("name"),"对话操作",actions);
         actions.setOnItemClickListener((p,v,i,id)->{
             dialog.dismiss();
@@ -2938,7 +2964,16 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
             else if(i==2)updateChat("PUT",path,Json.obj("pinned",!chat.optBoolean("pinned")),chat);
             else if(i==3)moveChatGroup(chat);
             else if(i==4)updateChat("POST",path+(chat.optBoolean("archived")?"/unarchive":"/archive"),null,chat);
+            else if(i==5)new MaterialAlertDialogBuilder(this).setTitle("清除会话缓存？").setMessage("将删除此对话在本机的消息缓存并重新从远端读取；不会删除服务器上的对话记录。").setNegativeButton("取消",null).setPositiveButton("清除",(x,n)->clearChatCache(chat)).show();
             else new MaterialAlertDialogBuilder(this).setTitle("删除此对话？").setMessage("服务端对话记录将被删除，无法在 App 中撤销。").setNegativeButton("取消",null).setPositiveButton("删除",(x,n)->updateChat("DELETE",path,null,chat)).show();
+        });
+    }
+    private void clearChatCache(JSONObject chat){
+        String chatId=chat.optString("id");
+        boolean wasOpen="chat".equals(screen)&&c.chat!=null&&chatId.equals(Json.str(c.chat,"id"));
+        c.clearChatCache(chatId,()->{
+            notice("已清除会话缓存");
+            if(wasOpen&&"chat".equals(screen)&&c.chat!=null&&chatId.equals(Json.str(c.chat,"id")))c.open(Json.copy(c.chat));
         });
     }
     private void moveChatGroup(JSONObject chat){
