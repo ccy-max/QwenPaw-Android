@@ -166,6 +166,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
     private LinearLayout statusBanner;
     private TextView statusText,statusRetry;
     private ImageView statusIcon;
+    private SpinRing statusSpinner;
     /** Survey waiting for an answer: a banner above the transcript instead of a form at its tail. */
     private LinearLayout surveyBanner;
     private TextView surveyBannerSub;
@@ -638,7 +639,7 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
 
     private void showPromptOptimizeLoading(String subtitle){
         LinearLayout box=column();box.setGravity(Gravity.CENTER_HORIZONTAL);box.setPadding(0,dp(22),0,dp(8));
-        ProgressBar bar=new ProgressBar(this);box.addView(bar,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        SpinRing bar=new SpinRing(this,Ui.ACCENT);box.addView(bar,new LinearLayout.LayoutParams(dp(36),dp(36)));
         design.gap(box,14);
         box.addView(design.heading("正在优化提示词…",16));
         design.gap(box,6);
@@ -894,10 +895,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         // before it would flash the button for a frame on every incoming delta.
         list=new FollowRecyclerView(this);((FollowRecyclerView)list).afterLayout=()->{if(c.autoFollow)scrollBottom();else followChanged();syncTopFade();};((FollowRecyclerView)list).onTopPull=this::loadEarlierRows;list.setLayoutManager(new LinearLayoutManager(this));list.setItemAnimator(null);list.setHasFixedSize(false);list.setClipToPadding(false);list.setPadding(0,dp(8),0,dp(84));list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         adapter=new MessageAdapter(this,c);list.setAdapter(adapter);center.addView(list,new FrameLayout.LayoutParams(-1,-1));
-        earlierLoading=row();earlierLoading.setGravity(Gravity.CENTER);earlierLoading.setPadding(dp(12),dp(7),dp(14),dp(7));
+        earlierLoading=row();earlierLoading.setGravity(Gravity.CENTER);earlierLoading.setPadding(dp(10),dp(7),dp(10),dp(7));
         earlierLoading.setBackground(design.shape(Ui.SURFACE,18,Ui.LINE));
-        earlierLoading.addView(new SpinRing(this,Ui.ACCENT),new LinearLayout.LayoutParams(dp(18),dp(18)));
-        TextView earlierText=text("正在加载更早消息…",12,MUTED);earlierText.setPadding(dp(8),0,0,0);earlierLoading.addView(earlierText);
+        earlierLoading.addView(new SpinRing(this,Ui.ACCENT),new LinearLayout.LayoutParams(dp(20),dp(20)));
         earlierLoading.setContentDescription("正在加载更早消息");
         earlierLoading.setVisibility(View.GONE);
         FrameLayout.LayoutParams earlierParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
@@ -1276,6 +1276,8 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         statusIcon=design.icon("clock",MUTED,16);statusBanner.addView(statusIcon);
         statusText=text("",11,MUTED);statusText.setMaxLines(3);LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(0,-2,1);textParams.leftMargin=dp(8);statusBanner.addView(statusText,textParams);
         statusRetry=text("重试",11,Ui.DANGER);statusRetry.setPadding(dp(10),dp(6),dp(2),dp(6));statusRetry.setClickable(true);statusRetry.setOnClickListener(v->retryConnection());statusBanner.addView(statusRetry);
+        statusSpinner=new SpinRing(this,Ui.ACCENT);statusSpinner.setVisibility(View.GONE);
+        statusBanner.addView(statusSpinner,new LinearLayout.LayoutParams(dp(18),dp(18)));
         parent.addView(statusBanner,new LinearLayout.LayoutParams(-1,-2));
     }
     /**
@@ -1413,23 +1415,34 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         statusSignature=statusKey;
         statusText.setText(value);
         // Three semantic levels, so a dropped connection no longer looks like a routine "正在加载…":
-        // failure = red, link trouble = amber (with retry), progress = accent, idle info = muted.
+        // failure = red, link trouble = amber (with retry), progress = a centred spinner.
         int level=statusLevel;
         boolean link=level==StatusText.LEVEL_LINK;
+        boolean progress=level==StatusText.LEVEL_PROGRESS;
         int tone=level==StatusText.LEVEL_ERROR?Ui.DANGER:link?Ui.WARNING
-            :level==StatusText.LEVEL_PROGRESS?Ui.ACCENT:Ui.MUTED;
+            :progress?Ui.ACCENT:Ui.MUTED;
         String glyph=level==StatusText.LEVEL_ERROR||link?"warning":"clock";
         int background=level==StatusText.LEVEL_ERROR?Ui.DANGER_BG:link?Ui.WARNING_BG:Ui.SOFT;
-        statusText.setTextColor(tone);
-        statusIcon.setImageDrawable(new Ui.Glyph(glyph,tone));
-        statusBanner.setBackground(design.shape(background,12,link?Ui.WARNING_LINE:0));
-        statusRetry.setVisibility(level==StatusText.LEVEL_ERROR||link?View.VISIBLE:View.GONE);
+        statusBanner.setGravity(progress?Gravity.CENTER:Gravity.CENTER_VERTICAL);
+        statusSpinner.setVisibility(progress?View.VISIBLE:View.GONE);
+        statusIcon.setVisibility(progress?View.GONE:View.VISIBLE);
+        statusText.setVisibility(progress?View.GONE:View.VISIBLE);
+        statusRetry.setVisibility(!progress&&(level==StatusText.LEVEL_ERROR||link)?View.VISIBLE:View.GONE);
+        if(progress){
+            statusBanner.setBackground(design.shape(Ui.SOFT,12,0));
+            statusBanner.setContentDescription(value);
+        }else{
+            statusText.setTextColor(tone);
+            statusIcon.setImageDrawable(new Ui.Glyph(glyph,tone));
+            statusBanner.setBackground(design.shape(background,12,link?Ui.WARNING_LINE:0));
+            statusBanner.setContentDescription(null);
+        }
         // Link trouble and progress are worth a banner even when the older keyword list missed them
         // (e.g. "正在恢复连接…"); quiet statuses ("已连接") still stay hidden.
         // Keep link/error/progress semantics, but never let the first cold paint grow the page
         // while the push is still moving; the transition-end flush re-evaluates this.
         boolean deferBanner="chat".equals(screen)&&deferFirstChatPaint;
-        statusBanner.setVisibility((level==StatusText.LEVEL_ERROR||link||level==StatusText.LEVEL_PROGRESS)
+        statusBanner.setVisibility((level==StatusText.LEVEL_ERROR||link||progress)
             &&!deferBanner?View.VISIBLE:View.GONE);
     }
     private void retryConnection(){

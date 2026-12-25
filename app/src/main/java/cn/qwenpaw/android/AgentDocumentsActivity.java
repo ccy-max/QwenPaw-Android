@@ -90,7 +90,7 @@ public final class AgentDocumentsActivity extends AppCompatActivity {
         if(isFinishing()||isDestroyed())return;int oldY=scroll.getScrollY();body.removeAllViews();refresh.setEnabled(!loading);
         if(selected.isEmpty()){
             LinearLayout intro=card(Ui.TINT);intro.addView(ui.heading("了解你的智能体",23));ui.gap(intro,10);paragraph(intro,"它怎样做事、如何与你相处、记住了谁，以及会主动检查什么。",14,Ui.ACCENT);
-            if(loading)paragraph(body,"正在读取当前智能体的档案状态…",12,Ui.MUTED);
+            if(loading)body.addView(ui.loading(24));
             if(!catalogError.isEmpty())paragraph(body,catalogError,12,Ui.MUTED);
             for(AgentDocument.Kind kind:AgentDocument.ALL){
                 LinearLayout item=card(Ui.WHITE),heading=ui.row();heading.addView(ui.icon(kind.icon(),Ui.ACCENT,24));TextView title=ui.heading(kind.title(),17);title.setPadding(ui.dp(10),0,0,0);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));heading.addView(ui.icon("right",Ui.MUTED,18));item.addView(heading);ui.gap(item,10);paragraph(item,kind.summary(),13,Ui.MUTED);ui.gap(item,12);
@@ -104,7 +104,7 @@ public final class AgentDocumentsActivity extends AppCompatActivity {
             if(!loading&&error.isEmpty()){
                 MaterialButton source=ui.button(sourceMode?"阅读模式":"Markdown 源码",null,false,v->{sourceMode=!sourceMode;render();});source.setTextSize(11);tools.addView(source);tools.addView(ui.iconButton("复制文档源码","copy",v->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(selected,content));Toast.makeText(this,"已复制文档源码",Toast.LENGTH_SHORT).show();}));
             }body.addView(tools);ui.gap(body,12);
-            if(loading)paragraph(body,"正在读取文档…",14,Ui.MUTED);
+            if(loading)body.addView(ui.loading(24));
             else if(!error.isEmpty()){
                 LinearLayout notice=card(Ui.WHITE);paragraph(notice,error,14,Ui.MUTED);if(missing)paragraph(notice,"可以在网页控制台的【文件】模块补充这份档案。",12,Ui.MUTED);notice.addView(ui.button("重新读取",null,false,v->load()));
             }else if(content.isBlank()||!sourceMode&&AgentDocument.markdown(content).isBlank()){

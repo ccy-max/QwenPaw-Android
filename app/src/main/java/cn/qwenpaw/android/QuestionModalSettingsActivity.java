@@ -94,7 +94,6 @@ public final class QuestionModalSettingsActivity extends ManagementActivity {
         loading = true;
         loadError = "";
         body.removeAllViews();
-        body.addView(ui.text("正在读取问卷工具配置…", 13, Ui.MUTED));
         task("正在读取问卷工具配置…", api -> {
             QuestionModalClient client = new QuestionModalClient(api);
             JSONObject eff = client.effectiveConfig(api.agent);
@@ -152,7 +151,6 @@ public final class QuestionModalSettingsActivity extends ManagementActivity {
     private void render() {
         body.removeAllViews();
         if (loading) {
-            body.addView(ui.text("正在读取问卷工具配置…", 13, Ui.MUTED));
             return;
         }
         if (!loadError.isEmpty()) {

@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -42,7 +43,8 @@ public final class InboxActivity extends AppCompatActivity {
     private Ui ui;
     private ChatController c;
     private ListView list;
-    private TextView empty,summary,footer;
+    private TextView empty,summary;
+    private View footer,loadingView;
     private MaterialButton markAll;
     private final List<JSONObject> items=new ArrayList<>();
     private Adapter adapter;
@@ -84,9 +86,8 @@ public final class InboxActivity extends AppCompatActivity {
         list=new ListView(this);list.setDivider(null);list.setDividerHeight(0);
         list.setPadding(0,ui.dp(4),0,ui.dp(24));list.setClipToPadding(false);list.setVerticalScrollBarEnabled(false);
         list.setSelector(ui.ripple(Ui.SOFT,12));
-        footer=ui.text("正在加载…",11,Ui.MUTED);footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0,ui.dp(14),0,ui.dp(14));footer.setVisibility(View.GONE);
-        list.addFooterView(footer,null,false);
+        footer=ui.loadingOverlay(20);footer.setLayoutParams(new AbsListView.LayoutParams(-1,ui.dp(56)));
+        footer.setVisibility(View.GONE);list.addFooterView(footer,null,false);
         adapter=new Adapter();list.setAdapter(adapter);
         list.setOnItemClickListener((p,v,i,id)->{if(i>=0&&i<items.size())openEvent(items.get(i));});
         list.setOnItemLongClickListener((p,v,i,id)->{if(i>=0&&i<items.size())confirmDelete(items.get(i));return true;});
@@ -97,11 +98,13 @@ public final class InboxActivity extends AppCompatActivity {
                 if(more&&!loading&&first+visible>=items.size())load(false);
             }
         });
-        android.widget.FrameLayout center=new android.widget.FrameLayout(this);
-        center.addView(list,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        FrameLayout center=new FrameLayout(this);
+        center.addView(list,new FrameLayout.LayoutParams(-1,-1));
         empty=ui.text("收件箱是空的",13,Ui.MUTED);empty.setGravity(Gravity.CENTER);
         empty.setOnClickListener(v->{if(items.isEmpty())load(true);});
-        center.addView(empty,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        center.addView(empty,new FrameLayout.LayoutParams(-1,-1));
+        loadingView=ui.loadingOverlay(24);loadingView.setVisibility(View.GONE);
+        center.addView(loadingView,new FrameLayout.LayoutParams(-1,-1));
         root.addView(center,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         load(true);
@@ -150,7 +153,7 @@ public final class InboxActivity extends AppCompatActivity {
         if(loading||!more)return;
         final int id=++requestId;
         loading=true;
-        if(reset){empty.setVisibility(View.VISIBLE);empty.setText("正在加载…");}
+        if(reset){empty.setVisibility(View.GONE);loadingView.setVisibility(View.VISIBLE);}
         updateFooter();
         String path="/console/inbox/events?limit="+PAGE+"&offset="+offset
             +("all".equals(source)?"":"&source_type="+source)
@@ -171,6 +174,7 @@ public final class InboxActivity extends AppCompatActivity {
             if(id!=requestId)return;
             loading=false;updateFooter();
             if(items.isEmpty()){
+                loadingView.setVisibility(View.GONE);
                 empty.setVisibility(View.VISIBLE);empty.setText("加载失败 · 点击重试");
                 summary.setText("加载失败");
             }else{
@@ -184,8 +188,9 @@ public final class InboxActivity extends AppCompatActivity {
         else summary.setText(unread>0?unread+" 条未读 · 共 "+total+" 条":total+" 条 · 全部已读");
         markAll.setVisibility(unread>0?View.VISIBLE:View.GONE);
         boolean blank=items.isEmpty();
-        empty.setVisibility(blank?View.VISIBLE:View.GONE);
-        if(blank)empty.setText(loading?"正在加载…":"没有符合条件的消息");
+        loadingView.setVisibility(blank&&loading?View.VISIBLE:View.GONE);
+        empty.setVisibility(blank&&!loading?View.VISIBLE:View.GONE);
+        if(blank&&!loading)empty.setText("没有符合条件的消息");
         adapter.notifyDataSetChanged();
         updateFooter();
     }

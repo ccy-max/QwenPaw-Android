@@ -147,7 +147,8 @@ final class ChatWorkspaceSheet {
         body.addView(actions, actionsParams);
 
         dialog = activity.sheet("智能体工作区", "工具调用与命令默认在主工作目录中执行。", body);
-        count.setText("加载中…");
+        count.setText("");
+        dirsBox.removeAllViews();dirsBox.addView(ui.loadingInline(22));
         load();
     }
 
@@ -161,6 +162,8 @@ final class ChatWorkspaceSheet {
     private void load() {
         if (loading) return;
         loading = true;
+        showError("");
+        if (dirsBox != null) { dirsBox.removeAllViews(); dirsBox.addView(ui.loadingInline(22)); }
         c.task(api -> {
             JSONObject result = Json.object(api.call("GET", "/chats/" + ApiClient.enc(chatId) + "/project-dirs", null));
             JSONArray projectList = Json.array(api.call("GET", "/workspace/project-directory/list", null));
@@ -182,6 +185,8 @@ final class ChatWorkspaceSheet {
             renderBrowse();
         }, e -> {
             loading = false;
+            if (dirsBox != null) dirsBox.removeAllViews();
+            count.setText("");
             showError(StatusText.friendly(e));
         });
     }

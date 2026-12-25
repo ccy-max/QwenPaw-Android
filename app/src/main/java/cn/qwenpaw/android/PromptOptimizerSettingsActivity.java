@@ -55,7 +55,7 @@ public final class PromptOptimizerSettingsActivity extends ManagementActivity {
     @Override protected void onAgentChanged(){load();}
 
     private void load(){
-        body.removeAllViews();body.addView(ui.text("正在加载提示词优化配置…",13,Ui.MUTED));
+        body.removeAllViews();
         task("正在读取提示词优化配置…",api->{
             PromptOptimizerClient client=new PromptOptimizerClient(api);
             JSONArray t=client.templates();

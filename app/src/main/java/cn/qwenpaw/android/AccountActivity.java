@@ -22,6 +22,7 @@ public final class AccountActivity extends AppCompatActivity {
     private AccountProfile profile;
     private LinearLayout body;
     private TextView message;
+    private View loading;
     private EditText currentPassword,newPassword,confirmation;
     private MaterialButton save;
     private View back;
@@ -42,7 +43,7 @@ public final class AccountActivity extends AppCompatActivity {
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(ui.dp(16)+i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),ui.dp(16)+i.getSystemWindowInsetRight(),ui.dp(12)+i.getSystemWindowInsetBottom());return i;});root.requestApplyInsets();
         LinearLayout header=ui.row();back=ui.backButton("返回对话",v->onBackPressed());header.addView(back);LinearLayout words=ui.column();words.setGravity(Gravity.CENTER_VERTICAL);words.setPadding(ui.dp(12),0,0,0);words.addView(ui.heading("个人中心",20));header.addView(words,new LinearLayout.LayoutParams(0,-2,1));root.addView(header);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);body=ui.column();ui.padding(body,4,16);scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        documentEntry();detail("服务器",api.base);message=ui.text("正在读取账号资料…",13,Ui.MUTED);body.addView(message);
+        documentEntry();detail("服务器",api.base);loading=ui.loading(28);body.addView(loading);
     }
     private JSONObject object(String path)throws IOException{
         Object value=api.call("GET",path,null);if(!(value instanceof JSONObject))throw new IOException("服务器未返回有效的账号资料");return (JSONObject)value;
@@ -56,11 +57,13 @@ public final class AccountActivity extends AppCompatActivity {
             runOnUiThread(()->{if(!current())return;profile=loaded;showProfile();});
         }catch(Exception e){runOnUiThread(()->{
             if(!current())return;if(e instanceof ApiClient.ApiException a&&a.status==401){chat.failure(e);finish();return;}
-            message.setText("账号资料加载失败，请重试");MaterialButton retry=ui.button("重新加载",null,false,v->{render();load();});body.addView(retry);
+            if(loading!=null){body.removeView(loading);loading=null;}
+            message=ui.text("账号资料加载失败，请重试",13,Ui.MUTED);body.addView(message);
+            MaterialButton retry=ui.button("重新加载",null,false,v->{render();load();});body.addView(retry);
         });}});
     }
     private void showProfile(){
-        body.removeAllViews();documentEntry();body.addView(ui.heading("账号资料",18));ui.gap(body,12);
+        loading=null;body.removeAllViews();documentEntry();body.addView(ui.heading("账号资料",18));ui.gap(body,12);
         profile.fields().forEach(this::detail);
         detail("连接类型",profile.hub?"Hub 多用户账号":profile.passwordAllowed?"独立服务账号":"访问令牌或免登录连接");String saved=chat.accountLabel();if(!saved.isEmpty())detail("本机账户",saved);detail("服务器",api.base);
         body.addView(ui.text("仅展示服务器返回的账号资料。邮箱、手机号、头像等资料当前未提供。",12,Ui.MUTED));ui.gap(body,24);

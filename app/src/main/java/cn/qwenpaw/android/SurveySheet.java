@@ -722,7 +722,7 @@ final class SurveySheet {
         renderModeRow();
         header();
         if (loading) {
-            card.addView(activity.design.text("正在读取问卷…", 13, Ui.MUTED));
+            card.addView(activity.design.loading(24));
             footer.setVisibility(View.GONE);
             return;
         }

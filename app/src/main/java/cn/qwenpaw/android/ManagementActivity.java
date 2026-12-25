@@ -21,6 +21,7 @@ abstract class ManagementActivity extends AppCompatActivity {
     protected LinearLayout body,root;
     protected ScrollView scroll;
     protected TextView status;
+    protected View loadingView;
     protected Spinner agentSelector;
     protected boolean busy;
     protected int revision;
@@ -51,6 +52,7 @@ abstract class ManagementActivity extends AppCompatActivity {
             agentSelector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=ids.get(pos);if(next.equals(agent))return;if(busy){agentSelector.setSelection(ids.indexOf(agent));return;}agent=next;revision++;onAgentChanged();}});
         }
         status=ui.text("",12,Ui.MUTED);ui.padding(status,2,6);status.setVisibility(View.GONE);root.addView(status);
+        loadingView=ui.loadingInline(22);loadingView.setVisibility(View.GONE);root.addView(loadingView,new LinearLayout.LayoutParams(-1,-2));
         scroll=new ScrollView(this);scroll.setFillViewport(true);body=ui.column();ui.padding(body,2,8);scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
     }
     protected abstract void onAgentChanged();
@@ -61,9 +63,11 @@ abstract class ManagementActivity extends AppCompatActivity {
     protected void working(boolean value){busy=value;if(agentSelector!=null)agentSelector.setEnabled(!value);enabled(body,!value);}
     protected <T> void task(String label,Job<T> job,Consumer<T> done){task(label,job,done,null);}
     protected <T> void task(String label,Job<T> job,Consumer<T> done,Consumer<Exception> failed){
-        if(busy||!sameAccount())return;int request=++revision;ApiClient api=new ApiClient(account.base,account.token,agent);working(true);status.setText(label);status.setVisibility(View.VISIBLE);
-        io.execute(()->{try{T result=job.run(api);runOnUiThread(()->{if(!current(request))return;working(false);status.setText("");status.setVisibility(View.GONE);done.accept(result);});}
-        catch(Exception e){runOnUiThread(()->{if(!current(request))return;working(false);status.setText("操作未完成，可重试");if(e instanceof ApiClient.ApiException a&&a.status==401){chat.failure(e);finish();return;}if(failed!=null)failed.accept(e);else showError(e);});}});
+        if(busy||!sameAccount())return;int request=++revision;ApiClient api=new ApiClient(account.base,account.token,agent);working(true);
+        // Every management page shares this spinner instead of a left-aligned "正在读取…" line.
+        loadingView.setContentDescription(label);loadingView.setVisibility(View.VISIBLE);status.setVisibility(View.GONE);
+        io.execute(()->{try{T result=job.run(api);runOnUiThread(()->{if(!current(request))return;working(false);loadingView.setVisibility(View.GONE);status.setText("");status.setVisibility(View.GONE);done.accept(result);});}
+        catch(Exception e){runOnUiThread(()->{if(!current(request))return;working(false);loadingView.setVisibility(View.GONE);status.setText("操作未完成，可重试");status.setVisibility(View.VISIBLE);if(e instanceof ApiClient.ApiException a&&a.status==401){chat.failure(e);finish();return;}if(failed!=null)failed.accept(e);else showError(e);});}});
     }
     protected void showError(Exception e){
         if(e instanceof ApiClient.ApiException a&&a.detail instanceof JSONObject detail&&"security_scan_failed".equals(detail.optString("type"))){notice("技能安全扫描未通过",Json.text(detail));return;}

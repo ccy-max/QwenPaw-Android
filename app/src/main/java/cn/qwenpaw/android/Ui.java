@@ -101,6 +101,25 @@ final class Ui {
     int dp(float value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
     LinearLayout column(){LinearLayout v=new LinearLayout(context);v.setOrientation(LinearLayout.VERTICAL);return v;}
     LinearLayout row(){LinearLayout v=new LinearLayout(context);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
+    /** Page/card loading placeholder: a spinner centred across the available width. */
+    LinearLayout loading(int sizeDp){return loadingBox(sizeDp,24);}
+    /** Compact loading row for dialogs, panels and inline slots. */
+    LinearLayout loadingInline(int sizeDp){return loadingBox(sizeDp,10);}
+    private LinearLayout loadingBox(int sizeDp,int padVDp){
+        LinearLayout box=column();box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(0,dp(padVDp),0,dp(padVDp));
+        box.addView(new SpinRing(context,ACCENT),new LinearLayout.LayoutParams(dp(sizeDp),dp(sizeDp)));
+        box.setContentDescription("正在加载");
+        box.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
+        return box;
+    }
+    /** Spinner centred in both axes, for FrameLayout empty/overlay slots. */
+    FrameLayout loadingOverlay(int sizeDp){
+        FrameLayout box=new FrameLayout(context);
+        box.addView(new SpinRing(context,ACCENT),new FrameLayout.LayoutParams(dp(sizeDp),dp(sizeDp),Gravity.CENTER));
+        box.setContentDescription("正在加载");
+        return box;
+    }
     /** Motion tokens: screens swap in place, so they must share one duration and one curve. */
     static final int DUR_PAGE=190;
     static final float EASE_PAGE_DECEL=1.6f;
