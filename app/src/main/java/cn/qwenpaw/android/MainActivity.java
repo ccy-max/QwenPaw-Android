@@ -6,6 +6,10 @@ import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -1534,10 +1538,9 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
                 TextView detail=text("",11,MUTED);detail.setMaxLines(1);detail.setEllipsize(TextUtils.TruncateAt.END);words.addView(detail);
                 content.addView(words,new LinearLayout.LayoutParams(0,-2,1));
                 item.addView(content,new LinearLayout.LayoutParams(-1,-2));
-                View divider=new View(MainActivity.this);
-                divider.setBackgroundColor(Ui.LINE);
+                View divider=new FadeDivider(MainActivity.this);
                 LinearLayout.LayoutParams dividerParams=new LinearLayout.LayoutParams(-1,dp(1));
-                dividerParams.leftMargin=dp(20);dividerParams.rightMargin=dp(4);
+                dividerParams.leftMargin=dp(16);dividerParams.rightMargin=dp(16);
                 item.addView(divider,dividerParams);
                 h=new HomeHolder(item,name,pinChip,dot,detail,divider);item.setTag(h);
             }
@@ -1567,6 +1570,19 @@ public final class MainActivity extends AppCompatActivity implements ChatControl
         String dotState="";
         HomeHolder(LinearLayout item,TextView name,View pin,View dot,TextView detail,View divider){
             this.item=item;this.name=name;this.pin=pin;this.dot=dot;this.detail=detail;this.divider=divider;
+        }
+    }
+    /** Soft conversation separator: symmetric margins and both ends dissolve into the page. */
+    private static final class FadeDivider extends View {
+        private final Paint paint=new Paint();
+        FadeDivider(Context context){super(context);}
+        @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){
+            int color=Ui.HAIRLINE,edge=color&0x00ffffff;
+            paint.setShader(new LinearGradient(0,0,w,0,new int[]{edge,color,color,edge},
+                new float[]{0f,0.14f,0.86f,1f},Shader.TileMode.CLAMP));
+        }
+        @Override protected void onDraw(Canvas canvas){
+            canvas.drawRect(0,0,getWidth(),getHeight(),paint);
         }
     }
     /** Existing chats with a warm cache never show this, so do not pay for its cards up front. */

@@ -19,7 +19,7 @@ final class Ui {
     private static Typeface medium;
     static Typeface medium(){if(medium==null)medium=Typeface.create("sans-serif-medium",Typeface.NORMAL);return medium;}
     static int INK=0xff1b1f24, MUTED=0xff6b7280, ACCENT=0xff2563eb, BG=0xfff9f9f9,
-        LINE=0xffe5e7eb, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940,
+        LINE=0xffe5e7eb, HAIRLINE=0xfff3f4f5, SOFT=0xfff3f4f6, TINT=0xffeaf1fe, WHITE=Color.WHITE, DANGER=0xffb14940,
         CHIP_BG=0xffeceef2, CODE_BG=0xffe9ebef, CODE_LINE=0xffd7dbe2;
     // Status colours exist only here. Every screen draws from these, so one state cannot end up
     // rendered in two different reds the way it did when the literals were copied between files.
@@ -72,6 +72,9 @@ final class Ui {
             WARNING_BG=0xfffdf3e3; WARNING_LINE=0xffebe1c9;
             SUCCESS_BG=0xffe6f2ec;
         }
+        // Barely-there splitter between conversation rows: close enough to the page colour that it
+        // only reads as a soft edge unless you look for it.
+        HAIRLINE=mixColor(BG,LINE,0.28f);
         // Accent-tinted surfaces follow the chosen theme colour instead of staying blue.
         if(prefs!=null){
             int accent=prefs.accentColor();
